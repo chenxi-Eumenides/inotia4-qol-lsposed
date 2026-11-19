@@ -123,6 +123,33 @@
     .section-row { display: grid; grid-template-columns: minmax(90px, 1fr) auto auto; align-items: baseline; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
     .section-row .name { overflow-wrap: anywhere; }
     .section-row .subtle { color: var(--muted); }
+    .summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
+    .summary-cell { min-width: 0; padding: 10px 11px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel-strong); }
+    .summary-label { display: block; margin-bottom: 3px; color: var(--muted); font-size: 11px; }
+    .summary-value { display: block; overflow-wrap: anywhere; font-size: 13px; font-weight: 700; }
+    .subsection { margin-top: 16px; padding-top: 13px; border-top: 1px solid var(--border); }
+    .subsection-title { margin: 0 0 10px; font-size: 12px; font-weight: 750; }
+    .table-wrap { width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-color: var(--border-strong) transparent; }
+    table { width: 100%; border-collapse: collapse; font-size: 11px; line-height: 1.45; }
+    .items-table { min-width: 720px; }
+    .bag-table { min-width: 460px; }
+    th, td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    th { color: var(--muted); background: color-mix(in srgb, var(--stage) 70%, transparent); font-size: 10px; font-weight: 700; white-space: nowrap; }
+    td { overflow-wrap: anywhere; }
+    tbody tr:last-child td { border-bottom: 0; }
+    .number { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .item-name { min-width: 105px; font-weight: 700; }
+    .option-list { min-width: 150px; color: var(--muted); }
+    .small-note { margin: 7px 0 0; color: var(--muted); font-size: 11px; }
+    .decode-note { margin: 9px 0 0; color: var(--muted); font-size: 11px; }
+    .hex-view { display: block; max-width: 100%; overflow-wrap: anywhere; color: var(--muted); font-size: 10px; }
+    .bag-group { margin-top: 12px; padding: 11px; border: 1px solid var(--border); border-radius: 7px; }
+    .bag-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 7px 12px; margin: 0 0 7px; font-size: 11px; }
+    .bag-head strong { font-size: 12px; }
+    .unparsed-row { margin: 7px 0 0; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: 11px; }
+    .inline-details { margin-top: 8px; }
+    .inline-details summary { padding: 4px 0; color: var(--link, #0f766e); font-size: 11px; }
+    .muted-tag { display: inline-block; padding: 2px 6px; border-radius: 4px; color: var(--muted); background: var(--stage); font-size: 10px; font-weight: 650; }
     .empty-note { margin: 0; color: var(--muted); font-size: 12px; }
     details { border-top: 1px solid var(--border); }
     details summary { padding: 10px 0 0; color: var(--muted); font-size: 12px; font-weight: 700; cursor: pointer; }
@@ -141,6 +168,29 @@
       .export-file { width: 100%; margin-left: 0; }
       .section-row { grid-template-columns: minmax(0, 1fr) auto; }
       .section-row .subtle:last-child { grid-column: 1 / -1; }
+      .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .table-wrap { overflow: visible; }
+      .items-table, .bag-table { min-width: 0; }
+      .items-table thead, .bag-table thead { display: none; }
+      .items-table, .items-table tbody, .bag-table, .bag-table tbody { display: block; width: 100%; }
+      .items-table tbody, .bag-table tbody { display: grid; gap: 8px; }
+      .items-table tr, .bag-table tr {
+        display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 9px;
+        padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel-strong);
+      }
+      .items-table td, .bag-table td {
+        display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+        min-width: 0; padding: 4px 1px; border: 0; text-align: right;
+      }
+      .items-table td::before, .bag-table td::before {
+        flex: 0 0 auto; color: var(--muted); content: attr(data-label); font-size: 10px; font-weight: 600; text-align: left;
+      }
+      .items-table td.item-name, .items-table td.option-list, .bag-table td.item-name, .bag-table td.option-list {
+        grid-column: 1 / -1; text-align: left;
+      }
+      .items-table td.item-name::before, .items-table td.option-list::before, .bag-table td.item-name::before, .bag-table td.option-list::before {
+        min-width: 44px;
+      }
     }
   </style>
 </head>
@@ -162,18 +212,22 @@
 
     <section class="picker" id="drop-zone" aria-label="选择或拖入备份文件">
       <div class="picker-copy">
-        <p class="picker-title">选择 <code>.qol.bak</code> / <code>.qol_save</code> 备份文件</p>
+        <p class="picker-title">选择当前版本（v4）<code>.qol.bak</code> 备份文件</p>
         <p class="picker-note">文件仅在此浏览器页面内读取；也可将文件拖到页面任意位置。</p>
       </div>
       <label class="button" for="file-input">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"></path></svg>
         选择文件
       </label>
-      <input id="file-input" type="file" accept=".qol.bak,.qol_save,application/octet-stream">
+      <input id="file-input" type="file" accept=".qol.bak">
     </section>
     <p class="error" id="error" role="alert" hidden></p>
 
     <section class="results" id="results" aria-live="polite" hidden>
+      <article class="card full" id="summary-card">
+        <div class="card-head"><h2>存档概要</h2><span class="section-id">00 / SAVE SUMMARY</span></div>
+        <div class="summary-grid" id="summary-info"></div>
+      </article>
       <article class="card">
         <div class="card-head"><h2>文件</h2><span class="section-id">01 / FILE</span></div>
         <dl class="kv" id="file-info"></dl>
@@ -209,6 +263,7 @@
           <p class="export-note"><strong>重要：导出的是已解密的明文。</strong>游戏原生读档要求使用本机设备密钥加密（payload + sumCipher + seed + sumPlain 容器）。浏览器无法离线加密，因此导出的文件用于分析、取证或后续处理，<strong>不能直接放回设备读档</strong>。</p>
           <p class="export-result" id="export-result" role="status" aria-live="polite" hidden></p>
         </div>
+        <div id="decoded-save"></div>
       </article>
       <article class="card">
         <div class="card-head"><h2>模块 sidecar</h2><span class="section-id">05 / MODULE</span></div>
@@ -230,6 +285,7 @@
   </main>
   <div class="drop-shade" aria-hidden="true">松开以读取备份文件</div>
 
+  <script id="static-data" type="application/json">{"items":["金币","手提包","背包（小）","背包（中）","背包（大）","恢复药水（小）","恢复药水（中）","恢复药水（大）","恢复药水（特大）","魔法药丸","再生药水（小）","再生药水（中）","再生药水（大）","再生药水（特大）","元气恢复药水","卓越灵药","低级武器强化卷轴","中级武器强化卷轴","高级武器强化卷轴","顶级武器强化卷轴","混沌武器强化卷轴","低级防具强化卷轴","中级防具强化卷轴","高级防具强化卷轴","顶级防具强化卷轴","混沌防具强化卷轴","复活卷轴","优质的复活卷轴","低级宝石","中级宝石","高级宝石","顶级宝石","混沌宝石","秘银","混沌之鳞","皮革","染血的毛","死亡之粉","魔力结晶","脉动结晶","锋利脚爪","魔法衣料","勇士徽章（黑暗骑士）","勇士徽章（忍者）","勇士徽章（暗影猎手）","勇士徽章（黑魔导）","勇士徽章（祭司）","勇士徽章（狂战士）","被祝福的勇士徽章","英雄徽章","教团勇士徽章","技能书","低级骰子","中级骰子","高级骰子","顶级骰子","混沌骰子","生命之叶","根源之果","灵魂之根","魔法树枝","卓越之花","神灯","复活圣文","装备","短剑","短刀","短刃剑","弯刀","忍者刀","匕首","钝剑","波刃短剑","菜刀","暗杀者之剑","冷漠匕首","地狱之刃","刺杀之剑","弧刃剑","地狱引路者","捕食者之爪","破灭之牙","臧天之剑","嗜血之刃","长剑","宽刃剑","半月刀","武士刀","战争之剑","符文剑","罗马短剑","东洋大刀","环刀","骑士佩剑","月灵圣剑","格斗之剑","切裂之歌","龙牙刀","东洋剑","魔灵剑","倚天剑","嗜血狂剑","霸王之剑","手斧","双刃战斧","圣徒之斧","恶魔双刃斧","战争之斧","长柄战斧","地狱之斧","防具撕裂者","灵魂毁灭者","疯狂杀戮者","沃夫兰战斧","黑暗切割斧","肉体切割斧","棍棒","战争之锤","铁棒","矮人战锤","坚硬的狼牙棒","暴君之铁槌","暴风之锤","天罚之锤","审判官之铁槌","暗影之锤","双手剑","精钢战斧","偃月刀","长柄大剑","骑兵大剑","细纹长剑","海盗斧","斩马刀","双手巨斧","精钢大剑","安格巴德的剑","月食之斧","白银大剑","龙血之斧","郞吉弩斯之矛","阿斯卡仑的魔剑","屠龙之剑","斩灵之剑","嗜血灵剑","灭亡之深渊","奥赛丁之光剑","水晶球","魔法书","骷髅令牌","魔法水晶","古老典籍","玲珑的水晶","秘籍","黑暗人偶","蓝色水晶","古老的书","龙之心脏","燃烧的水晶","符文之书","审判之书","精灵之核","救援之洞","破灭之火球","神的书籍","破灭之核","法杖","杉木杖","骨杖","六尺棒","魔术棒","金属魔杖","贤者之杖","古代之杖","修道僧的法杖","符文法杖","权力之杖","全能使徒","天国之棒","噩梦之棒","世界树之枝","恶魔权杖","阿诺贝斯之杖","死亡之棒","控魂之杖","狩猎弓","短弓","长弓","合金弓","战斗弓","竹弓","檀弓","巨弓","角弓","火焰之弓","神箭手之弓","奥丁神之弓","鸿雁之弓","精灵之弓","死亡之弓","黑羽之弓","风神之弓","燃烧之弓","降魔之弓","轻弩","重弩","强弩","强化十字弩","青铜十字弩","佛手爪弩","战斗弩","连珠弩","钢弩","弩炮","虐杀者之弩","偷心者之弩","精钢弩","自动弩","艾诺迪亚之弩","死亡之弩","狙击之弩","落雁之弩","碎心之弩","长袍","无名长袍","修道服","束腰布衫","魔力寿衣","魔法长袍","自然之袍","纯白色道服","自然之布衫","黄昏之寿衣","光之殉道者","被遗忘者之长袍","阿尔卡纳的长袍","漆黑之袍","堕落者的寿衣","龙族的战袍","里奇尔王的战袍","贤者的长袍","皮甲","重皮甲","硬皮甲","黑色皮甲","神行者皮甲","精钢铠甲","幽灵皮甲","饰钉皮甲","恐惧之铠甲","精灵皮甲","盗圣的皮甲","黑暗的追逐者","死亡铠甲","黑色制服","狼人的皮甲","优质的皮甲","暗影神行甲","恶魔之皮甲","轻型板甲","钢铁铠甲","轻型板甲","护胸甲","精铁板甲","连环铠甲","坚固之铠","精灵铠甲","钢铁板甲","混沌板甲","武士板甲","龙鳞板甲","嗜血的征服者","古代铠甲","巨型凯甲","野牛铠甲","悲叹之板甲","精钢胸甲","布帽","兜帽","学徒之帽","牛角头环","希望之头环","部落帽","黑头巾","魔法师之帽","骷髅帽子","黄金之冠","优质的帽子","里奇尔王的王冠","光荣之冠","领悟者之冠","小猫面具","猫耳朵","飞羽头冠","魔女帽子","魔法学徒之帽","冒险者的帽子","无名之帽","繁荣之冠","火焰之冠","鲤鱼头帽子","小丑帽子","圣诞帽子","火红色帽子","绅士帽","华丽的魔法师之帽","婴儿头巾","暗杀者的裹头巾","黑暗之头巾","妖精之帽","忍者饰环","知识之冠","智慧头巾","兔耳朵","绿葱爆炸头","幸运之帽","贤者之帽","希望之冠","蝴蝶发卡","毛质头盔","皮质头盔","骷髅头盔","钢铁头盔","骑士头盔","猎手头盔","暗影头盔","士兵头盔","格斗家头盔","白银骑士头盔","钢铁面纱","犀牛头盔","恶魔之钢盔","恶魔之冠","光荣的火冠","光战士之头盔","乖宝宝耳朵","帝国之王冠","明星帽子","小可爱耳朵","花之妖精","公主之冠","武士之头盔","鲤鱼神的头饰","燃烧的勇气之冠","猫咪面具","铝制头盔","英雄之盔","龙骑士的头盔","天使之盔","斗士之盔","蓬松的发型","黑骑士的头盔","红色头盔","华丽的花冠","皮质手套","毛质手套","铁皮护手","皮革护手","战斗护手","坚韧手套","连指手套","魔法护手","符文护手","战争护手","冒险家的手套","钢铁之爪","魔之护手","战意之护手","优质的护手","血腥护手","军团护手","胜利护手","便鞋","长靴","铁质长靴","符文长靴","铁皮长靴","符文之鞋","强化长靴","战斗长靴","魔法长靴","战争长靴","轻盈的凉鞋","灵魂长靴","魔力长靴","羽翼长靴","优质的长靴","冒险者之鞋","步兵军靴","征服者的军靴","木质盾牌","小型盾牌","大型盾牌","血红盾牌","巨塔盾","圆形盾牌","小圆盾","防御之盾","守护者之盾","骑士钢盾","镜像之盾","铁壁之盾","狮子王之盾","合金盾牌","霸王之盾","泰坦之盾","最后的守护者","忍耐的守护者","铁指环","青铜戒指","水晶戒指","玲珑指环","魔力指环","银戒指","金戒指","钻石戒指","信仰之戒","光辉之戒","翡翠戒指","玉指环","信念指环","金指环","女妖之戒","祭司长的戒指","力量之戒","灵魂之戒","项链","翡翠项链","护身符","狼牙护符","精气项链","银项链","永恒项链","金项链","龙牙护符","真实之链","灵验的血之护符","旅行者的项链","蛮族的骨链","真理之链","火蛇之心","巨齿鲨之牙","龙牙项链","生命之真理","短斗篷","保暖斗篷","旅行者斗篷","部落斗篷","高级斗篷","可爱的斗篷","毛皮斗篷","追逐者斗篷","黑暗斗篷","幻想斗篷","英雄斗篷","圣骑士的斗篷","战争斗篷","飞龙骑士的翅膀","达人之斗篷","亡者的斗篷","光之翅膀","战争之痕","基础短剑","基础长剑","基础斧头","基础钝器","基础双手剑","基础双手斧","基础双手钝器","基础水晶球","基础法杖","基础弓","基础弩","基础布甲","基础皮甲","基础板甲","基础帽子","基础头盔","基础护手","基础鞋子","基础盾牌","基础斗篷","基础项链","基础戒指","基础头环","镇魂之杖","女妖之法袍","黑色皮长靴","红水晶项链","心眼之戒","龙齿剑","沾染龙血的斗篷","神兽之皮甲","冰焰戒指","龙齿剑","沾染龙血的斗篷","神兽之皮甲","冰焰戒指","恶魔之骨链","恶魔之骨链","巨人族的长靴","巨人族的长靴","悲伤巨剑","黑铁板甲","战士的长靴","钢之兽人战士的项链","勇猛誓约之戒","魔法石碎片","贝伦多的推荐信","骷髅战士腿骨的断面","坚硬的骷髅战士之头骨","任务情报道具","破旧铠甲的碎片","洞穴蝙蝠的翼鳞","闪烁的魔力结晶","神圣帝国骑士团的制服1","神圣帝国骑士团的制服2","神圣帝国骑士团的制服3","石灰洞蛆虫肉","洞穴蜘蛛之脆腿","监狱钥匙","监狱钥匙","监狱钥匙","肥嫩蛆虫之肉","矿山西区的钥匙","铅块","铜块","净化石","净化石项链","魔法石","毒刺仙人掌之油","哥布林洞穴的钥匙","吸血蝙蝠之脆骨","毒刺仙人掌之油的浓缩液","洛格的铁矿石订货单","沙漠马蜂之蜂窝碎块","灰色蝎子的尾巴","坚固的白金","红色蝙蝠的翅膀","米奇卡普的铁矿","蝙蝠肉","海尔顿1世的帽子","舒尔伯德的项链","鲁比的特制解毒剂","贝恩的交易品","盗贼团头目的头巾","修米特的双刃大砍刀","好战的魔箱怪之核","湿地乌龟的蛋","霍斯的农具","哈尔迪特的戒指","洞穴老鼠的肉","被污染的百年草","黑色蛆虫蛋","被封闭的地下城钥匙","卓拉德的铠甲","红蛇的舌头","黑狼的心脏","红色药草","钛金","怪味的泥土","红爪熊的头骨","悲运之监狱的钥匙","钢之兽人长老的咒术卷轴","礼堂的钥匙","巴乌戈之剑","科酷的身份牌","贝勒塞骑士团的板甲","贝勒塞骑士团的皮甲","贝勒塞骑士团的布甲","红蛇的舌头","黑狼的心脏","黑色法杖","黑色弓","黑刃短剑","黑刃之剑","黑刃双手剑","朴素的铁戒指","丝绸斗篷","青铜项链","古旧的青铜戒指","青铜法杖","贝勒塞正规军之弓","锐利的短剑","贝勒塞正规军之长剑","贝勒塞正规军之铁槌","蝙蝠翼帽","特制铁矿石头盔","矿工的手套","流浪者的长靴","锆石戒指","矮人特制铠甲","矮人工匠的皮甲","矮人工匠的布袍","勇猛之板甲","霸气之皮甲","智慧之袍","狼皮便鞋","石魔碎片护手","殉道者的兜帽","断罪者之头盔","霹枣木法杖","破影之弓","漆黑之匕首","血饮狂刀","凶暴的古老之牙","翠绿色的玉戒指","狼牙之链","兽人战士的斗篷","速成护手","遗失的凯特盾牌","矮人特制长靴","厚重的铁质铠甲","猎手的皮甲","檀木盾牌","赛门之布甲","红蛇的舌头","黑狼的心脏","粘液怪之油","树丛怪物的枝条","暴走的魔法书之核","露西的信","雏菊","雏菊束","机密文件","幽灵的灵魂石","血刃之舞","黑暗之铁锤","黑暗之法杖","虐杀者之剑","漆黑之弩","黑水晶项链","雏菊戒指","肉身的碎片","灵魂碎片","生命碎片","灵魂物质","尤希雅的项链","野草莓","补给品","清澈的水","蓝色树丛蜘蛛的毒牙","小勾儿茶之根","太阳之水晶","仓库钥匙","处方","沼泽植物之根","沼泽蛇之毒","潮湿粘液怪之果冻","眼球怪女王的魔力袋","眼球怪近卫兵的眼睛","猎手的遗物","露天商团的物资","食人花的叶子","宝石箱子","补给品清单","森林蜘蛛的毒针","补给品","精灵的树枝","种子","永恒之结晶","暗精灵的钥匙碎片","暗精灵的钥匙","透明粘液怪之结晶","万年雪毒蛇的牙齿","冰雪马蜂的蜜汁","冰元素结晶","麦","精制的麦粉","特制的鲤鱼饼","净化之泉水","暗精灵魔法短剑","精灵的魔法卷轴","雪原地图","火药","爆竹","雪花仙人掌之油","冰壳乌龟的龟壳","冰霜毒蜘蛛的蛋","齿轮","魔力之核","香甜的蜜汁","变钝的剑","暗精灵战士之剑","森林蚊子的针","蜜蜂的蜂窝碎片","火之结晶","狼皮","皮衣","王室的短剑","存在之碎片","盛着力量的杯子","熊肉","破旧的剑把","粗大的树","女人的项链","封印石1","封印地下城之钥匙1","封印石2","封印地下城之钥匙2","被撕裂的纸条1","被撕裂的纸条2","封印石3","封印地下城之钥匙3","多米尼克的日志","封印石4","D级武器合成套装","D级防具合成套装","C级武器合成套装","C级防具合成套装","B级武器合成套装","B级防具合成套装NO.1","B级防具合成套装NO.2","A级武器合成套装","S级武器合成套装","S级防具合成套装NO.1","S级防具合成套装NO.2","S级防具合成套装NO.3","一流皮匠的长靴","玲珑的南瓜项链","精灵流浪者的板甲","精灵流浪者的皮甲","精灵流浪者的布甲","神木戒指","龙之泪珠","斩影短剑","割地之剑","裂风之弓","永远的冰之手套","哥布林英雄的项链","石巨人之战靴","雷神之锤","巨神之利爪","先知的法杖","杀神者之弩","贤者的头巾","贤者的头盔","漆黑之长靴","黎明之布甲","黑暗支配者","黑暗之板甲","复活之斗篷","冰霜戒指","疾风匕首","勇猛战士之剑","七星刀","发热的水晶","烈风之弩","破坏之护手","泪水结晶","暗精灵之短剑","暗精灵战士之剑","黑暗之锤","暗精灵魔法师的法杖","追逐黑暗之弓","玲珑的长靴","猎手的旧斗篷","古代的短剑","古代的长剑","古代的大剑","古代之杖","古代的弩","伊凡的布甲","伊凡的皮甲","伊凡的铠甲","多米尼克的项链","虚弱仙人掌的汁液","椰子树果实","融合器固定装置","巨石","枯树枝","峡谷火熊的胆囊","草原乌龟的龟壳","雪花怪物的叶子","吸血蝙蝠的肉","黑纹蛆虫的汁液","蜘蛛网","树丛怪物的枝干","红色魔力结晶","灰色魔力结晶","绿色魔力结晶","铁块","融合器管理员的项链","不完整生命体的鞭毛","被诅咒者的刀刃","誓约之剑","神速长靴","真实的板甲","鑫迪的治疗药","记忆的碎片","漆黑之剑","破坏之剑","极限之剑","虐杀之剑","混沌之剑","转生之剑","真实之剑","漆黑之巨剑","破坏之巨剑","极限之巨剑","虐杀之巨剑","混沌之巨剑","转生之巨剑","真实之巨剑","漆黑之匕首","破坏之匕首","极限之匕首","虐杀之匕首","混沌之匕首","转生之匕首","真实之匕首","漆黑之法杖","破坏之法杖","极限之法杖","虐杀之法杖","混沌之法杖","转生之法杖","真实之法杖","漆黑之铁槌","破坏之铁鎚","极限之铁鎚","虐杀之铁鎚","混沌之铁鎚","转生之铁鎚","真实之铁鎚","漆黑之弓","破坏之弓","极限之弓","虐杀之弓","混沌之弓","转生之弓","真实之弓","漆黑之盾","破坏之盾","极限之盾","虐杀之盾","混沌之盾","转生之盾","真实之盾","漆黑之板甲","破坏之板甲","极限之板甲","虐杀之板甲","混沌之板甲","转生之板甲","真实之板甲","漆黑之皮甲","破坏之皮甲","极限之皮甲","虐杀之皮甲","混沌之皮甲","转生之皮甲","真实之皮甲","漆黑之长袍","破坏之长袍","极限之长袍","虐杀之长袍","混沌之长袍","转生之长袍","真实之长袍","漆黑之头巾","破坏之头巾","极限之头巾","虐杀之头巾","混沌之头巾","转生之头巾","真实之头巾","漆黑之头盔","破坏之头盔","极限之头盔","虐杀之头盔","混沌之头盔","转生之头盔","真实之头盔","战神的斗篷","见习骑士礼盒","初级骑士礼盒","精英骑士礼盒","军团骑士礼盒","英勇骑士礼盒","领头骑士礼盒","传说骑士礼盒","见习战士礼盒","初级战士礼盒","精英战士礼盒","军团战士礼盒","英勇战士礼盒","领头战士礼盒","传说战士礼盒","见习忍者礼盒","初级忍者礼盒","精英忍者礼盒","军团忍者礼盒","英勇忍者礼盒","领头忍者礼盒","传说忍者礼盒","见习盗贼礼盒","初级盗贼礼盒","精英盗贼礼盒","军团盗贼礼盒","英勇盗贼礼盒","领头盗贼礼盒","传说盗贼礼盒","见习魔法师礼盒","初级魔法师礼盒","精英魔法师礼盒","军团魔法师礼盒","英勇魔法师礼盒","领头魔法师礼盒","传说魔法师礼盒","见习修道士礼盒","初级修道士礼盒","精英修道士礼盒","军团修道士礼盒","英勇修道士礼盒","领头修道士礼盒","英雄修道士礼盒","见习猎人礼盒","初级猎人礼盒","精英猎人礼盒","军团猎人礼盒","英勇猎人礼盒","领头猎人礼盒","传说猎人礼盒","冒险家礼盒","技能初始化卷轴","能力初始化卷轴","开放之符文","英雄徽章（黑暗骑士）","英雄徽章（忍者）","英雄徽章（黑魔导）","英雄徽章（祭司）","英雄徽章（暗影猎手）","英雄徽章（狂战士）","被封印的技能书（黑暗骑士）","被封印的技能书（忍者）","被封印的技能书（黑魔导）","被封印的技能书（祭司）","被封印的技能书（暗影猎手）","被封印的技能书（狂战士）","混沌礼盒","丰厚的混沌礼盒","深渊混沌礼盒","丰厚的深渊混沌礼盒","净化之宝石","粘液怪之碎块","特级武器强化卷轴","特级防具强化卷轴","伪装用面具","王室的项链","王室的手镯","装备合成礼盒","丰厚的装备合成礼盒","钥匙","钥匙","钥匙","古代的文书","针刺","灰色老鼠的尖牙","树丛乌龟的眼泪","蛇肉","罗德里克家族的金币","艾伦尼士兵的身份牌","巴文特猎人的长靴","巴文特猎人的兜帽","巴文特猎人的长剑","勇猛矮人的皮甲","巴温特猎人的长弓","正义守护者的法杖","断罪者之锤","巴温特猎人公会的勋章","荒野狂奔战士的斗篷","被遗忘的猎手之大剑","古代精灵猎手之弩","正义守护者的护手","前任猎手之头盔","贤明智者之戒指","记忆的碎片","记忆的碎片","记忆的碎片","记忆的碎片","记忆的碎片","记忆的碎片","记忆的碎片","记忆的碎片","记忆的碎片","记忆的碎片","记忆的碎片","被打磨的剑","迪夫的板甲","迪夫的皮甲","迪夫的布甲","能力点初始化","技能点初始化","全队阵亡时复活（复活圣文）","混沌合成","深渊混沌合成","额外地下城的任务已全部完成","激活佣兵槽","被祝福的复活","狼牙","粘液怪之结晶","红髻狼的心脏","被遗弃的武器","邪恶的蝙蝠翼","坚硬的头骨","黑色粘液","被封印的项链盒","被封印的铠甲盒","被封印的武器盒","潜力提升卷轴","经验增幅卷轴","残酷的匕首","残酷的剑","残酷的大剑","残酷的铁锤","残酷的法杖","残酷的弓"],"maps":["黑暗骑士团营地","NETWORK地图","BEGIN地图","CASTLE_BASE地图2","GUILD_BASE地图2","MERCENARY_OFFICE地图2","CHOICE地图2","ARENA地图2","BARRACK地图2","HOSPITAL地图2","WAREHOUSE地图2","SIEGE_MAIN地图2","NETWORK_MINE地图2","ROOM_RED地图2","ROOM_BLUE地图2","ROOM_YELLOW地图2","BOONGSIN地图2","BOONGSIN_GATE地图2","DIMENSION地图2","练习01","黑暗教团礼堂","凯恩的房间","黑暗教团教主办公室","贝勒塞教团的教会","黑暗骑士团地下训练场1","神殿旧址","艾伦尼城内部01","艾伦尼城内部02","艾伦尼城西北部","圣女的房间","影子丛林1","影子丛林2","沉默之洞1","沉默之洞2","黑暗教团的仓库","旅店","佣兵活动室","帝国首都","哈怒恩丛林1","哈怒恩丛林2","杂货商店","装备商店","哈肯沙漠1","哈肯沙漠2","哈肯沙漠3","哈肯沙漠4","哥布林巢穴1","哥布林巢穴2","哥布林巢穴3","哥布林厨房","哥布林仓库","蜘蛛巢穴1","蜘蛛巢穴2","哥布林监狱1","哥布林监狱2","哥布林根据地1","哥布林根据地商店","哥布林根据地2","哥布林根据地3","绿洲","次元之门区域","哈肯沙漠5","尼罗妮蒂的家","卡姆兰村","矮人部落村长之家","矮人部落东部区域","狼人巢穴","矮人部落","矿山地下1层西部区域1","矿山地下1层西部区域2","矿山最底层","矿山地下1层","次元之门区域","卡姆兰附近山丘","卡姆兰东部地区","矿山地下2层","矿山地下3层","矮人部落旅店","矮人部落佣兵活动室","卡姆兰荒野洞穴","卡姆兰荒野","卡姆兰南部区域","矿山地下4层","卡姆兰村旅店","卡姆兰村佣兵活动室","国境关口","贝恩的大豪宅","红帽盗贼团山寨","红帽盗贼团头领之家","警卫哨所3层","潘德利村安全住宅","警卫哨所地下监狱","潘德利南部区域","潘德利村","潘德利村旅店","潘德利村佣兵活动室","潘德利北部草原","德罗斯湿地1","走私用秘密通道2","德罗斯湿地2","流放之地1","流放之地4","流放之地3","流放之地8","流放之地9","流放之地8","德罗斯高原","海哥特草原","警卫哨所地下秘密通道","潘德利村旧宅","红帽盗贼团山寨地下","德罗斯洞穴","警卫哨所1层","警卫哨所2层","流放之地2","走私用秘密通道1","流放之地7","神圣骑士团总部","神圣骑士团","被封锁的地下城2","黑暗骑士团地下训练场2","雷顿之家","被封锁的地下城1","秘密神殿1","秘密神殿2","钢之兽人部落","钢之兽人警卫哨所","钢之祭坛","影子沼泽","霍尔干峡谷2","怪人之家","霍尔干峡谷洞穴3","霍尔干峡谷洞穴4","骨之兽人区域1","霍尔干峡谷4","悲鸣要塞2层","骨之兽人区域2","悲鸣要塞3层","悲鸣要塞最顶层","悲鸣要塞1层","钢之兽人长老之家","被污染的神殿入口","被污染的神殿书房","被污染的神殿地下1层","被污染的神殿地下2层","被污染的神殿礼堂","被污染的神殿大堂","回忆地图","悬崖路","霍尔干峡谷洞穴1","霍尔干峡谷洞穴2","霍尔干峡谷3","被污染的神殿走廊","钢之兽人沼泽地区1","钢之兽人沼泽地区2","霍尔干峡谷1","钢之兽人部落装备商店","钢之兽人部落佣兵活动室","钢之兽人部落旅店","贝勒塞教团修道院4","哈怒恩丛林4","贝勒塞教团修道院1","贝勒塞教团修道院2","贝勒塞教团走廊","帝国首都广场","帝国首都小巷1","帝国首都小巷2","帝国首都小巷3","帝国首都小巷4","帝国首都小巷5","哈怒恩丛林3","怪物AI测试地图","灵界1","灵界2","灵界3","艾多伦丛林3","艾多伦丛林4","德普尼恩南部","德普尼恩村","黑帽盗贼团监狱","黑帽盗贼团头领之家","黑帽盗贼团根据地","黑帽盗贼团宿舍1","黑帽盗贼团宿舍2","黑帽盗贼团仓库","罗尼恩村","眼球怪栖息地1","眼球怪栖息地2","眼球怪栖息地3","眼球怪女王之屋","德普尼恩商人协会","罗尼恩丛林路","罗尼恩安全住宅","德普尼恩药店","罗尼恩西部","艾多伦丛林空地","罗尼恩旅店","罗尼恩村长之家","卢安克悬崖","卢安克峡谷1","卢安克峡谷2","亡者的迷宫1","亡者的迷宫2","亡者的迷宫3","亡者的迷宫4","烽火台1层","烽火台2层","烽火台3层","烽火台楼顶","艾多伦关口","艾多伦丛林1","艾多伦丛林2","塔拉加丛林","比奥利安草原6","比奥利安草原7","比奥利安草原8","比奥利安石山","比奥利安地下洞穴1","比奥利安地下洞穴2","比奥利安地下洞穴3","比奥利安地下洞穴4","比奥利安草原1","比奥利安草原2","比奥利安草原3","比奥利安草原4","比奥利安草原5","罗尼恩北部","永恒之森入口","雪之精灵部落","清霜平原","雪之精灵部落装备商店","白色山谷1","白色山谷2","北风之林","仙人的居所","雪原丛林","冰之要塞","雪之精灵部落旅店","永恒严冬湿地","精灵部落的佣兵活动室","净化之洞1","净化之洞2","净化之洞3","制粉业者之家","诊疗室","治愈师之家","贝勒塞教团修道院3","雪之精灵部落入口","暗精灵要塞1","暗精灵要塞2","暗精灵要塞3","雪原1","雪原2","雪原4","雪原5","雪原岔路","雪原岔路东部","雪原岔路北部","雪原岔路西部","雪原洞穴","雪原悬崖","永恒之森1","永恒之森1-2","永恒之森2","永恒之森3","暗精灵灵魂区域1","暗精灵灵魂区域2","永恒之森6","永恒之森7","永恒之森结界1","永恒之森4","永恒之森结界3","永恒之森出口","艾多伦丛林5","永恒之森洞穴","永恒之森结界2","雪原山丘","万年雪丛林1","宁静平原","领悟之森","失忆之屋","先王的墓室","先王的墓室2","先王的墓室3","猎手的茅屋","新的生存之路","冥河之路","冥河之路2","冥河之路3","神殿地下1层","神殿地下2层","神殿地下3层","神殿地下4层","深渊之关机关室","深渊之关仓库","深渊之关大厅","忍耐之屋","孕育之屋","黄泉之关南关","黄泉之关东关","黄泉之关西关","黄泉之关大厅","现世之关机关室","现世之关大厅","转生之关大厅","转生之屋","回归之屋","最后的试炼之屋","巡礼之路","真实之路","雪原3","德普尼恩西部","万年雪峡谷","万年雪丛林2","万年雪丛林3","万年雪丛林4","万年雪丛林5","浓雾村庄空地","被遗弃的帐篷","封印地下城1-1","封印地下城1-2","封印地下城1-3","猎手之家","浓雾村庄商店","森林深处坟场","浓雾村庄","浓雾森林1","浓雾森林2","浓雾森林3","浓雾村庄旅店","浓雾村庄医生","村长之家","村长之家地下室1","浓雾村庄旧宅1","浓雾村庄旧宅3","封印地下城2-1","封印地下城2-2","封印地下城2-3","封印地下城3-1","封印地下城3-2","封印地下城3-3","封印之屋南部","封印之屋东部","封印之屋北部","封印之屋西部","古代精灵神殿的入口","浓雾森林4","最后的封印BOSS之屋","最后的封印之中心","村长之家地下室2","村长之家地下室3","海滩","瑟林湖","黑暗空间","绝望之空间","循环之路","梦幻之森1","梦幻之森2","瑟林草原1","瑟林湖","瑟林草原2","永恒之森5","永恒之森8","循环之路","凯恩的记忆1层","灵界1","灵界2","灵界3","黑暗降临之森1","黑暗降临之森2","黑暗降临之森3","比奥利安草原9","哥布林巢穴1","哥布林巢穴2","哥布林巢穴3","凯恩的记忆2层","被遗弃的矿山1","帝国首都旅店","被遗弃的矿山2","被遗弃的矿山3","燃烧的沙漠1","燃烧的沙漠2","燃烧的沙漠3","寂静的高原1","寂静的高原2","寂静的高原3","凯恩的记录3层","破旧的城堡1","破旧的城堡2","破旧的城堡3","死亡之地1","死亡之地2","死亡之地3","幻影之森1","幻影之森2","幻影之森3","凯恩的记忆4层","无际的雪原1","无际的雪原2","无际的雪原3","试炼之洞1","试炼之洞2","试炼之洞3","被遗忘的遗迹1","被遗忘的遗迹2","被遗忘的遗迹3","凯恩的记忆最后一层1","凯恩的记忆最后一层3","凯恩的记忆最后一层4","凯恩的记忆最后一层5","流放之地5","流放之地6","流放之地7","永恒之森1-1","凯恩的记忆最后一层2","浓雾村庄旧宅2"],"opts":[["力量",0,0],["敏捷",1,0],["体力",2,0],["智力",3,0],["精力",4,0],["暴击率",0,1],["命中率",14,1],["暴击伤害抵抗率",2,1],["魔法抵抗率",11,1],["回避率",12,1],["盾牌格挡率",20,1],["武器格挡率",19,1],["MP增加",31,1],["MP恢复",29,1],["暴击抵抗率",1,1],["暴击伤害增加率",3,1],["HP吸收",33,1],["火",22,1],["风",23,1],["寒气",24,1],["神圣",25,1],["黑暗",26,1],["毒",27,1],["重力摆",78,1],["冰霜",79,1],["治愈气息",80,1],["狂战士",81,1],["瞬间恢复",82,1],["魔力专家",83,1],["减少敌意值",84,1],["眩晕抗性",87,1],["睡眠抗性",86,1],["失明抗性",85,1],["恐惧抗性",88,1],["减速抗性",90,1],["沉默抗性",89,1],["0",0,2]],"grades":[["生锈的","生锈的"],["陈旧的","陈旧的"],["",""],["太古的","太古的"],["锐利的","优质的"],["打磨的","坚固的"],["工匠的","工匠的"],["钢铁","高级"],["钛金","耀眼的"],["秘银","神秘的"],["",""],["",""],["",""],["",""],["",""]],"classes":["黑暗骑士","忍者","黑魔导","祭司","暗影猎手","狂战士"]}</script>
   <script id="qol-parser">
   (function (root) {
     "use strict";
@@ -270,7 +326,7 @@
       if (magic !== MAGIC) throw new Error("bad magic");
       need(14, "formatVersion/sourceSlot/reserved/exportTimeMs");
       const formatVersion = view.getUint16(offset, false); offset += 2;
-      if (![1, 2, 3, 4].includes(formatVersion)) throw new Error("unsupported format version");
+      if (formatVersion !== 4) throw new Error("unsupported format version (only v4 is supported)");
       const sourceSlot = view.getUint8(offset++);
       if (sourceSlot > 2) throw new Error("invalid sourceSlot");
       const reserved = bytes.slice(offset, offset + 3); offset += 3;
@@ -286,18 +342,12 @@
       const moduleLen = takeU32("moduleLen");
       need(moduleLen, "module");
       const module = bytes.slice(offset, offset + moduleLen); offset += moduleLen;
-      let warehouse = new Uint8Array(0);
-      if (formatVersion >= 2) {
-        const warehouseLen = takeU32("warehouseLen");
-        need(warehouseLen, "warehouse");
-        warehouse = bytes.slice(offset, offset + warehouseLen); offset += warehouseLen;
-      }
-      let c18 = new Uint8Array(0);
-      if (formatVersion === 4) {
-        const c18Len = takeU32("c18Len");
-        need(c18Len, "c18Image");
-        c18 = bytes.slice(offset, offset + c18Len); offset += c18Len;
-      }
+      const warehouseLen = takeU32("warehouseLen");
+      need(warehouseLen, "warehouse");
+      const warehouse = bytes.slice(offset, offset + warehouseLen); offset += warehouseLen;
+      const c18Len = takeU32("c18Len");
+      need(c18Len, "c18Image");
+      const c18 = bytes.slice(offset, offset + c18Len); offset += c18Len;
       need(2, "metaLen");
       const metaLen = view.getUint16(offset, false); offset += 2;
       need(metaLen, "metaJson");
@@ -334,11 +384,156 @@
         const base = first.dataAbs;
         information = {
           len: first.len, short: false, slot: plain[base],
+          connectionCount: view.getUint32(base + 1, true),
+          createTimeMs: view.getBigUint64(base + 5, true),
           saveTimeMs: view.getBigUint64(base + 13, true),
+          build: view.getUint32(base + 21, true),
+          constant: view.getUint32(base + 25, true),
           version: view.getUint32(base + 29, true)
         };
       }
       return { count, entries, information };
+    }
+    function parseItemBody(body) {
+      if (body.length < 18) return { valid: false, length: body.length };
+      const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+      const typeBits = view.getUint16(8, true);
+      const countBits = view.getUint32(10, true);
+      const socketByte = body[15];
+      const options = [];
+      for (let offset = 18; offset + 4 <= body.length; offset += 4) {
+        const rowAndFlags = view.getUint16(offset, true);
+        options.push({ row: rowAndFlags & 0x7f, flags: rowAndFlags >>> 7, value: view.getInt16(offset + 2, true) });
+      }
+      return {
+        valid: true,
+        uid: view.getBigUint64(0, true),
+        typeBits,
+        category: (typeBits >>> 6) & 0x3ff,
+        prefix: (typeBits >>> 2) & 0x0f,
+        count: (countBits >>> 25) & 0x7f,
+        equip: ((countBits >>> 25) & 0x7f) > 99,
+        magicDamage: body[14],
+        sockets: (socketByte >>> 4) === 0 ? 0 : ((socketByte >>> 4) & 0x0f) + 1,
+        socketByte,
+        enhance: view.getUint16(16, true),
+        options
+      };
+    }
+    function parseInventory(bytes, hasGold) {
+      const start = hasGold ? 4 : 0;
+      if (bytes.length < start) return { valid: false, items: [], remaining: bytes.length, reason: "数据不足" };
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const gold = hasGold && bytes.length >= 4 ? view.getUint32(0, true) : null;
+      let offset = start, slot = 0, stopped = null, lastRecordEnd = start;
+      const items = [];
+      while (offset < bytes.length) {
+        const first = bytes[offset];
+        if (first === 0) { offset += 1; slot += 1; continue; }
+        if ((first & 3) !== 2 || first < 0x12 || first > 0xfa) {
+          stopped = "记录头无效 0x" + first.toString(16).padStart(2, "0");
+          break;
+        }
+        const total = first + 1;
+        if (offset + total > bytes.length) { stopped = "记录被截断"; break; }
+        const item = parseItemBody(bytes.subarray(offset + 1, offset + total));
+        if (!item.valid) { stopped = "记录体不足 " + item.length + " B"; break; }
+        items.push({ slot: slot + 1, ...item });
+        offset += total;
+        lastRecordEnd = offset;
+        slot += 1;
+      }
+      return { valid: true, gold, items, slots: slot, consumed: offset, remaining: bytes.length - offset,
+        stopped, trailingZeroLen: stopped ? 0 : bytes.length - lastRecordEnd };
+    }
+    function parsePlayer(block) {
+      if (block.length < 9) return { valid: false, reason: "块长度不足 9 B" };
+      const view = new DataView(block.buffer, block.byteOffset, block.byteLength);
+      const mercenaryCount = block[8];
+      const expectedEnd = 9 + mercenaryCount * 20;
+      if (expectedEnd > block.length) return { valid: false, reason: "佣兵槽表超出块边界" };
+      return {
+        valid: true,
+        mapId: view.getInt16(0, true),
+        heroSlot: view.getInt8(2),
+        teamSlots: [view.getInt8(3), view.getInt8(4), view.getInt8(5)],
+        mainSlot: view.getInt8(6),
+        currentSlot: view.getInt8(7),
+        mercenaryCount
+      };
+    }
+    function parseCharacter(block) {
+      if (block.length < 5) return { valid: false, reason: "块长度不足 5 B" };
+      const view = new DataView(block.buffer, block.byteOffset, block.byteLength);
+      const recordCount = block[0], recordOffset = view.getUint16(1, true), recordLength = view.getUint16(3, true);
+      if (recordOffset + 2 > block.length || recordLength < 2 || recordOffset + recordLength > block.length) {
+        return { valid: false, reason: "首条角色记录越界" };
+      }
+      return {
+        valid: true, recordCount, recordOffset, recordLength,
+        level: block[recordOffset], classIndex: view.getInt8(recordOffset + 1)
+      };
+    }
+    function parseEtc(block) {
+      const view = new DataView(block.buffer, block.byteOffset, block.byteLength);
+      let offset = 0;
+      if (offset + 2 > block.length) return { valid: false };
+      const recipeLen = view.getUint16(offset, true); offset += 2;
+      if (offset + recipeLen + 2 > block.length) return { valid: false };
+      offset += recipeLen;
+      const trashCount = view.getUint16(offset, true); offset += 2;
+      if (offset + trashCount * 8 + 2 > block.length) return { valid: false };
+      offset += trashCount * 8;
+      const noticeLen = view.getUint16(offset, true); offset += 2;
+      if (offset + noticeLen !== block.length) return { valid: false };
+      return { valid: true, recipeLen, trashCount, noticeLen };
+    }
+    function fnv1a64(bytes, start, end, skipStart, skipEnd) {
+      let value = 0xcbf29ce484222325n;
+      for (let i = start; i < end; i += 1) {
+        if (i >= skipStart && i < skipEnd) continue;
+        value = BigInt.asUintN(64, (value ^ BigInt(bytes[i])) * 0x100000001b3n);
+      }
+      return value;
+    }
+    function parseWarehouseRecord(bytes) {
+      if (bytes.length < 64 || textDecoder.decode(bytes.subarray(0, 8)) !== "WH4JRN01") return { valid: false };
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const id = view.getBigUint64(8, true);
+      const storedFnv = view.getBigUint64(0x38, true);
+      const computedFnv = fnv1a64(bytes, 0, bytes.length, 0x38, 0x40);
+      const segments = [];
+      let offset = 0x40;
+      while (offset + 16 <= bytes.length && textDecoder.decode(bytes.subarray(offset, offset + 8)) === "WH96v002") {
+        const segmentLen = view.getUint32(offset + 8, true);
+        const checksum = view.getUint32(offset + 12, true);
+        const end = offset + 16 + segmentLen;
+        if (end > bytes.length) return { valid: false };
+        const entries = bytes.subarray(offset + 16, end);
+        segments.push({
+          entriesLen: segmentLen,
+          checksum,
+          entries: entries.slice(),
+          inventory: parseInventory(entries, false)
+        });
+        offset = end;
+      }
+      const tail = bytes.subarray(offset);
+      const zeroTail = tail.every((value) => value === 0);
+      const duplicateSegments = segments.length === 2 && segments[0].entries.length === segments[1].entries.length &&
+        segments[0].entries.every((value, index) => value === segments[1].entries[index]);
+      return {
+        valid: true,
+        id,
+        slot: view.getUint32(0x14, true),
+        storedFnv,
+        computedFnv,
+        fnvOk: storedFnv === computedFnv,
+        segments,
+        duplicateSegments,
+        tailLen: tail.length,
+        zeroTail
+      };
     }
     function parseMsav(bytes) {
       if (bytes.length === 0) return { empty: true };
@@ -360,13 +555,13 @@
           if (offset + payloadLen + 4 > bytes.length) return { valid: false };
           const payload = bytes.subarray(offset, offset + payloadLen); offset += payloadLen;
           const storedCrc = view.getUint32(offset, false); offset += 4;
-          sections.push({ name, version, payloadLen, crcOk: crc32(payload) === storedCrc });
+          sections.push({ name, version, payloadLen, crcOk: crc32(payload) === storedCrc, payload: payload.slice() });
         }
         if (offset !== bytes.length - 4 || crc32(bytes.subarray(0, offset)) !== view.getUint32(offset, false)) return { valid: false };
         return { valid: true, formatVersion, slot, generation, count, sections };
       } catch (_) { return { valid: false }; }
     }
-    function parseWarehouse(bytes, formatVersion) {
+    function parseWarehouse(bytes) {
       if (bytes.length === 0) return { empty: true, items: [] };
       try {
         if (bytes.length < 2) return { valid: false, items: [] };
@@ -382,16 +577,14 @@
           for (const byte of bytes.subarray(offset, offset + suffixLen)) suffix += byte < 128 ? String.fromCharCode(byte) : "�";
           offset += suffixLen;
           const dataLen = view.getUint32(offset, false); offset += 4;
-          let flags = null;
-          if (formatVersion >= 3) {
-            if (offset + 1 > bytes.length) return { valid: false, items };
-            flags = bytes[offset++];
-            if ((flags & 0xfe) !== 0) return { valid: false, items };
-          }
+          if (offset + 1 > bytes.length) return { valid: false, items };
+          const flags = bytes[offset++];
+          if ((flags & 0xfe) !== 0) return { valid: false, items };
           if (offset + dataLen > bytes.length) return { valid: false, items };
+          const data = bytes.slice(offset, offset + dataLen);
           offset += dataLen;
           if (items.some((item) => item.suffix === suffix)) return { valid: false, items };
-          items.push({ suffix, flags, dataLen });
+          items.push({ suffix, flags, dataLen, data });
         }
         return { valid: offset === bytes.length, count, items };
       } catch (_) { return { valid: false, items: [] }; }
@@ -417,11 +610,19 @@
         if ((recordCount !== 96 && recordCount !== 192) ||
             recordsLen !== recordCount * 0x230 ||
             recordsLen !== bytes.length - offset || slot !== sourceSlot) return { valid: false };
-        return { valid: true, label, slot, recordCount, recordsLen };
+        if (recordCount === 192) return { valid: true, unsupportedLayout: true, label, slot, recordCount, recordsLen };
+        const records = [];
+        for (let i = 0; i < recordCount; i += 1) {
+          const record = bytes.subarray(offset + i * 0x230, offset + (i + 1) * 0x230);
+          const empty = record.subarray(0, 40).every((value) => value === 0);
+          if (!empty) records.push({ index: i, headHex: Array.from(record.subarray(0, 32), (value) => value.toString(16).padStart(2, "0")).join("") });
+        }
+        return { valid: true, label, slot, recordCount, recordsLen, records };
       } catch (_) { return { valid: false }; }
     }
-    root.QolParser = { crc32, sha256, parseBundle, parseBlocks, parseMsav, parseWarehouse, parseC18, isoTime, hex };
+    root.QolParser = { crc32, sha256, parseBundle, parseBlocks, parseItemBody, parseInventory, parsePlayer, parseCharacter, parseEtc, parseMsav, parseWarehouse, parseWarehouseRecord, parseC18, isoTime, hex };
   })(window);
+  const STATIC_DATA = JSON.parse(document.getElementById("static-data").textContent);
   </script>
   <script>
   (function () {
@@ -445,6 +646,116 @@
     function fmtTime(ms) {
       return '<span class="value">' + esc(QolParser.isoTime(ms)) + '</span><br><span class="value">' + esc(ms.toString()) + " ms</span>";
     }
+    function itemName(id) {
+      if (id < STATIC_DATA.items.length) return STATIC_DATA.items[id] || "未命名物品 #" + id;
+      return "未知物品 #" + id;
+    }
+    function mapName(id) {
+      if (id >= 0 && id < STATIC_DATA.maps.length && STATIC_DATA.maps[id]) return STATIC_DATA.maps[id];
+      return "未知地图 #" + id;
+    }
+    function className(id) {
+      if (id >= 0 && id < STATIC_DATA.classes.length) return STATIC_DATA.classes[id];
+      return "未知职业 #" + id;
+    }
+    function renderItemsTable(items, tableClass) {
+      if (!items.length) return '<p class="empty-note">没有已解码的物品记录。</p>';
+      return '<div class="table-wrap"><table class="' + tableClass + '"><thead><tr>' +
+        "<th>格序</th><th>物品</th><th>数量 / 标记</th><th>UID</th><th>孔位</th><th>强化</th><th>魔伤%</th><th>词条（原始值）</th></tr></thead><tbody>" +
+        items.map((item) => {
+          const grade = STATIC_DATA.grades[item.prefix];
+          const quality = ["白", "白", "白", "白", "绿", "绿", "绿", "蓝", "蓝", "蓝", "黄", "紫", "紫", "紫", "紫"][item.prefix] || "";
+          const names = grade ? [...new Set([grade[0], grade[1]].filter(Boolean))] : [];
+          const prefix = quality + (names.length ? " · " + names.join("／") : "");
+          const options = item.options == null ? "未保存/未解码" : item.options.map((option) => {
+            const name = STATIC_DATA.opts[option.row] ? STATIC_DATA.opts[option.row][0] : "未知词缀 #" + option.row;
+            return esc(name) + " " + (option.value >= 0 ? "+" : "") + option.value;
+          }).join("<br>");
+          const count = item.equip ? item.count + " · 装备标记" : item.count;
+            return '<tr><td class="number" data-label="格序">' + item.slot + '</td><td class="item-name" data-label="物品">' +
+            esc(itemName(item.category)) + (prefix ? '<br><span class="small-note">' + esc(prefix) + "</span>" : "") +
+            '<br><span class="small-note number">#' + item.category + "</span></td><td class=\"number\" data-label=\"数量 / 标记\">" + count +
+            '</td><td class="number" data-label="UID">' + (item.uid == null ? "—" : "0x" + item.uid.toString(16).padStart(16, "0")) + "</td>" +
+            '<td class="number" data-label="孔位">' + (item.sockets == null ? "—" : item.sockets) + "</td><td class=\"number\" data-label=\"强化\">" +
+            (item.enhance == null ? "—" : item.enhance) + "</td><td class=\"number\" data-label=\"魔伤%\">" +
+            (item.magicDamage == null ? "—" : item.magicDamage) + "</td><td class=\"option-list\" data-label=\"词条\">" + (options || "—") + "</td></tr>";
+        }).join("") + "</tbody></table></div>";
+    }
+    function blockBytes(bundle, entry) {
+      return bundle.origPlain.subarray(entry.dataAbs, entry.dataAbs + entry.len);
+    }
+    function renderBagPayloadItem(item, slot) {
+      if (!item || !Number.isInteger(item.category)) return null;
+      const count = Number(item.count) || 0;
+      const row = { slot: slot + 1, category: item.category, count, equip: count > 99,
+        uid: null, sockets: null, enhance: null, magicDamage: null, options: null };
+      if (typeof item.payload === "string") {
+        try {
+          const decoded = Uint8Array.from(atob(item.payload), (char) => char.charCodeAt(0));
+          const expected = decoded[0] + 1;
+          if (decoded.length >= expected && expected >= 19) {
+            const parsed = QolParser.parseItemBody(decoded.subarray(1, expected));
+            if (parsed.valid) {
+              row.uid = parsed.uid;
+              row.prefix = parsed.prefix;
+              row.sockets = parsed.sockets;
+              row.enhance = parsed.enhance;
+              row.magicDamage = parsed.magicDamage;
+              row.options = parsed.options;
+            }
+          } else row.payloadError = "payload 长度不符";
+        } catch (_) { row.payloadError = "payload 无法解码"; }
+      }
+      return row;
+    }
+    function renderModuleJson(section, json) {
+      const jsonText = esc(JSON.stringify(json, null, 2));
+      let html = '<details class="inline-details"><summary>查看 JSON</summary><pre>' + jsonText + "</pre></details>";
+      const isCurrentExtensionBags = section.name === "extensionbags.items" && [5, 6].includes(section.version);
+      const isCurrentVirtualBags = section.name === "virtualbags.items" && section.version === 3;
+      if (isCurrentExtensionBags || isCurrentVirtualBags) {
+        const bagItems = Array.isArray(json.items) ? json.items : [];
+        const types = Array.isArray(json.types) ? json.types : [];
+        const bagCount = isCurrentVirtualBags ? bagItems.length :
+          (section.version === 6 && Number.isInteger(json.storedBagCount) ? json.storedBagCount :
+            (section.version === 5 && Number.isInteger(json.bagCount) ? json.bagCount : bagItems.length));
+        const capacities = Array.isArray(json.capacities) ? json.capacities : null;
+        const derived = { 1: 4, 2: 8, 3: 12, 4: 16 };
+        html += '<div class="sections" style="margin-top:10px">';
+        for (let bag = 0; bag < bagCount; bag += 1) {
+          const type = Number(types[bag]) || 0;
+          const slots = Array.isArray(bagItems[bag]) ? bagItems[bag] : [];
+          const capacity = capacities && Number.isFinite(Number(capacities[bag]))
+            ? Number(capacities[bag]) : (derived[type] || 0);
+          const occupancy = slots.filter((entry) => entry && Number(entry.category) !== 0 && Number(entry.count) > 0).length;
+          const derivedNote = !capacities || capacities[bag] == null ? ' <span class="muted-tag">容量派生</span>' : "";
+          html += '<section class="bag-group"><p class="bag-head"><strong>袋 ' + (bag + 1) + "</strong>" +
+            '<span>类型 <span class="number">' + type + "</span></span>" +
+            '<span>容量 <span class="number">' + capacity + "</span>" + derivedNote + "</span>" +
+            '<span>填充 <span class="number">' + occupancy + "/" + capacity + "</span></span></p>";
+          const rows = [];
+          slots.forEach((entry, slot) => {
+            if (!entry || Number(entry.category) === 0 || Number(entry.count) === 0) return;
+            const parsed = renderBagPayloadItem(entry, slot);
+            if (parsed) rows.push(parsed);
+            else rows.push({ slot: slot + 1, category: Number(entry.category) || 0, count: Number(entry.count) || 0,
+              uid: null, sockets: null, enhance: null, magicDamage: null, options: null, equip: Number(entry.count) > 99 });
+          });
+          html += rows.length ? renderItemsTable(rows, "bag-table") : '<p class="empty-note">空袋</p>';
+          html += "</section>";
+        }
+        html += "</div>";
+      } else {
+        const entries = json && typeof json === "object" ? Object.entries(json) : [["值", json]];
+        html += '<dl class="kv" style="margin-top:10px">' + entries.map(([key, value]) => {
+          let text = typeof value === "string" ? value : JSON.stringify(value);
+          if (text == null) text = String(value);
+          if (text.length > 220) text = text.slice(0, 220) + "…";
+          return pair(key, '<span class="value">' + esc(text) + "</span>");
+        }).join("") + "</dl>";
+      }
+      return html;
+    }
     function updateExportName() {
       if (!blocks || blocks.information.short) {
         slotSelect.disabled = true;
@@ -461,6 +772,36 @@
       parsed = bundle; fileName = name;
       try { blocks = parser.parseBlocks(bundle.origPlain); }
       catch (error) { blocks = null; }
+      const meta = bundle.meta && typeof bundle.meta === "object" ? bundle.meta : {};
+      let player = null, character = null, inventory = null, etc = null;
+      if (blocks) {
+        const blockMap = new Map(blocks.entries.map((entry) => [entry.index, blockBytes(bundle, entry)]));
+        if (blockMap.has(1)) player = parser.parsePlayer(blockMap.get(1));
+        if (blockMap.has(2)) character = parser.parseCharacter(blockMap.get(2));
+        if (blockMap.has(3)) inventory = parser.parseInventory(blockMap.get(3), true);
+        if (blockMap.has(6)) etc = parser.parseEtc(blockMap.get(6));
+      }
+      const mapId = player && player.valid ? player.mapId : Number(meta.map_id);
+      const roleName = character && character.valid ? className(character.classIndex) :
+        (Number.isInteger(Number(meta.class_idx)) ? className(Number(meta.class_idx)) : "未知");
+      const savedAt = meta.save_time != null ? meta.save_time : (blocks ? blocks.information.saveTimeMs : null);
+      const moduleState = meta.module_state != null ? meta.module_state : (bundle.module.length ? 1 : 0);
+      const warehouseCount = meta.warehouse_count != null ? meta.warehouse_count : (bundle.warehouse.length ? parser.parseWarehouse(bundle.warehouse).count : 0);
+      $("summary-info").innerHTML =
+        '<div class="summary-cell"><span class="summary-label">地图</span><span class="summary-value">' + esc(Number.isFinite(mapId) ? mapName(mapId) : "未知") + "</span>" +
+        '<span class="small-note number">' + esc(Number.isFinite(mapId) ? mapId : "—") + "</span></div>" +
+        '<div class="summary-cell"><span class="summary-label">主角等级 / 职业</span><span class="summary-value">' +
+        '<span class="number">' + esc(meta.hero_level == null ? "未知" : meta.hero_level) + "</span> · " + esc(roleName) + "</span></div>" +
+        '<div class="summary-cell"><span class="summary-label">存档版本 / 时间</span><span class="summary-value number">' +
+        esc(meta.save_version == null && blocks ? blocks.information.version : (meta.save_version == null ? "未知" : meta.save_version)) + "</span>" +
+        '<span class="small-note">' + (savedAt == null ? "时间未知" : fmtTime(BigInt(savedAt))) + "</span></div>" +
+        '<div class="summary-cell"><span class="summary-label">导出时间</span><span class="summary-value number">' +
+        esc(parser.isoTime(bundle.exportTimeMs)) + "</span><span class=\"small-note number\">" + bundle.exportTimeMs.toString() +
+        " ms</span></div>" +
+        '<div class="summary-cell"><span class="summary-label">模块状态</span><span class="summary-value">' +
+        (Number(moduleState) === 1 ? "有 sidecar" : "无 sidecar") + (meta.module_state == null ? "（按内容推断）" : "") + "</span></div>" +
+        '<div class="summary-cell"><span class="summary-label">仓库文件数</span><span class="summary-value number">' +
+        esc(warehouseCount == null ? "未知" : warehouseCount) + "</span></div>";
       $("file-info").innerHTML =
         pair("文件名", esc(name)) +
         pair("文件大小", '<span class="value">' + raw.length + " B</span>") +
@@ -487,13 +828,65 @@
           pair("块数", '<span class="value">' + blocks.count + "</span>") +
           pair("块 0 偏移 / 长度", '<span class="value">0x' + parser.hex(blocks.entries[0].dataAbs, 4) + " / " + blocks.entries[0].len + " B</span>");
         if (info.short) save += pair("块 0 信息", '<span class="value">' + info.len + " B（不足 33 B，仅显示长度）</span>");
-        else save += pair("块 0 槽位", '<span class="value">0x' + parser.hex(info.slot, 2) + ' (' + info.slot + ')</span>') +
-          pair("存档时间", fmtTime(info.saveTimeMs)) + pair("版本", '<span class="value">' + info.version + "</span>");
+        else save += pair("槽位 / 连接次数", '<span class="value">0x' + parser.hex(info.slot, 2) + " (" + info.slot + "，已归一化) · " + info.connectionCount + "</span>") +
+          pair("建档时间", fmtTime(info.createTimeMs)) + pair("存档时间", fmtTime(info.saveTimeMs)) +
+          pair("build / 常量 / 版本", '<span class="value">' + info.build + " / " + info.constant + " / " + info.version + "</span>");
         $("save-info").innerHTML = save;
       } else {
         $("save-info").innerHTML = pair("明文长度", '<span class="value">' + bundle.origPlain.length + " B</span>") +
           pair("块表", '<span class="badge warn">无法解析 · ' + esc(bundle.blockError || "无效块表") + "</span>");
       }
+      if (blocks) {
+        let decoded = "";
+        const blockMap = new Map(blocks.entries.map((entry) => [entry.index, { entry, bytes: blockBytes(bundle, entry) }]));
+        if (player) {
+          const data = player.valid
+            ? '<dl class="kv">' + pair("地图", esc(mapName(player.mapId)) + ' <span class="value">(' + player.mapId + ")</span>") +
+              pair("主角槽", '<span class="value">' + player.heroSlot + "</span>") +
+              pair("队伍槽位", '<span class="value">' + player.teamSlots.join(" / ") + "</span>") +
+              pair("主控 / 当前槽", '<span class="value">' + player.mainSlot + " / " + player.currentSlot + "</span>") +
+              pair("佣兵槽数", '<span class="value">' + player.mercenaryCount + "</span>") + "</dl>"
+            : '<p class="warning">' + esc(player.reason) + "</p>";
+          decoded += '<section class="subsection"><h3 class="subsection-title">块 1 · Player</h3>' + data + "</section>";
+        }
+        if (character) {
+          const data = character.valid
+            ? '<dl class="kv">' + pair("记录数", '<span class="value">' + character.recordCount + "</span>") +
+              pair("主角等级", '<span class="value">' + character.level + "</span>") +
+              pair("职业", esc(className(character.classIndex)) + ' <span class="value">(' + character.classIndex + ")</span>") +
+              pair("记录区", '<span class="value">偏移 ' + character.recordOffset + " · " + character.recordLength + " B</span>") + "</dl>" +
+              '<p class="decode-note">其余角色字段未解码。</p>'
+            : '<p class="warning">' + esc(character.reason) + "</p>";
+          decoded += '<section class="subsection"><h3 class="subsection-title">块 2 · 角色信息</h3>' + data + "</section>";
+        }
+        if (inventory) {
+          decoded += '<section class="subsection"><h3 class="subsection-title">块 3 · 背包 / Inventory</h3>' +
+            (inventory.gold == null ? "" : '<p class="small-note">金币：<strong class="number">' + inventory.gold + "</strong></p>") +
+            renderItemsTable(inventory.items, "items-table") +
+            '<p class="small-note">已解析 <span class="number">' + inventory.items.length + "</span> 条，剩余 <span class=\"number\">" +
+            inventory.remaining + " B</span>" + (inventory.stopped ? " · 终止：" + esc(inventory.stopped) : " · 正常结束") + "</p></section>";
+        }
+        if (etc) {
+          decoded += '<section class="subsection"><h3 class="subsection-title">块 6 · ETC</h3>';
+          if (etc.valid) decoded += '<dl class="kv">' + pair("合成配方书", '<span class="value">' + etc.recipeLen + " B</span>") +
+            pair("地图垃圾条目", '<span class="value">' + etc.trashCount + " 条</span>") +
+            pair("存档点提示", '<span class="value">' + etc.noticeLen + " B</span>") + "</dl>";
+          else {
+            const entry = blockMap.get(6).entry, bytes = blockMap.get(6).bytes;
+            decoded += '<p class="warning">布局不匹配 · 块大小 ' + entry.len + " B</p>" +
+              '<code class="hex-view">' + Array.from(bytes.subarray(0, 64), (value) => value.toString(16).padStart(2, "0")).join(" ") + "</code>";
+          }
+          decoded += "</section>";
+        }
+        for (const index of [4, 5]) {
+          const value = blockMap.get(index);
+          if (!value) continue;
+          decoded += '<section class="subsection"><h3 class="subsection-title">块 ' + index + "</h3><p class=\"unparsed-row\">该块字段未解码 · " +
+            '<span class="number">' + value.entry.len + " B</span></p><code class=\"hex-view\">" +
+            Array.from(value.bytes.subarray(0, 64), (byte) => byte.toString(16).padStart(2, "0")).join(" ") + "</code></section>";
+        }
+        $("decoded-save").innerHTML = decoded;
+      } else $("decoded-save").innerHTML = "";
       $("module-info").innerHTML = "";
       const msav = parser.parseMsav(bundle.module);
       if (msav.empty) $("module-info").innerHTML = '<p class="empty-note">仅原版备份</p>';
@@ -503,29 +896,80 @@
           pair("槽位", '<span class="value">' + msav.slot + "</span>") +
           pair("generation", '<span class="value">' + msav.generation.toString() + "</span>") +
           pair("section 数", '<span class="value">' + msav.count + "</span>") + "</dl>";
-        if (msav.sections.length) html += '<div class="sections" style="margin-top:12px">' + msav.sections.map((s) =>
-          '<div class="section-row"><span class="name">' + esc(s.name) + '</span><span class="subtle">v' + s.version + '</span><span class="value">' +
-          s.payloadLen + ' B · CRC32 ' + (s.crcOk ? "通过" : "不匹配") + "</span></div>").join("") + "</div>";
+        if (msav.sections.length) html += '<div class="sections" style="margin-top:12px">' + msav.sections.map((section) => {
+          let payloadView = "";
+          try {
+            const json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(section.payload));
+            payloadView = renderModuleJson(section, json);
+          } catch (_) {
+            payloadView = '<code class="hex-view">' + Array.from(section.payload.subarray(0, 64),
+              (value) => value.toString(16).padStart(2, "0")).join(" ") + "</code>";
+          }
+          return '<section class="bag-group"><div class="section-row"><span class="name">' + esc(section.name) +
+            '</span><span class="subtle">v' + section.version + '</span><span class="value">' +
+            section.payloadLen + ' B · CRC32 ' + (section.crcOk ? "通过" : "不匹配") + "</span></div>" +
+            payloadView + "</section>";
+        }).join("") + "</div>";
         $("module-info").innerHTML = html;
       }
-      const warehouse = parser.parseWarehouse(bundle.warehouse, bundle.formatVersion);
+      const warehouse = parser.parseWarehouse(bundle.warehouse);
       if (warehouse.empty) $("warehouse-info").innerHTML = '<p class="empty-note">无仓库数据</p>';
       else if (!warehouse.valid) $("warehouse-info").innerHTML = '<p class="warning">仓库段损坏，已降级显示。原版明文仍可导出。</p><p class="empty-note">已解析项目：' + warehouse.items.length + "</p>";
       else if (!warehouse.items.length) $("warehouse-info").innerHTML = '<p class="empty-note">0 项</p>';
       else $("warehouse-info").innerHTML = '<div class="sections">' + warehouse.items.map((item) => {
-        const state = item.flags === null ? "密文（需源设备密钥）" : (item.flags & 1) ? "明文 wh4" : "密文（需源设备密钥）";
-        const flags = item.flags === null ? "无 flags" : "flags=0x" + parser.hex(item.flags, 2);
-        return '<div class="section-row"><span class="name">' + esc(item.suffix) + '</span><span class="subtle">' + flags +
-          " · " + state + '</span><span class="value">' + item.dataLen + " B</span></div>";
+        const state = item.flags & 1 ? "明文 wh4" : "密文（需源设备密钥）";
+        const flags = "flags=0x" + parser.hex(item.flags, 2);
+        let details = "";
+        if (item.flags & 1) {
+          const wh4 = parser.parseWarehouseRecord(item.data);
+          if (!wh4.valid) details = '<p class="warning">wh4 明文头或 WH96 段布局不匹配。</p>';
+          else {
+            const suffixId = item.suffix.replace(/\.bak$/, "").replace(/^\.wh4-/, "").toLowerCase();
+            details = '<dl class="kv" style="margin-top:10px">' +
+              pair("仓库 ID", '<span class="value">0x' + wh4.id.toString(16).padStart(16, "0") +
+                (suffixId === wh4.id.toString(16).padStart(16, "0") ? " · 与 suffix 一致" : " · 与 suffix 不一致") + "</span>") +
+              pair("wh4 槽位", '<span class="value">' + wh4.slot + "</span>") +
+              pair("FNV +0x38", '<span class="value">stored ' + wh4.storedFnv.toString(16).padStart(16, "0") +
+                " · computed " + wh4.computedFnv.toString(16).padStart(16, "0") + " · " + (wh4.fnvOk ? "通过" : "不匹配") + "</span>") + "</dl>";
+            details += wh4.segments.map((segment, index) => {
+              if (index > 0 && wh4.duplicateSegments) return '<p class="small-note">WH96v002 段 ' + (index + 1) + "：与段 1 逐字节相同的重复副本</p>";
+              const inventory = segment.inventory;
+              const tailText = inventory.stopped
+                ? (inventory.remaining > 0 ? '<p class="small-note">尾部未解码 <span class="number">' + inventory.remaining + " B</span></p>" : "")
+                : (inventory.trailingZeroLen > 0 ? '<p class="small-note">零填充 <span class="number">' + inventory.trailingZeroLen + " B</span></p>" : "");
+              return '<section class="subsection"><h4 class="subsection-title">WH96v002 段 ' + (index + 1) +
+                (wh4.duplicateSegments ? " · 与另一段重复同一内容" : "") + "</h4>" +
+                '<dl class="kv">' + pair("条目区长度", '<span class="value">' + segment.entriesLen + " B</span>") +
+                pair("条目 chk", '<span class="value">0x' + parser.hex(segment.checksum, 8) + "</span>") +
+                pair("已解析物品", '<span class="value">' + inventory.items.length + " 条</span>") + "</dl>" +
+                renderItemsTable(inventory.items, "items-table") + tailText + "</section>";
+            }).join("") || '<p class="small-note">没有 WH96v002 段。</p>';
+            if (wh4.tailLen > 0) details += '<p class="small-note">' + (wh4.zeroTail ? "零填充 " : "尾部未解码 ") +
+              '<span class="number">' + wh4.tailLen + " B</span></p>";
+          }
+        }
+        return '<section class="bag-group"><div class="section-row"><span class="name">' + esc(item.suffix) + '</span><span class="subtle">' + flags +
+          " · " + state + (/\.bak$/.test(item.suffix) ? " · 游戏备份副本" : "") + '</span><span class="value">' + item.dataLen + " B</span></div>" +
+          (details || (item.flags & 1 ? "" : '<p class="small-note">密文，需源设备密钥。</p>')) + "</section>";
       }).join("") + "</div>";
       const c18 = parser.parseC18(bundle.c18, bundle.sourceSlot);
       if (c18.empty) $("c18-info").innerHTML = '<p class="empty-note">无 C18 镜像</p>';
       else if (!c18.valid) $("c18-info").innerHTML = '<p class="empty-note">C18 镜像格式无效</p>';
+      else if (c18.unsupportedLayout) $("c18-info").innerHTML =
+        '<dl class="kv">' + pair("标签", '<span class="value">' + esc(c18.label) + "</span>") +
+        pair("记录数", '<span class="value">' + c18.recordCount + "</span>") + "</dl>" +
+        '<p class="warning">旧版 C18 布局，不支持；记录内容未展开。</p>';
       else $("c18-info").innerHTML = '<dl class="kv">' +
         pair("标签", '<span class="value">' + esc(c18.label) + "</span>") +
         pair("来源槽位", '<span class="value">' + c18.slot + "</span>") +
         pair("记录数", '<span class="value">' + c18.recordCount + "</span>") +
-        pair("记录字节数", '<span class="value">' + c18.recordsLen + " B</span></dl>");
+        pair("记录字节数", '<span class="value">' + c18.recordsLen + " B</span>") +
+        pair("非空记录", '<span class="value">' + c18.records.length + "</span>") +
+        pair("非空索引", '<span class="value">' + c18.records.slice(0, 20).map((record) => record.index).join(", ") +
+          (c18.records.length > 20 ? " …" : "") + "</span>") + "</dl>" +
+        c18.records.map((record) => '<details class="inline-details"><summary>记录 ' + record.index +
+          " · 字段未解码（opaque）</summary><code class=\"hex-view\">" + record.headHex + "</code></details>").join("") +
+        '<p class="decode-note">C18 记录字段未解码；仅扫描空记录并显示前 32 B，不推断物品内容。</p>';
       $("meta-json").textContent = JSON.stringify(bundle.meta, null, 2);
       $("export-result").hidden = true;
       updateExportName();
@@ -536,18 +980,17 @@
       if (!file) return;
       try {
         errorBox.hidden = true;
+        if (!file.name.toLowerCase().endsWith(".qol.bak")) throw new Error("unsupported file type (only .qol.bak is supported)");
         const rawBuffer = await file.arrayBuffer();
         const raw = new Uint8Array(rawBuffer);
         const bundle = QolParser.parseBundle(raw);
         bundle.fileSha = await QolParser.sha256(raw);
         bundle.origSha = await QolParser.sha256(bundle.origPlain);
-        const includedWarehouse = bundle.formatVersion >= 2 ? bundle.warehouse : new Uint8Array(0);
-        const includedC18 = bundle.formatVersion === 4 ? bundle.c18 : new Uint8Array(0);
-        const combined = new Uint8Array(bundle.origPlain.length + bundle.module.length + includedWarehouse.length + includedC18.length);
+        const combined = new Uint8Array(bundle.origPlain.length + bundle.module.length + bundle.warehouse.length + bundle.c18.length);
         combined.set(bundle.origPlain, 0);
         combined.set(bundle.module, bundle.origPlain.length);
-        combined.set(includedWarehouse, bundle.origPlain.length + bundle.module.length);
-        combined.set(includedC18, bundle.origPlain.length + bundle.module.length + includedWarehouse.length);
+        combined.set(bundle.warehouse, bundle.origPlain.length + bundle.module.length);
+        combined.set(bundle.c18, bundle.origPlain.length + bundle.module.length + bundle.warehouse.length);
         bundle.checksum = (await QolParser.sha256(combined)).slice(0, 12);
         bundle.checksumMatches = bundle.meta && bundle.meta.checksum === bundle.checksum;
         try { QolParser.parseBlocks(bundle.origPlain); }
