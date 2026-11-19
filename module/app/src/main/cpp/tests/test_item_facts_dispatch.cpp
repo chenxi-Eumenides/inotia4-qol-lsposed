@@ -3606,6 +3606,31 @@ void test_debug_item_raw_golden() {
     g_debug_raw_mode = 0;
 }
 
+// 已装备物品同类替换门（item_category_matches_type_flags）纯编码回归：
+// 类别 = I_TYPE bits6-15；稀有度等其余位不参与比较，类别不等必须拒绝。
+void test_item_category_matches_type_flags() {
+    using ::item_category_matches_type_flags;
+    // 同类别、不同稀有度（bits2-5）→ true。
+    CHECK(item_category_matches_type_flags(
+        static_cast<uint16_t>((12 << 6) | (1 << 2)), static_cast<uint16_t>((12 << 6) | (3 << 2))));
+    // 完全相同 → true。
+    CHECK(item_category_matches_type_flags(static_cast<uint16_t>(7 << 6),
+                                           static_cast<uint16_t>(7 << 6)));
+    // 不同类别 → false。
+    CHECK(!item_category_matches_type_flags(static_cast<uint16_t>(12 << 6),
+                                            static_cast<uint16_t>(13 << 6)));
+    // category 边界：0x3FF 与 0x3FF 相同 → true；0x3FF 与 0 → false；0 与 0x3FF → false。
+    constexpr uint16_t kMaxCategory = static_cast<uint16_t>(0x3FFu << 6);
+    CHECK(item_category_matches_type_flags(kMaxCategory, kMaxCategory));
+    CHECK(!item_category_matches_type_flags(kMaxCategory, 0));
+    CHECK(!item_category_matches_type_flags(0, kMaxCategory));
+    CHECK(item_category_matches_type_flags(0, 0));
+    // 只差低 6 位（稀有度/其它位）→ true。
+    CHECK(item_category_matches_type_flags(0, 0x3Fu));
+    CHECK(item_category_matches_type_flags(static_cast<uint16_t>((100 << 6) | 0x2Au),
+                                           static_cast<uint16_t>((100 << 6) | 0x15)));
+}
+
 int main() {
     test_lifecycle_and_responses();
     test_static_not_ready_holds_snapshot();
@@ -3615,6 +3640,7 @@ int main() {
     test_item_state_without_registered_sources_is_valid_json();
     test_native_write_ticket_without_bag_source();
     test_debug_item_raw_golden();
+    test_item_category_matches_type_flags();
     std::printf("item_facts_dispatch: pass=%d fail=%d\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

@@ -29,6 +29,7 @@ enum {
     kQolErrCancelled = 8,
     kQolErrBlocked = 9,
     kQolErrBusy = 10,
+    kQolErrCategoryMismatch = 11, // 已装备物品原地覆盖时类别（物品 ID）不一致，请求被拒绝
 };
 
 #ifdef __cplusplus

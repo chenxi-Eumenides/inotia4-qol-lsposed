@@ -67,6 +67,17 @@ inline qol::contracts::QolItemCountEncoding item_count_encoding_from_flags(
         : qol::contracts::QolItemCountEncoding::kEncoded;
 }
 
+// 已装备物品原地覆盖 payload 只允许同类替换：类别 = I_TYPE bits6-15（对物品而言即
+// ITEMDATABASE 下标）。换类别会让装备槽按新类别取 costume/sprite，渲染层可能拿到
+// 无像素数据的图层，因此按类别精确比较。
+inline bool item_category_matches_type_flags(uint16_t target_type_flags,
+                                             uint16_t incoming_type_flags) {
+    constexpr uint16_t kCategoryShift = 6;
+    constexpr uint16_t kCategoryMask = 0x3FF;
+    return ((target_type_flags >> kCategoryShift) & kCategoryMask) ==
+           ((incoming_type_flags >> kCategoryShift) & kCategoryMask);
+}
+
 // 仅测试/调试（GET /api/debug/item/raw）：读槽位物品原始字节并位分解输出，纯读取不写内存。
 // 自 api/native/game_inventory_read.inc 整函数下沉（语义与字节零变更），bridge 直接消费其 JSON。
 std::string debug_item_raw_json(int32_t bag, int32_t slot);

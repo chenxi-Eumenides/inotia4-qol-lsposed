@@ -664,3 +664,16 @@ Oracle 已完成本范围最终静态复核：R01/R02 修复确认、无新增�
 | 实现（本次） | 混沌倍率卡说明行按变体区分：C18 显示「主属性词条（力/敏/体/智/精）不受倍率影响」，其他变体显示「仅影响伤害/防御，词条数值不变」。保持原行为，不放大词条存储值，也不改游戏口径。 | `plugins/item_editor/ui/cards/numeric_card.cpp`。 |
 | 构建 | **PASS**：`scripts/build-debug.sh` 成功，`output/inotia4_qol_lsposed_debug_2611180214_cda2fb90cf2c.apk`（SHA-256 `cda2fb90cf2c…`）。 | 构建成功不替代设备验收。 |
 | VM-ITEM-EDITOR-05 | **NOT_ACCEPTED（待真机）**。 | C18 下打开装备的混沌倍率卡，确认显示「当前：200%」与「主属性词条（力/敏/体/智/精）不受倍率影响」；其他变体显示「仅影响伤害/防御，词条数值不变」。 |
+
+### 5.44 `item_editor` 已装备物品只允许同类替换（2026-11-20；Host/静态/构建通过，真机待验）
+
+| 验证项 | 当前结果 | 范围与未完成项 |
+|---|---|---|
+| 背景（崩溃现场） | **已符号化**：`apk/logs/qol-crash-闪退.log` 为 `SIGSEGV SEGV_MAPERR fault=0x0`（GLThread），`pc=libgame.so+0xa7e20` = `GRP_ApplyOneColorTone` 的 `ldrh w0,[x20]` 且 `x20=0`；调用链 `GRP_ApplyOneColorTone ← GRP_ApplyColorTone ← SPR_DrawRotate ← CHAR_DrawEx ← CHAR_Draw ← MAP_DrawLayer ← GAMESTATE_DrawPlay ← MainProcess ← TM_Run`。即某个角色精灵层的像素缓冲为空（`x8=[x6+0x10]=0`，surface 本身非空）。 | 符号化用 `apk/decoded/monster/lib/arm64-v8a/libgame.so`（MD5 `4c332e9b508b35fe1e97f1f26e56f04d`，与安装包内一致）。日志只能定位到“空像素缓冲”，不能证明触发源。 |
+| 触发路径（代码事实） | **已定位**：已装备物品不在任何袋子，`replace_item` 走 `keep_unowned_in_place` 原地覆盖 0x20 字节 payload（`memcpy(target,temp,I_OPTION_LIST)`）后 `CHAR_SetEquipItem → CHAR_InitializeFromEquip`，类别来自 draft 的 `item_id`，此前无任何类别约束；装备槽随后按新类别取 costume/sprite。 | `plugins/core.inventory/transfer/replace_item.cpp`、`game/ops/item_inventory_state_write.cpp`。 |
+| 实现 | **已完成**：①`contracts/result.h` 追加 `kQolErrCategoryMismatch = 11`（既有值不变）；②`game/read/item_class.h` 新增纯函数 `item_category_matches_type_flags`（`I_TYPE` bits6-15 / shift 6 / mask 0x3FF）；③`game/ops/item_inventory_state_write.cpp` 抽出 `equipped_owner_of`（与 `refresh_equipped_slots` 同一扫描范围：队员 0..2 + 菜单角色），在载荷写入与词缀链表交换**之前**校验已装备目标的类别，不一致时 `free_loaded_item(temp_handle)` 并返回 `kQolErrCategoryMismatch`，目标/链表/装备槽零写入；④`plugins/item_editor/ui/actions.cpp` 区分该错误码，弹「已装备物品需同一物品」，失败日志追加 `reason=equipped_category_mismatch`。 | 只约束「已装备目标 + 整体 payload 覆盖」；袋子内替换与字段级 `apply_payload_mutation` 不受影响。其他佣兵槽不在扫描范围，既不会被重设也不会被拦截（与既有口径一致）。 |
+| Host | **PASS**：`item_facts_dispatch_tests` 新增 `test_item_category_matches_type_flags`（同类异稀有度、异类别、0x3FF/0 边界、仅低 6 位不同共 12 条断言，`pass=464 fail=0`）；`ctest -R "item_facts\|inventory_remove_wrapper\|core_inventory_store\|item_editor_draft"` **5/5** 通过。 | |
+| 静态检查 | **PASS**：`uv run python scripts/maintenance/check_arch.py` 八步全部通过，0 error / 30 条既有 R5 软告警；`git diff --check` clean。 | |
+| 构建 | **PASS**：`scripts/build-debug.sh` 成功，`output/inotia4_qol_lsposed_debug_2611200033_f41fabd84ab2.apk`（SHA-256 `f41fabd84ab2…`）。 | 构建成功不替代设备验收。 |
+| 真机 | **NOT_ACCEPTED（待真机）**。 | ①已装备武器 → 编辑器改成别的类别 → 替换：弹「已装备物品需同一物品」，物品与属性不变，无崩溃；②已装备武器 → 只改品质/词条/强化 → 替换：成功、属性立即刷新；③袋子内物品跨类别替换仍成功（不受此约束）；④装备后连续打怪（含掉落结算）10 分钟无同类 SIGSEGV。 |
+| 既存问题（非本次） | `test_settings_catalog_abi.cpp:237` 的 `static_assert(sizeof(PluginDescriptor) == 232)` 失败：`873556ae` 追加 `panel_providers/panel_provider_count` 后布局变大而未同步该断言。 | 与本次改动无关，需单独修复。 |

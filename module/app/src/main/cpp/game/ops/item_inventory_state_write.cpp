@@ -1534,11 +1534,10 @@ QolResult apply_payload_mutation(contracts::QolItemHandle handle,
     return transfer_error(kQolErrInvalidArgument, "unknown payload mutation");
 }
 
-// 原地覆盖 payload 时物品对象地址不变，装备槽仍指向它；角色属性按 attr 脏位缓存，
-// 不重设槽位就会继续显示替换前的数值。重设同一槽位走原版 CHAR_SetEquipItem →
-// CHAR_InitializeFromEquip，与正常穿脱同一条刷新路径（也刷新装备与动作信息显示）。
-void refresh_equipped_slots(void* item) {
-    if (item == nullptr || fn_set_equip_item == nullptr) return;
+// 返回装备该物品的角色指针与槽位；未装备返回 nullptr。扫描范围与装备槽重设一致：
+// 队员 0..2 与当前菜单角色（其他佣兵槽不在该范围，见调用点注释）。
+void* equipped_owner_of(void* item, int32_t* out_slot) {
+    if (item == nullptr) return nullptr;
     std::initializer_list<void*> characters{member_or_null(0), member_or_null(1),
                                             member_or_null(2), char_menu_character()};
     for (void* character : characters) {
@@ -1547,10 +1546,34 @@ void refresh_equipped_slots(void* item) {
         if (!game_memory_accessible(slots, sizeof(void*) * C_EQUIP_SLOTS, 'r')) continue;
         for (size_t slot = 0; slot < C_EQUIP_SLOTS; ++slot) {
             if (slots[slot] != item) continue;
-            fn_set_equip_item(character, static_cast<int32_t>(slot), item);
-            return;
+            if (out_slot != nullptr) *out_slot = static_cast<int32_t>(slot);
+            return character;
         }
     }
+    return nullptr;
+}
+
+// 原地覆盖 payload 时物品对象地址不变，装备槽仍指向它；角色属性按 attr 脏位缓存，
+// 不重设槽位就会继续显示替换前的数值。重设同一槽位走原版 CHAR_SetEquipItem →
+// CHAR_InitializeFromEquip，与正常穿脱同一条刷新路径（也刷新装备与动作信息显示）。
+void refresh_equipped_slots(void* item) {
+    if (item == nullptr || fn_set_equip_item == nullptr) return;
+    int32_t equipped_slot = -1;
+    void* character = equipped_owner_of(item, &equipped_slot);
+    if (character != nullptr) fn_set_equip_item(character, equipped_slot, item);
+}
+
+// 读 item + I_TYPE 的 u16 位域（bits2-5 稀有度、bits6-15 类别）。物品内存不可读时
+// fail-closed 返回 kQolErrNotReady，调用方不得拿未初始化的位域做比较判定。
+QolResult item_type_flags_of(void* item, uint16_t* out_flags) {
+    if (item == nullptr || out_flags == nullptr) {
+        return transfer_error(kQolErrInvalidArgument, "invalid item type flags arguments");
+    }
+    if (!game_memory_accessible(item, I_TYPE + sizeof(uint16_t), 'r')) {
+        return transfer_error(kQolErrNotReady, "item type not readable");
+    }
+    *out_flags = *reinterpret_cast<uint16_t*>(static_cast<uint8_t*>(item) + I_TYPE);
+    return contracts::ok();
 }
 
 QolResult apply_payload_to_item(contracts::QolItemHandle item, const uint8_t* payload,
@@ -1572,6 +1595,29 @@ QolResult apply_payload_to_item(contracts::QolItemHandle item, const uint8_t* pa
         (void)free_loaded_item(temp_handle);
         return contracts::succeeded(result) ? transfer_error(kQolErrNotFound, "temp not found")
                                             : result;
+    }
+
+    // 已装备物品不在任何袋子里，替换走原地覆盖（对象地址不变）后经
+    // CHAR_SetEquipItem → CHAR_InitializeFromEquip 重算装备槽。类别 = I_TYPE bits6-15
+    // （对物品而言即 ITEMDATABASE 下标 = 物品 ID），换成别的类别后装备槽会按新类别取
+    // costume/sprite，渲染层可能拿到像素指针为 0 的 sprite（真机 SIGSEGV 在
+    // GRP_ApplyOneColorTone）。因此已装备目标只允许同类替换；校验放在任何写入
+    // （含词缀链表交换）之前，失败时释放临时对象，目标/链表/装备槽保持原样。
+    int32_t equipped_slot = -1;
+    if (equipped_owner_of(target, &equipped_slot) != nullptr) {
+        uint16_t target_flags = 0;
+        uint16_t incoming_flags = 0;
+        QolResult read = item_type_flags_of(target, &target_flags);
+        if (contracts::succeeded(read)) read = item_type_flags_of(temp, &incoming_flags);
+        if (!contracts::succeeded(read)) {
+            (void)free_loaded_item(temp_handle);
+            return read;
+        }
+        if (!item_category_matches_type_flags(target_flags, incoming_flags)) {
+            (void)free_loaded_item(temp_handle);
+            return transfer_error(kQolErrCategoryMismatch,
+                                  "equipped item replaced with a different category");
+        }
     }
 
     // 词条链表节点由 ITEMOPTPOOL 独立分配，ITEMPOOL_Free 会释放 item+0x20

@@ -398,11 +398,12 @@ void execute_replace_item() {
     QolBagMutationResult replaced{};
     const QolResult result = api->replace_item(g_draft.source, &transfer, &replaced);
     if (!succeeded(result)) {
-        set_status(kStatusFailed, "替换物品失败");
-        char line[128];
+        const bool category_mismatch = result.code == kQolErrCategoryMismatch;
+        set_status(kStatusFailed, category_mismatch ? "已装备物品需同一物品" : "替换物品失败");
+        char line[160];
         std::snprintf(line, sizeof(line),
-                      "op=action action=replace_item step=replace result=failed code=%d",
-                      result.code);
+                      "op=action action=replace_item step=replace result=failed code=%d reason=%s",
+                      result.code, category_mismatch ? "equipped_category_mismatch" : "replace_failed");
         log_action(line);
         return;
     }
