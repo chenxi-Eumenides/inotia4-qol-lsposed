@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>存档明文导出 · Inotia 4</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #18212b;
+      --muted: #65717d;
+      --soft: #89949e;
+      --panel: #fffdf8;
+      --panel-strong: #fff;
+      --stage: #eef1f3;
+      --border: #d8dde1;
+      --border-strong: #bbc4ca;
+      --accent: #e4572e;
+      --accent-soft: rgba(228, 87, 46, .11);
+      --success: #16794a;
+      --success-soft: rgba(22, 121, 74, .11);
+      --danger: #b42318;
+      --danger-soft: rgba(180, 35, 24, .1);
+      --shadow: 0 16px 45px rgba(20, 31, 41, .1);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --ink: #e9eef2;
+        --muted: #a8b2bb;
+        --soft: #73808b;
+        --panel: #151b20;
+        --panel-strong: #1d252c;
+        --stage: #080b0e;
+        --border: #2e3840;
+        --border-strong: #45515b;
+        --accent: #ff7652;
+        --accent-soft: rgba(255, 118, 82, .14);
+        --success: #62d59a;
+        --success-soft: rgba(98, 213, 154, .12);
+        --danger: #ff8e86;
+        --danger-soft: rgba(255, 142, 134, .13);
+        --shadow: 0 16px 45px rgba(0, 0, 0, .35);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        radial-gradient(ellipse at 7% 0%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 34rem),
+        var(--stage);
+      font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      font-size: 14px;
+      line-height: 1.55;
+    }
+    button, input, select { font: inherit; }
+    button, select { cursor: pointer; }
+    .shell { width: min(1080px, calc(100% - 36px)); margin: 0 auto; padding: 34px 0 56px; }
+    .masthead { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 23px; }
+    .brand { display: flex; gap: 14px; min-width: 0; }
+    .brand-mark {
+      display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px;
+      border: 1px solid var(--accent); border-radius: 11px 3px 11px 3px;
+      color: var(--accent); background: var(--accent-soft);
+    }
+    .brand-mark svg { width: 20px; height: 20px; }
+    .eyebrow { margin: 0 0 4px; color: var(--accent); font: 700 10px/1.4 "SFMono-Regular", Consolas, monospace; letter-spacing: .16em; }
+    h1 { margin: 0; font-family: "STKaiti", "KaiTi", "Noto Serif CJK SC", serif; font-size: clamp(24px, 4vw, 32px); letter-spacing: .03em; line-height: 1.15; }
+    .intro { max-width: 730px; margin: 9px 0 0; color: var(--muted); font-size: 13px; }
+    .offline-tag { flex: 0 0 auto; padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px; color: var(--muted); font: 700 10px "SFMono-Regular", Consolas, monospace; letter-spacing: .08em; }
+    .picker {
+      display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 102px;
+      padding: 19px 21px; border: 1px dashed var(--border-strong); border-radius: 12px 4px 12px 4px;
+      background: color-mix(in srgb, var(--panel) 82%, transparent); transition: border-color .16s, background-color .16s;
+    }
+    .picker.is-over { border-color: var(--accent); background: var(--accent-soft); }
+    .picker-copy { min-width: 0; }
+    .picker-title { margin: 0 0 3px; font-weight: 750; font-size: 15px; }
+    .picker-note { margin: 0; color: var(--muted); font-size: 12px; }
+    .button {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px;
+      padding: 0 14px; border: 1px solid var(--border); border-radius: 8px;
+      color: var(--ink); background: var(--panel-strong); font-weight: 700; white-space: nowrap;
+      transition: border-color .16s, color .16s, background-color .16s;
+    }
+    .button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+    .button:focus-visible, select:focus-visible, summary:focus-visible, .picker:focus-visible {
+      outline: 3px solid color-mix(in srgb, var(--accent) 42%, transparent); outline-offset: 2px;
+    }
+    .button.primary { border-color: var(--accent); color: #fff; background: var(--accent); }
+    .button.primary:hover:not(:disabled) { color: #fff; background: color-mix(in srgb, var(--accent) 82%, #111); }
+    .button:disabled { cursor: not-allowed; opacity: .46; }
+    .button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    input[type=file] { display: none; }
+    .error[hidden], .results[hidden] { display: none; }
+    .error { margin: 14px 0 0; padding: 11px 13px; border: 1px solid color-mix(in srgb, var(--danger) 38%, var(--border)); border-left: 3px solid var(--danger); border-radius: 7px; color: var(--danger); background: var(--danger-soft); font-size: 13px; }
+    .results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; margin-top: 18px; }
+    .card { min-width: 0; padding: 17px 18px; border: 1px solid var(--border); border-radius: 10px 3px 10px 3px; background: var(--panel); box-shadow: 0 4px 14px rgba(20, 31, 41, .035); }
+    .card.full { grid-column: 1 / -1; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+    .card h2 { margin: 0; font-size: 13px; letter-spacing: .04em; }
+    .section-id { color: var(--soft); font: 700 10px "SFMono-Regular", Consolas, monospace; letter-spacing: .12em; }
+    .kv { display: grid; grid-template-columns: minmax(110px, .75fr) minmax(0, 1.5fr); gap: 7px 14px; margin: 0; }
+    .kv dt { color: var(--muted); font-size: 12px; }
+    .kv dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+    .mono, code, pre, .value { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-variant-numeric: tabular-nums; }
+    .value { font-size: 12px; overflow-wrap: anywhere; }
+    .badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 750; }
+    .badge.ok { color: var(--success); background: var(--success-soft); }
+    .badge.warn { color: var(--danger); background: var(--danger-soft); }
+    .warning { margin: 12px 0 0; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--danger) 32%, var(--border)); border-radius: 7px; color: var(--danger); background: var(--danger-soft); font-size: 12px; }
+    .export { margin-top: 15px; padding-top: 14px; border-top: 1px solid var(--border); }
+    .export-row { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
+    .field { display: grid; gap: 5px; color: var(--muted); font-size: 11px; }
+    select { min-height: 42px; padding: 0 34px 0 11px; border: 1px solid var(--border-strong); border-radius: 7px; color: var(--ink); background: var(--panel-strong); }
+    .export-file { margin-left: auto; color: var(--muted); font-size: 12px; align-self: center; }
+    .export-note { margin: 11px 0 0; padding: 10px 11px; border-left: 3px solid var(--accent); border-radius: 3px 7px 7px 3px; color: var(--muted); background: var(--accent-soft); font-size: 12px; line-height: 1.65; }
+    .export-note strong { color: var(--ink); }
+    .export-result { margin: 11px 0 0; color: var(--success); font-size: 12px; }
+    .sections { display: grid; gap: 8px; }
+    .section-row { display: grid; grid-template-columns: minmax(90px, 1fr) auto auto; align-items: baseline; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
+    .section-row .name { overflow-wrap: anywhere; }
+    .section-row .subtle { color: var(--muted); }
+    .empty-note { margin: 0; color: var(--muted); font-size: 12px; }
+    details { border-top: 1px solid var(--border); }
+    details summary { padding: 10px 0 0; color: var(--muted); font-size: 12px; font-weight: 700; cursor: pointer; }
+    pre { max-height: 370px; margin: 10px 0 0; padding: 12px; overflow: auto; border: 1px solid var(--border); border-radius: 7px; color: var(--ink); background: var(--stage); font-size: 11px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .drop-shade { position: fixed; inset: 12px; z-index: 5; display: none; place-items: center; border: 2px dashed var(--accent); border-radius: 15px; color: var(--accent); background: color-mix(in srgb, var(--panel) 90%, transparent); font-family: "STKaiti", "KaiTi", serif; font-size: clamp(20px, 5vw, 30px); font-weight: 700; pointer-events: none; }
+    body.dragging .drop-shade { display: grid; }
+    @media (max-width: 680px) {
+      .shell { width: min(100% - 24px, 560px); padding-top: 23px; }
+      .masthead { gap: 8px; }
+      .offline-tag { display: none; }
+      .picker { align-items: flex-start; flex-direction: column; padding: 16px; }
+      .picker .button { width: 100%; }
+      .results { grid-template-columns: 1fr; }
+      .card.full { grid-column: auto; }
+      .kv { grid-template-columns: minmax(95px, .65fr) minmax(0, 1.5fr); gap: 6px 10px; }
+      .export-file { width: 100%; margin-left: 0; }
+      .section-row { grid-template-columns: minmax(0, 1fr) auto; }
+      .section-row .subtle:last-child { grid-column: 1 / -1; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="masthead">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h9l5 5v10H5z"></path><path d="M14 4.5v5h5M8 14h8M8 17h5"></path></svg>
+        </div>
+        <div>
+          <p class="eyebrow">SAVE FORENSICS · OFFLINE</p>
+          <h1>存档明文导出</h1>
+          <p class="intro">读取 <code>.qol.bak</code> 容器，检查原版存档与附带数据，并导出明文副本。</p>
+        </div>
+      </div>
+      <span class="offline-tag">LOCAL ONLY · NO UPLOAD</span>
+    </header>
+
+    <section class="picker" id="drop-zone" aria-label="选择或拖入备份文件">
+      <div class="picker-copy">
+        <p class="picker-title">选择 <code>.qol.bak</code> / <code>.qol_save</code> 备份文件</p>
+        <p class="picker-note">文件仅在此浏览器页面内读取；也可将文件拖到页面任意位置。</p>
+      </div>
+      <label class="button" for="file-input">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"></path></svg>
+        选择文件
+      </label>
+      <input id="file-input" type="file" accept=".qol.bak,.qol_save,application/octet-stream">
+    </section>
+    <p class="error" id="error" role="alert" hidden></p>
+
+    <section class="results" id="results" aria-live="polite" hidden>
+      <article class="card">
+        <div class="card-head"><h2>文件</h2><span class="section-id">01 / FILE</span></div>
+        <dl class="kv" id="file-info"></dl>
+      </article>
+      <article class="card">
+        <div class="card-head"><h2>容器</h2><span class="section-id">02 / QSB1</span></div>
+        <dl class="kv" id="container-info"></dl>
+      </article>
+      <article class="card full">
+        <div class="card-head"><h2>校验</h2><span class="section-id">03 / INTEGRITY</span></div>
+        <dl class="kv" id="check-info"></dl>
+        <p class="warning" id="checksum-warning" hidden></p>
+      </article>
+      <article class="card full">
+        <div class="card-head"><h2>原版明文</h2><span class="section-id">04 / ORIGINAL SAVE</span></div>
+        <dl class="kv" id="save-info"></dl>
+        <div class="export">
+          <div class="export-row">
+            <label class="field" for="slot-select">导出槽位
+              <select id="slot-select">
+                <option value="keep">保持原值（0xFF）</option>
+                <option value="0">改写为 0</option>
+                <option value="1">改写为 1</option>
+                <option value="2">改写为 2</option>
+              </select>
+            </label>
+            <button class="button primary" id="export-button" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m0 0 5-5m-5 5-5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"></path></svg>
+              导出明文存档
+            </button>
+            <span class="export-file">文件名：<code id="export-name">—</code></span>
+          </div>
+          <p class="export-note"><strong>重要：导出的是已解密的明文。</strong>游戏原生读档要求使用本机设备密钥加密（payload + sumCipher + seed + sumPlain 容器）。浏览器无法离线加密，因此导出的文件用于分析、取证或后续处理，<strong>不能直接放回设备读档</strong>。</p>
+          <p class="export-result" id="export-result" role="status" aria-live="polite" hidden></p>
+        </div>
+      </article>
+      <article class="card">
+        <div class="card-head"><h2>模块 sidecar</h2><span class="section-id">05 / MODULE</span></div>
+        <div id="module-info"></div>
+      </article>
+      <article class="card">
+        <div class="card-head"><h2>仓库</h2><span class="section-id">06 / WAREHOUSE</span></div>
+        <div id="warehouse-info"></div>
+      </article>
+      <article class="card">
+        <div class="card-head"><h2>C18 镜像</h2><span class="section-id">07 / C18 IMAGE</span></div>
+        <div id="c18-info"></div>
+      </article>
+      <article class="card full">
+        <div class="card-head"><h2>metaJson</h2><span class="section-id">08 / METADATA</span></div>
+        <details><summary>展开 JSON</summary><pre id="meta-json"></pre></details>
+      </article>
+    </section>
+  </main>
+  <div class="drop-shade" aria-hidden="true">松开以读取备份文件</div>
+
+  <script id="qol-parser">
+  (function (root) {
+    "use strict";
+    const MAGIC = 0x51534231;
+    const MSAV_MAGIC = 0x4d534156;
+    const textDecoder = new TextDecoder("utf-8", { fatal: true });
+    const hex = (value, width) => value.toString(16).padStart(width, "0");
+    const sha256 = async (bytes) => {
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    };
+    function crc32(bytes) {
+      let crc = 0xffffffff;
+      for (let i = 0; i < bytes.length; i += 1) {
+        crc ^= bytes[i];
+        for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+      }
+      return (crc ^ 0xffffffff) >>> 0;
+    }
+    function isoTime(ms) {
+      try {
+        const date = new Date(Number(ms));
+        if (!Number.isFinite(date.getTime())) return "无法表示";
+        const pad = (n) => String(n).padStart(2, "0");
+        return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate()) +
+          "T" + pad(date.getHours()) + ":" + pad(date.getMinutes()) + ":" + pad(date.getSeconds());
+      } catch (_) { return "无法表示"; }
+    }
+    function parseBundle(bytes) {
+      if (bytes.length < 8) throw new Error("file too small");
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const payloadEnd = bytes.length - 4;
+      let offset = 0;
+      function need(n, segment) {
+        if (offset + n > payloadEnd) throw new Error("truncated before " + segment);
+      }
+      const magic = view.getUint32(offset, false); offset += 4;
+      if (magic !== MAGIC) throw new Error("bad magic");
+      need(14, "formatVersion/sourceSlot/reserved/exportTimeMs");
+      const formatVersion = view.getUint16(offset, false); offset += 2;
+      if (![1, 2, 3, 4].includes(formatVersion)) throw new Error("unsupported format version");
+      const sourceSlot = view.getUint8(offset++);
+      if (sourceSlot > 2) throw new Error("invalid sourceSlot");
+      const reserved = bytes.slice(offset, offset + 3); offset += 3;
+      const exportTimeMs = view.getBigUint64(offset, false); offset += 8;
+      function takeU32(segment) {
+        need(4, segment);
+        const n = view.getUint32(offset, false); offset += 4;
+        return n;
+      }
+      const origLen = takeU32("origLen");
+      need(origLen, "origPlain");
+      const origPlain = bytes.slice(offset, offset + origLen); offset += origLen;
+      const moduleLen = takeU32("moduleLen");
+      need(moduleLen, "module");
+      const module = bytes.slice(offset, offset + moduleLen); offset += moduleLen;
+      let warehouse = new Uint8Array(0);
+      if (formatVersion >= 2) {
+        const warehouseLen = takeU32("warehouseLen");
+        need(warehouseLen, "warehouse");
+        warehouse = bytes.slice(offset, offset + warehouseLen); offset += warehouseLen;
+      }
+      let c18 = new Uint8Array(0);
+      if (formatVersion === 4) {
+        const c18Len = takeU32("c18Len");
+        need(c18Len, "c18Image");
+        c18 = bytes.slice(offset, offset + c18Len); offset += c18Len;
+      }
+      need(2, "metaLen");
+      const metaLen = view.getUint16(offset, false); offset += 2;
+      need(metaLen, "metaJson");
+      const metaBytes = bytes.slice(offset, offset + metaLen); offset += metaLen;
+      if (offset !== payloadEnd) throw new Error("segment boundary mismatch");
+      let meta;
+      try { meta = JSON.parse(textDecoder.decode(metaBytes)); }
+      catch (error) { throw new Error("metaJson unreadable: " + (error instanceof Error ? error.message : String(error))); }
+      const storedCrc = view.getUint32(bytes.length - 4, false);
+      const computedCrc = crc32(bytes.subarray(0, bytes.length - 4));
+      if (storedCrc !== computedCrc) throw new Error("crc32 mismatch");
+      if (origLen < 14) throw new Error("origPlain too small");
+      return { formatVersion, sourceSlot, reserved, exportTimeMs, origPlain, module, warehouse, c18, meta, storedCrc, computedCrc };
+    }
+    function parseBlocks(plain) {
+      const view = new DataView(plain.buffer, plain.byteOffset, plain.byteLength);
+      if (plain.length < 10) throw new Error("block0 offset_rel invalid");
+      const firstOffsetRel = view.getUint16(8, true);
+      if (firstOffsetRel === 0 || firstOffsetRel % 4 !== 0) throw new Error("block0 offset_rel invalid");
+      const count = firstOffsetRel / 4;
+      const entries = [];
+      for (let i = 0; i < count; i += 1) {
+        const entryOffset = 8 + i * 4;
+        if (entryOffset + 4 > plain.length) throw new Error("block " + i + " out of bounds");
+        const offsetRel = view.getUint16(entryOffset, true);
+        const len = view.getUint16(entryOffset + 2, true);
+        const dataAbs = 8 + offsetRel;
+        if (dataAbs + len > plain.length) throw new Error("block " + i + " out of bounds");
+        entries.push({ index: i, offsetRel, len, dataAbs });
+      }
+      const first = entries[0];
+      let information = { len: first.len, short: first.len < 33, slot: null, saveTimeMs: null, version: null };
+      if (first.len >= 33) {
+        const base = first.dataAbs;
+        information = {
+          len: first.len, short: false, slot: plain[base],
+          saveTimeMs: view.getBigUint64(base + 13, true),
+          version: view.getUint32(base + 29, true)
+        };
+      }
+      return { count, entries, information };
+    }
+    function parseMsav(bytes) {
+      if (bytes.length === 0) return { empty: true };
+      try {
+        if (bytes.length < 17 || new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0, false) !== MSAV_MAGIC) return { valid: false };
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const formatVersion = view.getUint16(4, false), slot = view.getUint8(6);
+        const generation = view.getBigUint64(7, false), count = view.getUint16(15, false);
+        let offset = 17;
+        const sections = [];
+        for (let i = 0; i < count; i += 1) {
+          if (offset + 1 > bytes.length) return { valid: false };
+          const nameLen = bytes[offset++];
+          if (offset + nameLen + 6 > bytes.length) return { valid: false };
+          const name = Array.from(bytes.subarray(offset, offset + nameLen), (c) => c >= 32 && c < 127 ? String.fromCharCode(c) : "�").join("");
+          offset += nameLen;
+          const version = view.getUint16(offset, false), payloadLen = view.getUint32(offset + 2, false);
+          offset += 6;
+          if (offset + payloadLen + 4 > bytes.length) return { valid: false };
+          const payload = bytes.subarray(offset, offset + payloadLen); offset += payloadLen;
+          const storedCrc = view.getUint32(offset, false); offset += 4;
+          sections.push({ name, version, payloadLen, crcOk: crc32(payload) === storedCrc });
+        }
+        if (offset !== bytes.length - 4 || crc32(bytes.subarray(0, offset)) !== view.getUint32(offset, false)) return { valid: false };
+        return { valid: true, formatVersion, slot, generation, count, sections };
+      } catch (_) { return { valid: false }; }
+    }
+    function parseWarehouse(bytes, formatVersion) {
+      if (bytes.length === 0) return { empty: true, items: [] };
+      try {
+        if (bytes.length < 2) return { valid: false, items: [] };
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const count = view.getUint16(0, false);
+        let offset = 2;
+        const items = [];
+        for (let i = 0; i < count; i += 1) {
+          if (offset + 2 > bytes.length) return { valid: false, items };
+          const suffixLen = view.getUint16(offset, false); offset += 2;
+          if (suffixLen === 0 || offset + suffixLen + 4 > bytes.length) return { valid: false, items };
+          let suffix = "";
+          for (const byte of bytes.subarray(offset, offset + suffixLen)) suffix += byte < 128 ? String.fromCharCode(byte) : "�";
+          offset += suffixLen;
+          const dataLen = view.getUint32(offset, false); offset += 4;
+          let flags = null;
+          if (formatVersion >= 3) {
+            if (offset + 1 > bytes.length) return { valid: false, items };
+            flags = bytes[offset++];
+            if ((flags & 0xfe) !== 0) return { valid: false, items };
+          }
+          if (offset + dataLen > bytes.length) return { valid: false, items };
+          offset += dataLen;
+          if (items.some((item) => item.suffix === suffix)) return { valid: false, items };
+          items.push({ suffix, flags, dataLen });
+        }
+        return { valid: offset === bytes.length, count, items };
+      } catch (_) { return { valid: false, items: [] }; }
+    }
+    function parseC18(bytes, sourceSlot) {
+      if (bytes.length === 0) return { empty: true };
+      try {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        if (bytes.length < 2) return { valid: false };
+        const labelLen = view.getUint16(0, false);
+        let offset = 2;
+        if (labelLen === 0 || offset + labelLen + 12 > bytes.length) return { valid: false };
+        let label = "";
+        for (const byte of bytes.subarray(offset, offset + labelLen)) {
+          if (byte > 127) return { valid: false };
+          label += String.fromCharCode(byte);
+        }
+        offset += labelLen;
+        const slot = bytes[offset++];
+        const recordCount = view.getUint32(offset, false); offset += 4;
+        offset += 3;
+        const recordsLen = view.getUint32(offset, false); offset += 4;
+        if ((recordCount !== 96 && recordCount !== 192) ||
+            recordsLen !== recordCount * 0x230 ||
+            recordsLen !== bytes.length - offset || slot !== sourceSlot) return { valid: false };
+        return { valid: true, label, slot, recordCount, recordsLen };
+      } catch (_) { return { valid: false }; }
+    }
+    root.QolParser = { crc32, sha256, parseBundle, parseBlocks, parseMsav, parseWarehouse, parseC18, isoTime, hex };
+  })(window);
+  </script>
+  <script>
+  (function () {
+    "use strict";
+    const $ = (id) => document.getElementById(id);
+    const fileInput = $("file-input"), dropZone = $("drop-zone"), errorBox = $("error"), results = $("results");
+    const slotSelect = $("slot-select"), exportButton = $("export-button");
+    let parsed = null, blocks = null, fileName = "";
+    function esc(value) {
+      return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+    }
+    function pair(label, value, mono) {
+      return "<dt>" + esc(label) + "</dt><dd" + (mono ? ' class="value"' : "") + ">" + value + "</dd>";
+    }
+    function showError(message) {
+      errorBox.textContent = message;
+      errorBox.hidden = false;
+      results.hidden = true;
+      parsed = null; blocks = null;
+    }
+    function fmtTime(ms) {
+      return '<span class="value">' + esc(QolParser.isoTime(ms)) + '</span><br><span class="value">' + esc(ms.toString()) + " ms</span>";
+    }
+    function updateExportName() {
+      if (!blocks || blocks.information.short) {
+        slotSelect.disabled = true;
+        slotSelect.value = "keep";
+        $("export-name").textContent = "save" + (parsed ? parsed.sourceSlot : "原值") + ".dat";
+        return;
+      }
+      slotSelect.disabled = false;
+      const slot = slotSelect.value === "keep" ? parsed.sourceSlot : Number(slotSelect.value);
+      $("export-name").textContent = "save" + slot + ".dat";
+    }
+    function render(bundle, raw, name) {
+      const parser = QolParser;
+      parsed = bundle; fileName = name;
+      try { blocks = parser.parseBlocks(bundle.origPlain); }
+      catch (error) { blocks = null; }
+      $("file-info").innerHTML =
+        pair("文件名", esc(name)) +
+        pair("文件大小", '<span class="value">' + raw.length + " B</span>") +
+        pair("SHA-256", '<span class="value">' + esc(bundle.fileSha) + "</span>");
+      $("container-info").innerHTML =
+        pair("格式版本", '<span class="value">' + bundle.formatVersion + "</span>") +
+        pair("来源槽位", '<span class="value">0x' + parser.hex(bundle.sourceSlot, 2) + " (" + bundle.sourceSlot + ")</span>") +
+        pair("保留字节", '<span class="value">' + Array.from(bundle.reserved, (b) => parser.hex(b, 2)).join(" ") + "</span>") +
+        pair("导出时间", fmtTime(bundle.exportTimeMs));
+      $("check-info").innerHTML =
+        pair("容器 CRC32", '<span class="badge ok">通过</span> <span class="value">' + parser.hex(bundle.computedCrc, 8) + "</span>") +
+        pair("原始存档长度", '<span class="value">' + bundle.origPlain.length + " B</span>") +
+        pair("module 长度", '<span class="value">' + bundle.module.length + " B</span>") +
+        pair("warehouse 长度", '<span class="value">' + bundle.warehouse.length + " B</span>") +
+        pair("C18 镜像长度", '<span class="value">' + bundle.c18.length + " B</span>") +
+        pair("内容 checksum", '<span class="value">' + esc(bundle.checksum) + "</span>");
+      const checksumWarn = $("checksum-warning");
+      checksumWarn.hidden = bundle.checksumMatches;
+      checksumWarn.textContent = bundle.checksumMatches ? "" : "metaJson.checksum 不匹配：计算值 " + bundle.checksum + "，记录值 " + String(bundle.meta && bundle.meta.checksum != null ? bundle.meta.checksum : "（缺失）") + "。文件仍可导出，请留意来源完整性。";
+      if (blocks) {
+        const info = blocks.information;
+        let save = pair("明文长度", '<span class="value">' + bundle.origPlain.length + " B</span>") +
+          pair("SHA-256", '<span class="value">' + esc(bundle.origSha) + "</span>") +
+          pair("块数", '<span class="value">' + blocks.count + "</span>") +
+          pair("块 0 偏移 / 长度", '<span class="value">0x' + parser.hex(blocks.entries[0].dataAbs, 4) + " / " + blocks.entries[0].len + " B</span>");
+        if (info.short) save += pair("块 0 信息", '<span class="value">' + info.len + " B（不足 33 B，仅显示长度）</span>");
+        else save += pair("块 0 槽位", '<span class="value">0x' + parser.hex(info.slot, 2) + ' (' + info.slot + ')</span>') +
+          pair("存档时间", fmtTime(info.saveTimeMs)) + pair("版本", '<span class="value">' + info.version + "</span>");
+        $("save-info").innerHTML = save;
+      } else {
+        $("save-info").innerHTML = pair("明文长度", '<span class="value">' + bundle.origPlain.length + " B</span>") +
+          pair("块表", '<span class="badge warn">无法解析 · ' + esc(bundle.blockError || "无效块表") + "</span>");
+      }
+      $("module-info").innerHTML = "";
+      const msav = parser.parseMsav(bundle.module);
+      if (msav.empty) $("module-info").innerHTML = '<p class="empty-note">仅原版备份</p>';
+      else if (!msav.valid) $("module-info").innerHTML = '<p class="empty-note">非 MSAV 容器/已截断</p>';
+      else {
+        let html = '<dl class="kv">' + pair("格式版本", '<span class="value">' + msav.formatVersion + "</span>") +
+          pair("槽位", '<span class="value">' + msav.slot + "</span>") +
+          pair("generation", '<span class="value">' + msav.generation.toString() + "</span>") +
+          pair("section 数", '<span class="value">' + msav.count + "</span>") + "</dl>";
+        if (msav.sections.length) html += '<div class="sections" style="margin-top:12px">' + msav.sections.map((s) =>
+          '<div class="section-row"><span class="name">' + esc(s.name) + '</span><span class="subtle">v' + s.version + '</span><span class="value">' +
+          s.payloadLen + ' B · CRC32 ' + (s.crcOk ? "通过" : "不匹配") + "</span></div>").join("") + "</div>";
+        $("module-info").innerHTML = html;
+      }
+      const warehouse = parser.parseWarehouse(bundle.warehouse, bundle.formatVersion);
+      if (warehouse.empty) $("warehouse-info").innerHTML = '<p class="empty-note">无仓库数据</p>';
+      else if (!warehouse.valid) $("warehouse-info").innerHTML = '<p class="warning">仓库段损坏，已降级显示。原版明文仍可导出。</p><p class="empty-note">已解析项目：' + warehouse.items.length + "</p>";
+      else if (!warehouse.items.length) $("warehouse-info").innerHTML = '<p class="empty-note">0 项</p>';
+      else $("warehouse-info").innerHTML = '<div class="sections">' + warehouse.items.map((item) => {
+        const state = item.flags === null ? "密文（需源设备密钥）" : (item.flags & 1) ? "明文 wh4" : "密文（需源设备密钥）";
+        const flags = item.flags === null ? "无 flags" : "flags=0x" + parser.hex(item.flags, 2);
+        return '<div class="section-row"><span class="name">' + esc(item.suffix) + '</span><span class="subtle">' + flags +
+          " · " + state + '</span><span class="value">' + item.dataLen + " B</span></div>";
+      }).join("") + "</div>";
+      const c18 = parser.parseC18(bundle.c18, bundle.sourceSlot);
+      if (c18.empty) $("c18-info").innerHTML = '<p class="empty-note">无 C18 镜像</p>';
+      else if (!c18.valid) $("c18-info").innerHTML = '<p class="empty-note">C18 镜像格式无效</p>';
+      else $("c18-info").innerHTML = '<dl class="kv">' +
+        pair("标签", '<span class="value">' + esc(c18.label) + "</span>") +
+        pair("来源槽位", '<span class="value">' + c18.slot + "</span>") +
+        pair("记录数", '<span class="value">' + c18.recordCount + "</span>") +
+        pair("记录字节数", '<span class="value">' + c18.recordsLen + " B</span></dl>");
+      $("meta-json").textContent = JSON.stringify(bundle.meta, null, 2);
+      $("export-result").hidden = true;
+      updateExportName();
+      errorBox.hidden = true;
+      results.hidden = false;
+    }
+    async function loadFile(file) {
+      if (!file) return;
+      try {
+        errorBox.hidden = true;
+        const rawBuffer = await file.arrayBuffer();
+        const raw = new Uint8Array(rawBuffer);
+        const bundle = QolParser.parseBundle(raw);
+        bundle.fileSha = await QolParser.sha256(raw);
+        bundle.origSha = await QolParser.sha256(bundle.origPlain);
+        const includedWarehouse = bundle.formatVersion >= 2 ? bundle.warehouse : new Uint8Array(0);
+        const includedC18 = bundle.formatVersion === 4 ? bundle.c18 : new Uint8Array(0);
+        const combined = new Uint8Array(bundle.origPlain.length + bundle.module.length + includedWarehouse.length + includedC18.length);
+        combined.set(bundle.origPlain, 0);
+        combined.set(bundle.module, bundle.origPlain.length);
+        combined.set(includedWarehouse, bundle.origPlain.length + bundle.module.length);
+        combined.set(includedC18, bundle.origPlain.length + bundle.module.length + includedWarehouse.length);
+        bundle.checksum = (await QolParser.sha256(combined)).slice(0, 12);
+        bundle.checksumMatches = bundle.meta && bundle.meta.checksum === bundle.checksum;
+        try { QolParser.parseBlocks(bundle.origPlain); }
+        catch (error) { bundle.blockError = error instanceof Error ? error.message : String(error); }
+        render(bundle, raw, file.name);
+      } catch (error) {
+        showError(error instanceof Error ? error.message : String(error));
+      }
+    }
+    fileInput.addEventListener("change", () => loadFile(fileInput.files && fileInput.files[0]));
+    dropZone.addEventListener("click", (event) => { if (event.target === dropZone) fileInput.click(); });
+    slotSelect.addEventListener("change", updateExportName);
+    exportButton.addEventListener("click", async () => {
+      if (!parsed) return;
+      const output = parsed.origPlain.slice();
+      if (blocks && !blocks.information.short && slotSelect.value !== "keep") output[blocks.entries[0].dataAbs] = Number(slotSelect.value);
+      const slot = blocks && !blocks.information.short
+        ? (slotSelect.value === "keep" ? parsed.sourceSlot : Number(slotSelect.value))
+        : parsed.sourceSlot;
+      try {
+        const digest = await QolParser.sha256(output);
+        const blob = new Blob([output], { type: "application/octet-stream" });
+        const link = document.createElement("a");
+        const url = URL.createObjectURL(blob);
+        link.href = url;
+        link.download = "save" + slot + ".dat";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        const result = $("export-result");
+        result.textContent = "已导出 " + output.length + " B · SHA-256 " + digest;
+        result.hidden = false;
+      } catch (error) {
+        showError("导出失败：" + (error instanceof Error ? error.message : String(error)));
+      }
+    });
+    let dragDepth = 0;
+    window.addEventListener("dragenter", (event) => {
+      if (!Array.from(event.dataTransfer.types || []).includes("Files")) return;
+      event.preventDefault(); dragDepth += 1; document.body.classList.add("dragging"); dropZone.classList.add("is-over");
+    });
+    window.addEventListener("dragover", (event) => { if (event.dataTransfer.types && Array.from(event.dataTransfer.types).includes("Files")) event.preventDefault(); });
+    window.addEventListener("dragleave", (event) => {
+      if (!event.dataTransfer.types || !Array.from(event.dataTransfer.types).includes("Files")) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) { document.body.classList.remove("dragging"); dropZone.classList.remove("is-over"); }
+    });
+    window.addEventListener("drop", (event) => {
+      if (!event.dataTransfer.files || event.dataTransfer.files.length === 0) return;
+      event.preventDefault(); dragDepth = 0;
+      document.body.classList.remove("dragging"); dropZone.classList.remove("is-over");
+      loadFile(event.dataTransfer.files[0]);
+    });
+  })();
+  </script>
+</body>
+</html>
