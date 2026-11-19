@@ -130,6 +130,16 @@ bool main_thread() {
 void set_status(const char* text) {
     std::snprintf(g_status, sizeof(g_status), "%s", text == nullptr ? "" : text);
 }
+// scroll_list_create 的多个失败出口共用 kQolErrNotReady，步骤由返回 message 的 step= 给出；
+// 失败日志必须带 reason，否则真机只能看到同一个错误码无法定位。
+void log_list_create_failure(const char* list, const QolResult& result) {
+    const char* reason = result.message != nullptr ? result.message : "unknown";
+    const uint32_t length = result.message != nullptr
+        ? result.message_len
+        : static_cast<uint32_t>(std::strlen(reason));
+    CORE_UI_LOG_WARN("fail panel=settings owner=settings list=%s code=%d reason=%.*s",
+                     list, result.ok, static_cast<int>(length), reason);
+}
 void item_error(uint32_t i, const char* text) {
     std::snprintf(g_states[i].message, sizeof(g_states[i].message), "%s", text);
     std::snprintf(g_status, sizeof(g_status), "%s：%s", g_items[i].label, text);
@@ -489,12 +499,13 @@ bool build_right_list(int category) {
         static_cast<uint32_t>(g_right_indices.size()), -1, &draw_right_row, nullptr, nullptr};
     const QolResult right_create = g_components->scroll_list_create(&list, g_root, &g_right);
     if (!contracts::succeeded(right_create)) {
-        CORE_UI_LOG_WARN("settings right list create failed code=%d", right_create.ok);
+        log_list_create_failure("right", right_create);
         return false;
     }
     const QolResult selection = g_components->scroll_list_set_selection_enabled(g_right, 0);
     if (!contracts::succeeded(selection)) {
-        CORE_UI_LOG_WARN("settings right list selection failed code=%d", selection.ok);
+        CORE_UI_LOG_WARN("fail panel=settings owner=settings op=select list=right code=%d reason=selection_rejected",
+                         selection.ok);
         destroy_right_list(); return false;
     }
     g_choice_contexts.resize(g_items.size() * 2);
@@ -975,12 +986,11 @@ void settings_panel_enter() {
             static_cast<uint32_t>(g_categories.size()), 0, &draw_left_row, &on_left_select, nullptr};
         const QolResult left_create = g_components->scroll_list_create(&list, g_root, &g_left);
         if (!contracts::succeeded(left_create)) {
-            CORE_UI_LOG_WARN("settings enter blocked left list code=%d", left_create.ok);
+            log_list_create_failure("left", left_create);
             destroy_page();
             return;
         }
         if (!build_right_list(0)) {
-            CORE_UI_LOG_WARN("settings enter blocked right list");
             destroy_page();
             return;
         }

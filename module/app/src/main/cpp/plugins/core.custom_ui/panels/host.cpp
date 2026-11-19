@@ -76,6 +76,10 @@ void sdk_log(void* context, int32_t level, const char* message) {
     (void)sdk->log.write(level, static_cast<int32_t>(QolDomain::kUi), "core.custom_ui/panels/host", message,
                          static_cast<uint32_t>(std::strlen(message)));
 }
+int32_t sdk_debug_enabled(void* context) {
+    const auto* sdk = static_cast<const contracts::QolHostSdk*>(context);
+    return sdk != nullptr && sdk->log.debug_enabled != nullptr && sdk->log.debug_enabled() != 0 ? 1 : 0;
+}
 void sdk_save_lcd(void* context) {
     const auto* sdk = static_cast<const contracts::QolHostSdk*>(context);
     if (sdk == nullptr || sdk->ui == nullptr || sdk->ui->major != contracts::kUiAdapterMajor ||
@@ -117,7 +121,7 @@ PopupHost::PopupHost(const char* popup_symbol, const contracts::QolHostSdk* sdk)
     : PopupHost(popup_symbol, {const_cast<contracts::QolHostSdk*>(sdk), sdk_popup_resolve,
                                sdk_popup_acquire, sdk_popup_restore, sdk_set_process_info,
                                sdk_popup_stack_snapshot, sdk_log, sdk_begin_overlay_scope,
-                               sdk_end_overlay_scope, sdk_save_lcd}) {}
+                               sdk_end_overlay_scope, sdk_save_lcd, sdk_debug_enabled}) {}
 
 PopupHost::~PopupHost() {
     if (g_dispatch_host == this) g_dispatch_host = nullptr;
@@ -254,7 +258,7 @@ bool PopupHost::open(const contracts::PanelProviderSpec& provider, bool main_thr
             return false;
         }
     }
-    if (has_callbacks(provider) && !capture_owned_popup()) {
+    if (has_callbacks(provider) && !capture_owned_popup("open")) {
         log_open_failure(provider, "owned_snapshot_unavailable");
         provider.close();
         --stack_size_;
@@ -294,7 +298,7 @@ bool PopupHost::close_top() {
     if (stack_size_ > 0) {
         const contracts::PanelProviderSpec* restored = stack_[stack_size_ - 1].provider;
         if (!reopen_item(stack_size_ - 1)) return false;
-        if (has_callbacks(*restored)) (void)capture_owned_popup();
+        if (has_callbacks(*restored)) (void)capture_owned_popup("reopen");
         // 逻辑回到父面板：不 pop 游戏栈，手动重新进入父面板刷新其状态。
         if (has_callbacks(*restored)) invoke_enter(*restored);
     } else if (acquired_) {
@@ -374,7 +378,7 @@ bool PopupHost::deactivate_provider(const char* owner, bool main_thread) {
     if (removes_top && stack_size_ > 0) {
         const contracts::PanelProviderSpec* restored = stack_[stack_size_ - 1].provider;
         if (!reopen_item(stack_size_ - 1)) return false;
-        if (has_callbacks(*restored)) (void)capture_owned_popup();
+        if (has_callbacks(*restored)) (void)capture_owned_popup("reopen");
         if (has_callbacks(*restored)) invoke_enter(*restored);
         return true;
     }
@@ -515,10 +519,11 @@ void PopupHost::restore_if_idle() {
         if (!owned_popup_snapshot_valid_ || game_count != owned_popup_count_ ||
             game_top_vma != owned_popup_top_vma_) {
             const contracts::PanelProviderSpec* pending = pending_provider_;
-            log_message_level(2, "restore held pending reason=game_stack_unexpected current=%u/0x%lx owned_valid=%d owned=%u/0x%lx panel=%s owner=%s",
+            log_message_level(2, "restore held pending reason=game_stack_unexpected current=%u/0x%lx owned_valid=%d owned=%u/0x%lx baseline=%u/0x%lx panel=%s owner=%s",
                         game_count, static_cast<unsigned long>(game_top_vma),
                         owned_popup_snapshot_valid_ ? 1 : 0, owned_popup_count_,
                         static_cast<unsigned long>(owned_popup_top_vma_),
+                        original_popup_count_, static_cast<unsigned long>(original_popup_top_vma_),
                         pending != nullptr && pending->panel_id != nullptr ? pending->panel_id : "none",
                         pending != nullptr && pending->owner != nullptr ? pending->owner :
                             (pending_deactivate_owner_ != nullptr ? pending_deactivate_owner_ : "none"));
@@ -579,11 +584,20 @@ bool PopupHost::snapshot(uint32_t* count, uintptr_t* top_enter_vma) {
     return ok;
 }
 
-bool PopupHost::capture_owned_popup() {
+bool PopupHost::capture_owned_popup(const char* phase) {
+    const char* phase_name = phase == nullptr ? "none" : phase;
     owned_popup_snapshot_valid_ = snapshot(&owned_popup_count_, &owned_popup_top_vma_);
     if (owned_popup_snapshot_valid_) {
+        log_debug("capture owner=popup phase=%s count=%u top=0x%lx baseline=%u/0x%lx",
+                  phase_name, owned_popup_count_,
+                  static_cast<unsigned long>(owned_popup_top_vma_), original_popup_count_,
+                  static_cast<unsigned long>(original_popup_top_vma_));
         pop_issued_ = false;
         log_snapshot("owned-entry", owned_popup_count_, owned_popup_top_vma_);
+    } else {
+        // 打开路径的捕获失败已由 log_open_failure 记录；其余路径由 restore 的 W 汇总，
+        // 这里只留 D 级定位信息，避免同一失败出现两个等级。
+        log_debug("fail capture owner=popup phase=%s reason=snapshot_unavailable", phase_name);
     }
     return owned_popup_snapshot_valid_;
 }
@@ -617,6 +631,22 @@ void PopupHost::log_message_level(int32_t level, const char* format, ...) {
     std::vsnprintf(message, sizeof(message), format, args);
     va_end(args);
     hooks_.log(hooks_.context, level, message);
+}
+
+void PopupHost::log_debug(const char* format, ...) {
+    if (hooks_.log == nullptr || format == nullptr) return;
+    // 先判开关再格式化：debug 关闭时不得产生 vsnprintf 开销。
+    if (!debug_enabled()) return;
+    char message[192]{};
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(message, sizeof(message), format, args);
+    va_end(args);
+    hooks_.log(hooks_.context, 0, message);
+}
+
+bool PopupHost::debug_enabled() const {
+    return hooks_.debug_enabled != nullptr && hooks_.debug_enabled(hooks_.context) != 0;
 }
 
 void PopupHost::log_message(const char* format, ...) {
@@ -666,10 +696,25 @@ void PopupHost::dispatch_enter() {
         }
     }
     if (stack_size_ > 0 && current_callbacks() != nullptr && current_callbacks()->enter != nullptr) {
-        (void)capture_owned_popup();
+        (void)capture_owned_popup("enter");
     }
     const auto* cb = current_callbacks(); if (cb != nullptr && cb->enter != nullptr) cb->enter();
     --dispatch_depth_;
+    if (stack_size_ > 0 && current_callbacks() != nullptr) {
+        // enter 期间游戏可能才把本面板压栈：该点与 capture(phase=enter) 的差值决定
+        // 后续 restore 能否匹配自有快照（失配会挂起并触发 stall 收尾）。
+        // 仅 debug 开启时读快照，避免为诊断增加常态开销。
+        if (debug_enabled()) {
+            uint32_t post_count = 0;
+            uintptr_t post_top_vma = 0;
+            if (snapshot(&post_count, &post_top_vma)) {
+                const contracts::PanelProviderSpec* top = stack_[stack_size_ - 1].provider;
+                log_debug("dispatch post-enter panel=%s count=%u top=0x%lx",
+                          top != nullptr && top->panel_id != nullptr ? top->panel_id : "none",
+                          post_count, static_cast<unsigned long>(post_top_vma));
+            }
+        }
+    }
     if (stack_size_ > 0) {
         const auto* provider = stack_[stack_size_ - 1].provider;
         if (provider->active != nullptr && !provider->active()) {

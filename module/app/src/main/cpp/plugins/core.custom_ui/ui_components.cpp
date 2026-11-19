@@ -195,6 +195,25 @@ QolResult not_found() {
     return contracts::error(kQolErrNotFound, kNotFound, 20);
 }
 
+// 同一函数内的多个失败出口返回同一错误码时，调用方无法区分是哪一步失败（真机只能看到
+// code=3）。失败步骤写进 message，由上层失败日志以 reason= 带出；本层不额外记录日志，
+// 避免同一失败出现两个等级。
+QolResult step_error(int32_t code, const char* step) {
+    if (step == nullptr) return not_ready();
+    return contracts::error(code, step, static_cast<uint32_t>(std::strlen(step)));
+}
+
+QolResult step_failure(const QolResult& failure, const char* step) {
+    if (contracts::succeeded(failure)) return failure;
+    // 下层已带步骤（adapter 的 step=thread/symbol/native）时保留；通用的 not ready 文案
+    // 没有定位价值，由本层的步骤覆盖，保证 reason 一定落在具体失败步骤上。
+    if (failure.message != nullptr && failure.message_len > 5 &&
+        std::strncmp(failure.message, "step=", 5) == 0) {
+        return failure;
+    }
+    return step_error(failure.ok, step);
+}
+
 void main_menu_text_button_draw_proc(void* handle) {
     if (handle != nullptr) (void)text_button_draw(handle);
 }
@@ -1254,16 +1273,29 @@ QolResult icon_button_draw(contracts::QolUiHandle handle) {
     bool icon_drawn = false;
     contracts::QolUiHandle group = nullptr, loc = nullptr;
     int32_t width = 0, height = 0;
-    if (g_adapter->image_group && g_adapter->image_loc && g_adapter->image_loc_size &&
-        g_adapter->draw_part_scaled &&
-        contracts::succeeded(g_adapter->image_group(button->image_unit, &group)) &&
-        contracts::succeeded(g_adapter->image_loc(button->image_unit, button->image_loc, &loc)) &&
-        contracts::succeeded(g_adapter->image_loc_size(button->image_unit, button->image_loc,
-                                                       &width, &height)) &&
-        width > 0 && height > 0) {
+    // 图标绘制失败会静默退化为 fallback 文本（真机表现为入口只剩文字），因此记录被跳过的
+    // 具体环节；仅 debug 开启时输出，避免逐帧路径的格式化开销。
+    const char* icon_skip = nullptr;
+    if (!g_adapter->image_group || !g_adapter->image_loc || !g_adapter->image_loc_size ||
+        !g_adapter->draw_part_scaled) {
+        icon_skip = "api_unavailable";
+    } else if (!contracts::succeeded(g_adapter->image_group(button->image_unit, &group))) {
+        icon_skip = "image_group";
+    } else if (!contracts::succeeded(
+                   g_adapter->image_loc(button->image_unit, button->image_loc, &loc))) {
+        icon_skip = "image_loc";
+    } else if (!contracts::succeeded(g_adapter->image_loc_size(button->image_unit,
+                                                              button->image_loc, &width,
+                                                              &height))) {
+        icon_skip = "image_loc_size";
+    } else if (width <= 0 || height <= 0) {
+        icon_skip = "image_empty";
+    } else {
         const int64_t scale = std::min(button->rect.w * 100 / width,
                                        button->rect.h * 100 / height);
-        if (scale > 0 && scale <= 400) {
+        if (scale <= 0 || scale > 400) {
+            icon_skip = "scale_range";
+        } else {
             const int64_t draw_width = static_cast<int64_t>(width) * scale / 100;
             const int64_t draw_height = static_cast<int64_t>(height) * scale / 100;
             const int64_t draw_x = x + (button->rect.w - draw_width) / 2;
@@ -1273,6 +1305,9 @@ QolResult icon_button_draw(contracts::QolUiHandle handle) {
                 icon_drawn = contracts::succeeded(g_adapter->draw_part_scaled(group,
                     static_cast<int32_t>(draw_x), static_cast<int32_t>(draw_y), loc,
                     button->draw_type, 0, static_cast<int32_t>(scale)));
+                if (!icon_drawn) icon_skip = "draw_part";
+            } else {
+                icon_skip = "xy_range";
             }
         }
     }
@@ -1282,6 +1317,10 @@ QolResult icon_button_draw(contracts::QolUiHandle handle) {
         if (!contracts::succeeded(result)) return result;
     }
     if (!icon_drawn && !button->fallback_text.empty()) {
+        ANCHORED_LOG_DEBUG("fallback draw entry handle=%p unit=%d loc=%d reason=%s size=%dx%d",
+                           static_cast<void*>(handle), button->image_unit, button->image_loc,
+                           icon_skip == nullptr ? "none" : icon_skip, static_cast<int>(width),
+                           static_cast<int>(height));
         const uint32_t color = button->enabled ? contracts::ui_theme::kTextGold :
             contracts::ui_theme::kTextDisabled;
         return draw_control_text(handle, button->fallback_text.c_str(),
@@ -2115,10 +2154,13 @@ QolResult scroll_list_create(const contracts::UiScrollListDesc* desc,
         desc->viewport.w > INT32_MAX || desc->viewport.h > INT32_MAX ||
         desc->viewport.x > INT32_MAX - desc->viewport.w ||
         desc->viewport.y > INT32_MAX - desc->viewport.h) return invalid_argument();
-    if (g_callback_depth != 0 || !native_list_ready() || g_adapter->scroll_create == nullptr ||
-        g_adapter->scroll_set_target == nullptr || g_adapter->button_set_scroll == nullptr ||
-        g_adapter->create_control == nullptr || g_adapter->set_rect == nullptr ||
-        g_adapter->set_click_proc == nullptr) return not_ready();
+    if (g_callback_depth != 0) return step_error(kQolErrNotReady, "step=callback");
+    if (!native_list_ready()) return step_error(kQolErrNotReady, "step=adapter");
+    if (g_adapter->scroll_create == nullptr || g_adapter->scroll_set_target == nullptr ||
+        g_adapter->button_set_scroll == nullptr || g_adapter->create_control == nullptr ||
+        g_adapter->set_rect == nullptr || g_adapter->set_click_proc == nullptr) {
+        return step_error(kQolErrNotReady, "step=binding");
+    }
     Component* parent_component = find_component(parent);
     for (Component* ancestor = parent_component; ancestor != nullptr; ancestor = ancestor->parent) {
         if (ancestor->kind == ComponentKind::kScrollList) return unsupported();
@@ -2136,8 +2178,8 @@ QolResult scroll_list_create(const contracts::UiScrollListDesc* desc,
         desc->viewport, extent, desc->item_height, 12, static_cast<uint8_t>(desc->viewport.h >= 4)};
     QolResult result = g_adapter->scroll_create(parent, &native_desc, &scroll_content_draw,
                                                &component->native);
-    if (!contracts::succeeded(result)) return result;
-    if (component->native == nullptr) return not_ready();
+    if (!contracts::succeeded(result)) return step_failure(result, "step=scroll_create");
+    if (component->native == nullptr) return step_error(kQolErrNotReady, "step=scroll_native");
     Component* list = component.get();
     list->parent = parent_component;
     g_components.emplace(list->native, list);
@@ -2150,27 +2192,27 @@ QolResult scroll_list_create(const contracts::UiScrollListDesc* desc,
     };
     contracts::QolUiHandle group = nullptr;
     result = g_adapter->create_control(3, list->native, &group);
-    if (!contracts::succeeded(result)) return fail(result);
-    if (group == nullptr) return fail(not_ready());
+    if (!contracts::succeeded(result)) return fail(step_failure(result, "step=group_control"));
+    if (group == nullptr) return fail(step_error(kQolErrNotReady, "step=group_null"));
     result = g_adapter->set_rect(group, {0, 0, desc->viewport.w, extent});
-    if (!contracts::succeeded(result)) return fail(result);
+    if (!contracts::succeeded(result)) return fail(step_failure(result, "step=group_rect"));
     result = g_adapter->scroll_set_target(list->native, group);
-    if (!contracts::succeeded(result)) return fail(result);
+    if (!contracts::succeeded(result)) return fail(step_failure(result, "step=scroll_target"));
     for (uint32_t i = 0; i < desc->item_count; ++i) {
         ScrollRow& row = list->rows[i];
         row.list = list;
         row.index = i;
         result = g_adapter->create_control(1, group, &row.native);
-        if (!contracts::succeeded(result)) return fail(result);
-        if (row.native == nullptr) return fail(not_ready());
+        if (!contracts::succeeded(result)) return fail(step_failure(result, "step=row_control"));
+        if (row.native == nullptr) return fail(step_error(kQolErrNotReady, "step=row_native"));
         result = g_adapter->set_rect(row.native,
             {0, static_cast<int64_t>(i) * desc->item_height, desc->viewport.w, desc->item_height});
-        if (!contracts::succeeded(result)) return fail(result);
+        if (!contracts::succeeded(result)) return fail(step_failure(result, "step=row_rect"));
         // 行控件只承担触摸命中与 ExecuteProc；绘制由消费者 draw_item 自绘，不写内联文本。
         result = g_adapter->set_click_proc(row.native, &scroll_row_execute, &row);
-        if (!contracts::succeeded(result)) return fail(result);
+        if (!contracts::succeeded(result)) return fail(step_failure(result, "step=row_click"));
         result = g_adapter->button_set_scroll(row.native, list->native);
-        if (!contracts::succeeded(result)) return fail(result);
+        if (!contracts::succeeded(result)) return fail(step_failure(result, "step=row_scroll"));
     }
     *out = list->native;
     return contracts::ok();

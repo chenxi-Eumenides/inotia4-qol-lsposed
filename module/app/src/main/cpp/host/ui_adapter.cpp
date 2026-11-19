@@ -77,6 +77,12 @@ QolResult unsupported() {
     return contracts::error(kQolErrUnsupported, kUnsupported, 22);
 }
 
+// 滚动列表创建有三个同码失败出口（线程、符号、原生创建），上层只能看到 code=3；
+// 把步骤写进 message，由调用方的失败日志以 reason= 带出。
+QolResult not_ready_step(const char* step) {
+    return contracts::error(kQolErrNotReady, step, static_cast<uint32_t>(std::strlen(step)));
+}
+
 bool game_owned_image_unit(int32_t unit) {
     // 0x0f 边框、0x59 option/返回、0x4f/0x50 标题背景由游戏共享。
     // UnitLoad 幂等且 UnitUnload 无引用计数；模块消费者归零不表示游戏已停止使用。
@@ -1097,12 +1103,15 @@ QolResult scroll_create(QolUiHandle parent, const contracts::UiNativeScrollDesc*
          desc->viewport.w > std::numeric_limits<int64_t>::max() - 6))) {
         return invalid_argument();
     }
-    if (!qol::game::game_host_is_main_thread() || fn_ctrl_scroll_create == nullptr ||
-        fn_ctrl_scroll_set_option == nullptr || fn_ctrl_scroll_set_min_variation == nullptr ||
+    if (!qol::game::game_host_is_main_thread()) return not_ready_step("step=thread");
+    if (fn_ctrl_scroll_create == nullptr || fn_ctrl_scroll_set_option == nullptr ||
+        fn_ctrl_scroll_set_min_variation == nullptr ||
         (desc->show_bar && (fn_ctrl_scroll_set_bar_data == nullptr ||
-                           fn_ctrl_scroll_set_bar_draw_type == nullptr))) return not_ready();
+                           fn_ctrl_scroll_set_bar_draw_type == nullptr))) {
+        return not_ready_step("step=symbol");
+    }
     QolUiHandle scroll = fn_ctrl_scroll_create(parent, 1, draw_proc);
-    if (scroll == nullptr) return not_ready();
+    if (scroll == nullptr) return not_ready_step("step=native");
     ui_set_rect(scroll, game_rect(desc->viewport));
     fn_ctrl_scroll_set_option(scroll, desc->content_extent, desc->max_drag_delta);
     fn_ctrl_scroll_set_min_variation(scroll, desc->drag_threshold);

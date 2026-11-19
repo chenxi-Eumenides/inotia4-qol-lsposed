@@ -21,6 +21,8 @@ struct PopupHostHooks {
     void (*end_overlay_scope)(void* context);
     // Optional proactive LCD snapshot (GRP_SaveLCD) after a new provider enters the stack.
     void (*save_lcd)(void* context);
+    // Optional debug gate: 返回非 0 才允许 D 级诊断日志格式化（关闭时零格式化开销）。
+    int32_t (*debug_enabled)(void* context);
 };
 
 class PopupHost {
@@ -75,10 +77,13 @@ private:
 
     bool ensure_popup(const contracts::PanelProviderSpec& provider);
     bool snapshot(uint32_t* count, uintptr_t* top_enter_vma);
-    bool capture_owned_popup();
+    // phase 标记本次捕获发生在打开/进入/重开，用于定位自有快照与游戏栈不一致的时机。
+    bool capture_owned_popup(const char* phase);
     void log_pop_issued();
     void log_snapshot(const char* event, uint32_t count, uintptr_t top_enter_vma);
     void log_message_level(int32_t level, const char* format, ...);
+    void log_debug(const char* format, ...);
+    bool debug_enabled() const;
     void log_message(const char* format, ...);
     void log_open_failure(const contracts::PanelProviderSpec& provider, const char* reason);
     const contracts::PanelCallbacks* current_callbacks() const;
