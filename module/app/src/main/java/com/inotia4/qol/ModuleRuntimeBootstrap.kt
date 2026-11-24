@@ -32,6 +32,7 @@ object ModuleRuntimeBootstrap {
         } catch (t: Throwable) {
             LogFile.error(LogDomain.HTTP, "core.data static asset ingress failed", t)
         }
+        DynamicStaticData.scheduleLazy(context)
         ModuleSaveStore.initialize(context)
         NativeBridge.nativeSaveBackupInit(
             context.applicationInfo.dataDir,

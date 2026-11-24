@@ -2,6 +2,7 @@ package com.inotia4.qol
 
 import android.content.Context
 import android.util.Log
+import com.inotia4.qol.dynamic.MapParser
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -22,7 +23,11 @@ object DynamicStaticData {
     private const val GAME_DAT = "game.dat.jpg"
     private const val TEXT_ZH = "memorytext_zhhans.dat.jpg"
     private const val TEXT_EN = "memorytext_en.dat.jpg"
+    private const val MAP_ASSET_DIR = "common/game_res"
+    private const val MAP_READY = ".ready-maps"
     private const val MAX_BLOB = 64 * 1024 * 1024
+
+    private val MAP_FILE = Regex("""^m\d+\.dat\.jpg$""")
 
     // 与 scripts/data/package_assets.py 的 INCLUDE_TABLES 保持一致（QUESTS 由关系导出另行生成）。
     private val TABLE_INDEX = linkedMapOf(
@@ -172,6 +177,70 @@ object DynamicStaticData {
             }
             LogFile.warn(LogDomain.HTTP, "dynamic static-data unavailable; bundled data remains active")
         }, "qol-dynamic-static").start()
+    }
+
+    /** 后台生成 maps（懒加载/非阻塞）；成功后单条注入 native core.data。 */
+    fun scheduleLazy(context: Context) {
+        val app = context.applicationContext ?: context
+        Thread({
+            for (delay in longArrayOf(4000L, 8000L, 16000L)) {
+                try {
+                    Thread.sleep(delay)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
+                if (ensureMaps(app)) return@Thread
+            }
+            LogFile.warn(LogDomain.HTTP, "dynamic maps unavailable; bundled maps remain active")
+        }, "qol-dynamic-maps").start()
+    }
+
+    @Synchronized
+    fun ensureMaps(context: Context): Boolean {
+        val cache = cacheDir(context) ?: return false
+        val names = try {
+            context.assets.list(MAP_ASSET_DIR)?.toList().orEmpty()
+        } catch (t: Throwable) {
+            LogFile.warn(LogDomain.HTTP, "dynamic maps: list assets failed")
+            return false
+        }
+        val mapNames = names.filter { MAP_FILE.matches(it) }.sorted()
+        if (mapNames.isEmpty()) {
+            LogFile.warn(LogDomain.HTTP, "dynamic maps: no m*.dat.jpg assets")
+            return false
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        val files = LinkedHashMap<String, ByteArray>()
+        val started = System.nanoTime()
+        for (name in mapNames) {
+            val source = readAsset(context, "$MAP_ASSET_DIR/$name") ?: continue
+            digest.update(name.toByteArray(Charsets.UTF_8))
+            digest.update(source)
+            val decoded = NativeBridge.nativeDecodeGameResource(source) ?: continue
+            files[name.removeSuffix(".jpg")] = decoded
+        }
+        if (files.size != mapNames.size) {
+            LogFile.warn(
+                LogDomain.HTTP,
+                "dynamic maps: decoded ${files.size}/${mapNames.size}; keep bundled maps",
+            )
+            return false
+        }
+        val signature = digest.digest().joinToString("") { "%02x".format(it) }
+        if (File(cache, MAP_READY).takeIf { it.isFile }?.readText() == signature) return true
+        val output = MapParser.build(files)
+        val mapsDir = File(cache, "maps")
+        if (!mapsDir.isDirectory && !mapsDir.mkdirs() && !mapsDir.isDirectory) return false
+        for ((path, json) in output) {
+            File(cache, path).writeText(json, Charsets.UTF_8)
+            NativeBridge.nativeCoreDataSetAsset(path, json.toByteArray(Charsets.UTF_8))
+        }
+        File(cache, MAP_READY).writeText(signature, Charsets.UTF_8)
+        LogFile.info(
+            LogDomain.HTTP,
+            "dynamic maps ready: ${files.size} maps in ${(System.nanoTime() - started) / 1_000_000} ms",
+        )
+        return true
     }
 
     private fun readAsset(context: Context, path: String): ByteArray? {
