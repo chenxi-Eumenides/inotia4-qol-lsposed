@@ -1,7 +1,7 @@
 package com.inotia4.qol
 
 import android.content.Context
-import android.util.Log
+import com.inotia4.qol.dynamic.EventParser
 import com.inotia4.qol.dynamic.MapParser
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,7 +16,6 @@ import java.security.MessageDigest
  * 解析失败时返回 false / null，调用方回退到 APK 内置 static-data。
  */
 object DynamicStaticData {
-    private const val TAG = "QolDynamicData"
     private const val ROOT = "static-data"
     private const val READY = ".ready"
     private const val GAME_RES = "common/game_res"
@@ -25,6 +24,8 @@ object DynamicStaticData {
     private const val TEXT_EN = "memorytext_en.dat.jpg"
     private const val MAP_ASSET_DIR = "common/game_res"
     private const val MAP_READY = ".ready-maps"
+    private const val EVENT_READY = ".ready-events"
+    private const val EVENT_DATA = "eventdata.dat.jpg"
     private const val MAX_BLOB = 64 * 1024 * 1024
 
     private val MAP_FILE = Regex("""^m\d+\.dat\.jpg$""")
@@ -90,7 +91,7 @@ object DynamicStaticData {
         return try {
             if (file != null && file.isFile) file.readText(Charsets.UTF_8) else null
         } catch (t: Throwable) {
-            Log.w(TAG, "read cache failed: $path", t)
+            LogFile.warn(LogDomain.HTTP, "dynamic static-data read failed: $path")
             null
         }
     }
@@ -169,6 +170,7 @@ object DynamicStaticData {
                 if (!ensureBase(app)) continue
                 try {
                     CoreDataAssets.load(app)
+                    ModuleRuntimeBootstrap.refreshStaticConsumers(app)
                     LogFile.info(LogDomain.HTTP, "dynamic static-data reimported after retry")
                 } catch (t: Throwable) {
                     LogFile.error(LogDomain.HTTP, "dynamic static-data reimport failed", t)
@@ -183,16 +185,31 @@ object DynamicStaticData {
     fun scheduleLazy(context: Context) {
         val app = context.applicationContext ?: context
         Thread({
+            var mapsReady = false
             for (delay in longArrayOf(4000L, 8000L, 16000L)) {
                 try {
                     Thread.sleep(delay)
                 } catch (_: InterruptedException) {
                     return@Thread
                 }
-                if (ensureMaps(app)) return@Thread
+                if (ensureMaps(app)) {
+                    mapsReady = true
+                    break
+                }
             }
-            LogFile.warn(LogDomain.HTTP, "dynamic maps unavailable; bundled maps remain active")
-        }, "qol-dynamic-maps").start()
+            if (!mapsReady) {
+                LogFile.warn(LogDomain.HTTP, "dynamic maps unavailable; bundled maps remain active")
+            }
+            for (delay in longArrayOf(2000L, 5000L, 10000L)) {
+                try {
+                    Thread.sleep(delay)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
+                if (ensureEvents(app)) return@Thread
+            }
+            LogFile.warn(LogDomain.HTTP, "dynamic events unavailable; bundled events remain active")
+        }, "qol-dynamic-lazy").start()
     }
 
     @Synchronized
@@ -236,11 +253,49 @@ object DynamicStaticData {
             NativeBridge.nativeCoreDataSetAsset(path, json.toByteArray(Charsets.UTF_8))
         }
         File(cache, MAP_READY).writeText(signature, Charsets.UTF_8)
+        ModuleRuntimeBootstrap.refreshMapConsumers(context)
         LogFile.info(
             LogDomain.HTTP,
             "dynamic maps ready: ${files.size} maps in ${(System.nanoTime() - started) / 1_000_000} ms",
         )
         return true
+    }
+
+    @Synchronized
+    fun ensureEvents(context: Context): Boolean {
+        val cache = cacheDir(context) ?: return false
+        val game = readAsset(context, "$GAME_RES/$GAME_DAT") ?: return false
+        val event = readAsset(context, "$GAME_RES/$EVENT_DATA") ?: return false
+        val zh = readAsset(context, "$GAME_RES/$TEXT_ZH") ?: return false
+        val signature = signature(game, event, zh)
+        if (File(cache, EVENT_READY).takeIf { it.isFile }?.readText() == signature) return true
+        return try {
+            val started = System.nanoTime()
+            val gameBlob = NativeBridge.nativeDecodeGameResource(game)
+                ?: throw IllegalStateException("game.dat decode failed")
+            val eventBlob = NativeBridge.nativeDecodeGameResource(event)
+                ?: throw IllegalStateException("eventdata decode failed")
+            val zhBlob = NativeBridge.nativeDecodeGameResource(zh)
+                ?: throw IllegalStateException("memorytext zh decode failed")
+            val json = EventParser.build(gameBlob, eventBlob, parseMemoryText(zhBlob))
+            val dir = File(cache, "reverse")
+            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return false
+            File(dir, "events.json").writeText(json, Charsets.UTF_8)
+            NativeBridge.nativeCoreDataSetAsset(
+                "reverse/events.json",
+                json.toByteArray(Charsets.UTF_8),
+            )
+            File(cache, EVENT_READY).writeText(signature, Charsets.UTF_8)
+            StaticData.invalidate()
+            LogFile.info(
+                LogDomain.HTTP,
+                "dynamic events ready: ${json.length} bytes in ${(System.nanoTime() - started) / 1_000_000} ms",
+            )
+            true
+        } catch (t: Throwable) {
+            LogFile.warn(LogDomain.HTTP, "dynamic events failed: ${t.message}")
+            false
+        }
     }
 
     private fun readAsset(context: Context, path: String): ByteArray? {

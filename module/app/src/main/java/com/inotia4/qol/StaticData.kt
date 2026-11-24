@@ -27,6 +27,22 @@ object StaticData {
     /** 游戏数据目录（/data/data/<包名>/，v0.5.12 P0-2 存档导出定位用） */
     fun dataDir(): String? = appContext?.applicationInfo?.dataDir
 
+    /** 动态静态数据替换后清除所有派生缓存，避免继续使用启动期的内置数据。 */
+    @Synchronized
+    fun invalidate() {
+        cache.clear()
+        itemNames = null
+        optionNames = null
+        enchantNames = null
+        staticOptions = null
+        itemUseTypes = null
+        classNames = null
+        mercNames = null
+        quests = null
+        mapNames = null
+        mapExitsRoot = null
+    }
+
     fun read(path: String): String? {
         cache[path]?.let { return it }
         val ctx = appContext ?: return null
