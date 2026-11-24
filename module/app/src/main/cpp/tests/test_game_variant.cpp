@@ -111,6 +111,29 @@ static void test_lookup_fantasy_entry() {
     }
 }
 
+static void test_lookup_rampage_entry() {
+    // 狂暴 v1.4.4：原版 v1.3.2 底包 + 隐藏可执行段/WH4 标记。
+    const uint8_t v144[16] = {0x4d, 0x91, 0x3d, 0xff, 0x17, 0x12, 0x6d, 0xe1,
+                              0xb3, 0xc5, 0x57, 0x5f, 0xea, 0x6f, 0x63, 0x5a};
+    // 狂暴 v1.4.3。
+    const uint8_t v143[16] = {0xdb, 0xd9, 0x75, 0x2a, 0x0b, 0x5e, 0x65, 0xd3,
+                              0x1b, 0x4d, 0x12, 0x63, 0x11, 0xa6, 0xe4, 0x82};
+    const qol::GameVariant* hit = qol::game_variant_detail::lookup(v144);
+    CHECK(hit != nullptr);
+    if (hit != nullptr) {
+        CHECK(hit->series == qol::GameSeries::kRampage);
+        CHECK(std::strcmp(hit->version_label, "v1.4.4") == 0);
+        CHECK(hit->capabilities ==
+              (qol::kCapHiddenSegment | qol::kCapWarehouse));
+    }
+    const qol::GameVariant* older = qol::game_variant_detail::lookup(v143);
+    CHECK(older != nullptr);
+    if (older != nullptr) {
+        CHECK(older->series == qol::GameSeries::kRampage);
+        CHECK(std::strcmp(older->version_label, "v1.4.3") == 0);
+    }
+}
+
 static void check_c18_native_bag_layout_candidate(const uint8_t md5[16],
                                                   const char* version_label,
                                                   bool expected) {
@@ -343,6 +366,7 @@ static void test_series_names() {
     CHECK(std::strcmp(qol::game_series_name(qol::GameSeries::kMonster), "monster") == 0);
     CHECK(std::strcmp(qol::game_series_name(qol::GameSeries::kC18), "c18") == 0);
     CHECK(std::strcmp(qol::game_series_name(qol::GameSeries::kFantasy), "fantasy") == 0);
+    CHECK(std::strcmp(qol::game_series_name(qol::GameSeries::kRampage), "rampage") == 0);
 }
 
 static void test_sell_multipliers() {
@@ -357,6 +381,7 @@ static void test_sell_multipliers() {
         {qol::GameSeries::kMonster, 7, 10},
         {qol::GameSeries::kC18, 17, 20},
         {qol::GameSeries::kFantasy, 0, 10},
+        {qol::GameSeries::kRampage, 0, 10},
         {qol::GameSeries::kUnknown, 0, 10},
     };
     for (const Expected& expected : kDetail) {
@@ -388,6 +413,7 @@ int main() {
     test_lookup_real_entry();
     test_lookup_c18_entry();
     test_lookup_fantasy_entry();
+    test_lookup_rampage_entry();
     test_lookup_c18_native_bag_layout_candidate();
     test_c18_signature_detection_and_unknown_fallback();
     test_runtime_mapping_fixture_filters_and_table_authority();

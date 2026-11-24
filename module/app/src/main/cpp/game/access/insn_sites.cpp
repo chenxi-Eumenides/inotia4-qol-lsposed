@@ -65,6 +65,13 @@ bool drop_threshold_cap(const GameVariant& variant, bool equip_site, uint32_t* o
             if (std::strcmp(version, "v1.3.2") != 0) return false;
             *out_cap = 10000;
             return true;
+        case GameSeries::kRampage:
+            // 狂暴基于原版 v1.3.2 底包；掉率阈值点位为原版原字，沿用原版上限。
+            if (std::strcmp(version, "v1.4.3") != 0 && std::strcmp(version, "v1.4.4") != 0) {
+                return false;
+            }
+            *out_cap = 10000;
+            return true;
         case GameSeries::kC18:
             if (std::strcmp(version, "v586") != 0 && std::strcmp(version, "v514") != 0 &&
                 std::strcmp(version, "v520") != 0 && std::strcmp(version, "v603") != 0) {

@@ -107,7 +107,7 @@ EXCLUDED_SOURCES = {
 # 文件名解析
 # ---------------------------------------------------------------------------
 def parse_series(name: str) -> str:
-    """系列：monster / c18 / fantasy(幻想) / overhaul(盗版大修) / original(原版) / unknown。"""
+    """系列：monster / c18 / fantasy(幻想) / rampage(狂暴) / overhaul(盗版大修) / original(原版) / unknown。"""
     lower = name.lower()
     if "monster" in lower:
         return "monster"
@@ -115,6 +115,8 @@ def parse_series(name: str) -> str:
         return "c18"
     if "幻想" in name:
         return "fantasy"
+    if "狂暴" in name:
+        return "rampage"
     if "盗版大修" in name:
         return "overhaul"
     if "原版" in name:
@@ -253,7 +255,8 @@ def collect() -> tuple[list[dict], list[str]]:
     return entries, sources
 
 
-SERIES_ORDER = {"original": 0, "overhaul": 1, "monster": 2, "c18": 3, "fantasy": 4, "unknown": 5}
+SERIES_ORDER = {"original": 0, "overhaul": 1, "monster": 2, "c18": 3, "fantasy": 4,
+                "rampage": 5, "unknown": 6}
 
 # 现有表体行：{GameSeries::kMonster, "v29", 0x00000003u, {0x4c, 0x33, ...}},
 TABLE_ROW_RE = re.compile(
@@ -349,7 +352,7 @@ def render(entries: list[dict], sources: list[str]) -> str:
     for src in sources:
         lines.append(f"//   {src}")
     lines.append("//")
-    lines.append("// 排序：系列(original/overhaul/monster/c18/fantasy/unknown) → 版本标签 → md5")
+    lines.append("// 排序：系列(original/overhaul/monster/c18/fantasy/rampage/unknown) → 版本标签 → md5")
     lines.append("// 能力位：bit0 kCapHiddenSegment / bit1 kCapWarehouse / bit2 kCapWarehouseInline / bit3 kCapC18NativeBagLayoutCandidate")
     lines.append("// 条目为 qol::GameVariant 聚合初始化；known 由运行时命中后置位。")
     lines.append("")

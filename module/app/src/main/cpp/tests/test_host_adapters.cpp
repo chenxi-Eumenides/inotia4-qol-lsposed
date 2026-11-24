@@ -297,6 +297,7 @@ const char* game_series_name(GameSeries series) {
         case GameSeries::kMonster: return "monster";
         case GameSeries::kC18: return "c18";
         case GameSeries::kFantasy: return "fantasy";
+        case GameSeries::kRampage: return "rampage";
         case GameSeries::kUnknown: return "unknown";
     }
     return "unknown";

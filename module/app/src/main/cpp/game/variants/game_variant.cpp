@@ -398,6 +398,7 @@ const char* game_series_name(GameSeries s) {
         case GameSeries::kMonster: return "monster";
         case GameSeries::kC18: return "c18";
         case GameSeries::kFantasy: return "fantasy";
+        case GameSeries::kRampage: return "rampage";
     }
     return "unknown";
 }
@@ -434,6 +435,7 @@ bool sell_multiplier(GameSeries series, uint32_t sale_path, uint32_t* num, uint3
         case GameSeries::kOriginal:
         case GameSeries::kUnknown:
         case GameSeries::kFantasy:
+        case GameSeries::kRampage:
             *num = 0;
             return true;
         case GameSeries::kOverhaul:

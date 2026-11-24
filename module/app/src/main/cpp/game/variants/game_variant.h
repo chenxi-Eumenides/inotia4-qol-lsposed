@@ -17,6 +17,7 @@ enum class GameSeries : uint8_t {
     kMonster,
     kC18,
     kFantasy,
+    kRampage,
 };
 
 enum : uint32_t {
@@ -47,7 +48,7 @@ inline bool is_gem_remover_category(GameSeries series, int category) {
     return series == GameSeries::kMonster && category == 1018;
 }
 
-// "unknown" / "original" / "overhaul" / "monster" / "c18" / "fantasy"
+// "unknown" / "original" / "overhaul" / "monster" / "c18" / "fantasy" / "rampage"
 const char* game_series_name(GameSeries s);
 bool sell_multiplier(GameSeries series, uint32_t sale_path, uint32_t* num, uint32_t* den);
 
