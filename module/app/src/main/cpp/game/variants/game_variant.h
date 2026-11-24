@@ -44,8 +44,13 @@ bool c18_gem_table_supported(const GameVariant& variant);
 bool c18_gem_table_available();
 // monster v20+ 的宝石拆卸器（永久）固定占用 ITEMDATABASE 下标 1018（0x3fa）；
 // 同下标的 c18「随机饰品」与 overhaul 越界项不得按拆卸器处理。
+// 狂暴复用原版「净化之宝石」（ITEMDATABASE 下标 944，0x3b0）执行拆卸：
+// 解包数据 ITEMSYSTEM_IsRestoreChaos 对该下标返回真，UIEquip 的
+// IsApplyStuff/ApplyStuff 由该判定进入拆卸分支。
 inline bool is_gem_remover_category(GameSeries series, int category) {
-    return series == GameSeries::kMonster && category == 1018;
+    if (series == GameSeries::kMonster) return category == 1018;
+    if (series == GameSeries::kRampage) return category == 944;
+    return false;
 }
 
 // "unknown" / "original" / "overhaul" / "monster" / "c18" / "fantasy" / "rampage"

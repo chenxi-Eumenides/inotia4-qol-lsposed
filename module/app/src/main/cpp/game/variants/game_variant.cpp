@@ -435,11 +435,11 @@ bool sell_multiplier(GameSeries series, uint32_t sale_path, uint32_t* num, uint3
         case GameSeries::kOriginal:
         case GameSeries::kUnknown:
         case GameSeries::kFantasy:
-        case GameSeries::kRampage:
             *num = 0;
             return true;
         case GameSeries::kOverhaul:
         case GameSeries::kMonster:
+        case GameSeries::kRampage:
             *num = 7;
             return true;
         case GameSeries::kC18:

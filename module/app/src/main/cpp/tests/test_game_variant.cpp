@@ -124,7 +124,7 @@ static void test_lookup_rampage_entry() {
         CHECK(hit->series == qol::GameSeries::kRampage);
         CHECK(std::strcmp(hit->version_label, "v1.4.4") == 0);
         CHECK(hit->capabilities ==
-              (qol::kCapHiddenSegment | qol::kCapWarehouse));
+              (qol::kCapHiddenSegment | qol::kCapWarehouse | qol::kCapWarehouseInline));
     }
     const qol::GameVariant* older = qol::game_variant_detail::lookup(v143);
     CHECK(older != nullptr);
@@ -381,7 +381,7 @@ static void test_sell_multipliers() {
         {qol::GameSeries::kMonster, 7, 10},
         {qol::GameSeries::kC18, 17, 20},
         {qol::GameSeries::kFantasy, 0, 10},
-        {qol::GameSeries::kRampage, 0, 10},
+        {qol::GameSeries::kRampage, 7, 10},
         {qol::GameSeries::kUnknown, 0, 10},
     };
     for (const Expected& expected : kDetail) {
@@ -397,6 +397,15 @@ static void test_sell_multipliers() {
     CHECK(!qol::sell_multiplier(qol::GameSeries::kMonster, 2, &num, &den));
     CHECK(!qol::sell_multiplier(qol::GameSeries::kMonster, qol::contracts::kDetailSell,
                                 nullptr, &den));
+}
+
+static void test_gem_remover_categories() {
+    CHECK(qol::is_gem_remover_category(qol::GameSeries::kMonster, 1018));
+    CHECK(!qol::is_gem_remover_category(qol::GameSeries::kMonster, 944));
+    CHECK(qol::is_gem_remover_category(qol::GameSeries::kRampage, 944));
+    CHECK(!qol::is_gem_remover_category(qol::GameSeries::kRampage, 1018));
+    CHECK(!qol::is_gem_remover_category(qol::GameSeries::kOriginal, 944));
+    CHECK(!qol::is_gem_remover_category(qol::GameSeries::kC18, 944));
 }
 
 static void test_uninitialized_default() {
@@ -422,6 +431,7 @@ int main() {
     test_c18_gem_table_supported();
     test_series_names();
     test_sell_multipliers();
+    test_gem_remover_categories();
     test_uninitialized_default();
     std::printf("game_variant_tests: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

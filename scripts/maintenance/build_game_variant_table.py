@@ -71,6 +71,10 @@ CURATION = {
     # 依据：真机/反汇编实测（backlog 2026-09-14/15，block3 校验器 0x7413b4 调用链）
     # 仅 monster v23 的 block3 内嵌 WH96v002 仓库段；其余版本未验证。
     "艾诺迪亚4_monster_v23.apk": CAP_WAREHOUSE_INLINE,
+    # 狂暴的仓库实现搬运自 monster（隐藏段入口 0x74462c → 0x7413b4 与 monster v29 一致），
+    # 支持 block3 内嵌 WH96v002；两版同源，按内嵌能力登记。
+    "艾诺迪亚4_狂暴_v1.4.3.apk": CAP_WAREHOUSE_INLINE,
+    "艾诺迪亚4_狂暴_v1.4.4.apk": CAP_WAREHOUSE_INLINE,
 }
 
 # v28 and v29 ship the same libgame.so; retain the existing v29 runtime label.
