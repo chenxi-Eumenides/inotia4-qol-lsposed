@@ -1,6 +1,7 @@
 package com.inotia4.qol
 
 import android.content.Context
+import java.io.File
 import java.io.IOException
 
 /** Transfers packaged JSON asset bytes to the native static-data owner without parsing them here. */
@@ -10,7 +11,10 @@ internal object CoreDataAssets {
     private const val MAX_TOTAL_BYTES = 32 * 1024 * 1024
 
     fun load(context: Context) {
-        val paths = listJsonAssets(context, "").sorted()
+        val cache = DynamicStaticData.cacheDir(context)
+        val paths = (listJsonAssets(context, "") + listJsonFiles(cache, ""))
+            .distinct()
+            .sorted()
         var totalBytes = 0L
         for (path in paths) {
             totalBytes += countAssetBytes(context, path)
@@ -21,7 +25,8 @@ internal object CoreDataAssets {
         }
         try {
             for (path in paths) {
-                val bytes = context.assets.open("$ROOT/$path").use { it.readBytes() }
+                val bytes = DynamicStaticData.cacheFile(context, path)?.readBytes()
+                    ?: context.assets.open("$ROOT/$path").use { it.readBytes() }
                 check(bytes.size <= MAX_FILE_BYTES) { "static asset exceeds per-file limit: $path" }
                 check(NativeBridge.nativeCoreDataAsset(path, bytes)) {
                     "native static-data asset import failed: $path"
@@ -32,6 +37,22 @@ internal object CoreDataAssets {
             NativeBridge.nativeCoreDataCancel()
             throw error
         }
+    }
+
+    private fun listJsonFiles(root: File?, directory: String): List<String> {
+        if (root == null) return emptyList()
+        val dir = if (directory.isEmpty()) root else File(root, directory)
+        if (!dir.isDirectory) return emptyList()
+        val paths = ArrayList<String>()
+        for (child in dir.listFiles() ?: emptyArray<File>()) {
+            val relativePath = if (directory.isEmpty()) child.name else "$directory/${child.name}"
+            if (child.isDirectory) {
+                paths += listJsonFiles(root, relativePath)
+            } else if (child.name.endsWith(".json")) {
+                paths += relativePath
+            }
+        }
+        return paths
     }
 
     private fun listJsonAssets(context: Context, directory: String): List<String> {
@@ -51,8 +72,9 @@ internal object CoreDataAssets {
         return paths
     }
 
-    private fun countAssetBytes(context: Context, path: String): Long =
-        context.assets.open("$ROOT/$path").use { stream ->
+    private fun countAssetBytes(context: Context, path: String): Long {
+        DynamicStaticData.cacheFile(context, path)?.let { return it.length() }
+        return context.assets.open("$ROOT/$path").use { stream ->
             val buffer = ByteArray(8 * 1024)
             var count = 0L
             while (true) {
@@ -63,4 +85,5 @@ internal object CoreDataAssets {
             }
             count
         }
+    }
 }

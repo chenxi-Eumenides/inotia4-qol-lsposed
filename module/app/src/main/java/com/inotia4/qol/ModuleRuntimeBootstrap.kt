@@ -20,6 +20,14 @@ object ModuleRuntimeBootstrap {
         StaticData.attach(context)
         injectModuleAssets(context, moduleApkPath)
         try {
+            val dynamic = DynamicStaticData.ensureBase(context)
+            LogFile.info(LogDomain.HTTP, "dynamic static-data tables/text ready=$dynamic")
+            if (!dynamic) DynamicStaticData.scheduleStartupRetry(context)
+        } catch (t: Throwable) {
+            LogFile.error(LogDomain.HTTP, "dynamic static-data tables/text failed", t)
+            DynamicStaticData.scheduleStartupRetry(context)
+        }
+        try {
             CoreDataAssets.load(context)
         } catch (t: Throwable) {
             LogFile.error(LogDomain.HTTP, "core.data static asset ingress failed", t)

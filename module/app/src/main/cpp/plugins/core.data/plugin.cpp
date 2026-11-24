@@ -703,4 +703,24 @@ void cancel_asset_import() {
     invalidate_map_cache();
 }
 
+QolResult set_asset(const char* path, uint32_t path_size, const uint8_t* bytes,
+                    uint32_t byte_size) {
+    if (!valid_asset_name(path, path_size) || byte_size > kMaxAssetBytes ||
+        (bytes == nullptr && byte_size != 0)) {
+        write_log(2, "reject op=static_set reason=invalid_or_oversized");
+        return invalid_argument("invalid static asset");
+    }
+    std::lock_guard<std::mutex> lock(g_catalog_mutex);
+    if (!g_catalog_ready) {
+        write_log(2, "reject op=static_set reason=not_ready");
+        return contracts::error(kQolErrNotReady, "static catalog not ready", 25);
+    }
+    const std::string name(path, path_size);
+    const char* data = byte_size == 0 ? "" : reinterpret_cast<const char*>(bytes);
+    g_assets[name] = std::string(data, byte_size);
+    invalidate_map_cache();
+    write_log(1, "load op=static_set result=ready");
+    return contracts::ok();
+}
+
 }  // namespace qol::features::core_data

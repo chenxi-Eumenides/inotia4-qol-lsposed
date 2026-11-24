@@ -30,6 +30,10 @@ object StaticData {
     fun read(path: String): String? {
         cache[path]?.let { return it }
         val ctx = appContext ?: return null
+        DynamicStaticData.read(ctx, path)?.let {
+            if (cache.size < 64) cache[path] = it
+            return it
+        }
         val content = try {
             ctx.assets.open("static-data/$path").bufferedReader().use { it.readText() }
         } catch (e: Exception) {
