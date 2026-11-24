@@ -33,6 +33,17 @@ const contracts::CharacterFactsApi* g_facts = nullptr;
 contracts::QolOwnerToken g_owner{};
 const char* g_plugin_id = nullptr;
 
+// QolTargetVariant.id = GameSeries 序数（0=Unknown、1=Original、2=Overhaul、3=Monster、
+// 4=C18、5=Fantasy、6=Rampage）。
+constexpr uint32_t kQolSeriesRampage = 6;
+
+bool rampage_variant() {
+    if (g_game == nullptr || g_game->target.query_variant == nullptr) return false;
+    contracts::QolTargetVariant variant{};
+    return contracts::succeeded(g_game->target.query_variant(&variant)) &&
+           variant.id == kQolSeriesRampage;
+}
+
 bool add_damage_trace_available() {
     uint32_t current = g_add_damage_trace_count.load(std::memory_order_relaxed);
     while (current < 12) {
@@ -236,6 +247,9 @@ void reconcile_level_cap() {
         desired = configured < kLevelCapMin ? kLevelCapMin
                                           : (configured > kLevelCapMax ? kLevelCapMax : configured);
     }
+    // 狂暴：105 是底包上限，115 是「黑暗之秘史」写入的上限，两者都由改版自行管理。
+    // 插件不覆盖这两个值，避免启动/停用时把秘史的 115 压回 105。
+    if (rampage_variant() && (desired == 105 || desired == 115)) return;
     int32_t applied = 0;
     if (extras->rules.level_cap_get != nullptr &&
         contracts::succeeded(extras->rules.level_cap_get(&applied)) && applied == desired) {

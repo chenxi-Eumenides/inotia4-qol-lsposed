@@ -359,6 +359,14 @@ QolResult fake_level_cap_set(int32_t cap) {
     return ok();
 }
 
+uint32_t g_variant_id = 1;
+QolResult fake_query_variant(QolTargetVariant* out) {
+    if (out == nullptr) return error(kQolErrInvalidArgument, "bad", 3);
+    out->id = g_variant_id;
+    out->capabilities = 0;
+    return ok();
+}
+
 
 // ---- 掉落域 fake：ITEM* 用 FakeDropItem 承载类别/等级/稀有度，free 只记录次数 ----
 struct FakeDropItem {
@@ -1220,6 +1228,41 @@ void test_level_cap_reconcile() {
     assert(g_last_exp == 100);  // gate 关闭：经验透传不受影响
 }
 
+// 狂暴：105 是底包上限、115 是黑暗之秘史写入的上限，配置为这两个值时插件不写表。
+void test_level_cap_skip_rampage() {
+    install_success();
+    g_variant_id = 6;  // GameSeries::kRampage
+    g_game.target.query_variant = &fake_query_variant;
+    g_level_cap_value = 105;
+    g_level_cap_sets = 0;
+
+    const auto& descriptor = plugin_descriptor();
+    descriptor.on_enabled(g_context);
+    Character player{};
+    player.party_member = 1;
+
+    // 默认配置 105：跳过。
+    (void)char_add_experience_wrapper(&player, 100, 1);
+    assert(g_level_cap_sets == 0 && g_level_cap_value == 105);
+
+    // 配置 115：跳过，保留秘史写入的 115。
+    g_level_cap_value = 115;
+    Rates rates = current_rates();
+    rates.value[static_cast<uint32_t>(RateId::kLevelCap)] = 115;
+    apply_rates(rates);
+    (void)char_add_experience_wrapper(&player, 100, 1);
+    assert(g_level_cap_sets == 0 && g_level_cap_value == 115);
+
+    // 其他值仍写表。
+    rates.value[static_cast<uint32_t>(RateId::kLevelCap)] = 200;
+    apply_rates(rates);
+    (void)char_add_experience_wrapper(&player, 100, 1);
+    assert(g_level_cap_sets == 1 && g_level_cap_value == 200);
+
+    g_variant_id = 1;
+    g_game.target.query_variant = nullptr;
+    descriptor.on_disabled(g_context);
+}
 
 void set_drop_rates(int32_t quantity, int32_t quality) {
     Rates rates = default_rates();
@@ -1517,6 +1560,7 @@ int main() {
     test_deactivate_residual_wrappers();
     test_exp_and_money();
     test_level_cap_reconcile();
+    test_level_cap_skip_rampage();
     test_drop_quantity_wrapper();
     test_make_item_quality_wrapper();
     test_make_equip_detail_quality_wrapper();

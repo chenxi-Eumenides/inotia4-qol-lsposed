@@ -26,8 +26,9 @@ enum class QolItemType : int32_t {
     kLamp = 13,
     kUseAfterConfirm = 14,
     kOther = 15,
-    // monster 改版宝石拆卸器（永久）：拖到装备上走 UIEquip_ApplyStuff 的
-    // category 0x3fa 专属分支，取出已镶宝石且不消耗自身。
+    // 改版宝石拆卸器：monster 为 ITEMDATABASE 下标 1018（永久、不消耗）；
+    // 狂暴为原版「净化之宝石」下标 944（消耗 1 个）。具体 category 由
+    // is_gem_remover_category 按变体判定，拖到装备上走 UIEquip_ApplyStuff 分支。
     kGemRemover = 16,
 };
 

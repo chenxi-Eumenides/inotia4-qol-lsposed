@@ -30,7 +30,7 @@ bool supported_by_caps(uint32_t caps, GameFeature f) {
         case GameFeature::kWarehouseCompanionFile:
             return (caps & kCapWarehouse) != 0;
         case GameFeature::kItemCountUpperBound:
-            // 能力位未编码「monster 自写包装器」；由 state_from 的 series_is_monster 判定。
+            // 能力位未编码「monster/狂暴自写包装器」；由 state_from 的 series 判定。
             return false;
     }
     return false;
@@ -71,7 +71,8 @@ const char* game_feature_state_name(FeatureState s) {
 
 FeatureState game_feature_state(GameFeature f) {
     const GameVariant& variant = game_variant();
-    const bool series_is_monster = variant.series == GameSeries::kMonster;
+    const bool series_is_monster =
+        variant.series == GameSeries::kMonster || variant.series == GameSeries::kRampage;
     return game_feature_detail::state_from(variant.capabilities, variant.known,
                                            usability_ok(f), series_is_monster, f);
 }

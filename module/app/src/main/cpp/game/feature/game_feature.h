@@ -37,7 +37,8 @@ namespace game_feature_detail {
 FeatureState state_from(uint32_t caps, bool variant_known, bool usability_ok,
                         bool series_is_monster, GameFeature f);
 // 能力位是否表达该功能。kItemCountUpperBound 不由能力位编码（见 .cpp 说明），恒返回 false，
-// 其支持性由 state_from 用 series_is_monster 判定。
+// 狂暴复用 monster 的存档块 3 实现，同样带物品数量上界包装器；
+// kItemCountUpperBound 不由能力位表达，仍由 state_from 的 series 判定。
 bool supported_by_caps(uint32_t caps, GameFeature f);
 }  // namespace game_feature_detail
 

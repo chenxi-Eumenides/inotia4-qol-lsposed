@@ -450,7 +450,8 @@ std::string character_enchant_entries(void* item, long long enchant_id, long lon
     (void)enchant_id;
     (void)enchant_level;
     std::string out = "[";
-    if (qol::game_variant().series != qol::GameSeries::kMonster) {
+    if (qol::game_variant().series != qol::GameSeries::kMonster &&
+        qol::game_variant().series != qol::GameSeries::kRampage) {
         out += "]";
         return out;
     }
