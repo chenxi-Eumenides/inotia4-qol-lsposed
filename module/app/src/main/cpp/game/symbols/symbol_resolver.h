@@ -10,6 +10,8 @@
 // 已登记 VMA 作保底回退（GOT 槽/无名表项无符号名，恒走回退）。
 // v0.5.15（P2）：无符号名 GOT 槽走 .rela.dyn RELATIVE 条目反查（r_offset=槽地址、r_addend=目标数据地址），
 // 命中即得精确偏移；仅两者都失败才回退硬编码 VMA。
+// 变体兼容：改版可能把注入代码写进 linker 不使用的 SysV hash 尾部，使 bucket/chain 索引越界。
+// 此时 .dynsym/.dynstr 仍有效，解析器保留 attach 并按名线性扫描，不整体拒绝符号表。
 
 // 解析来源统计（g_symbol_report 用）
 enum class SymbolSource : uint8_t {
@@ -67,6 +69,7 @@ private:
     const uint32_t* hash_chain_ = nullptr;
     uint32_t hash_nbucket_ = 0;
     uint32_t hash_nchain_ = 0;
+    bool hash_usable_ = false;           // SysV hash 索引有效；false 时按名查找走线性扫描
     uint32_t sym_entsize_ = 0;          // DT_SYMENT（Elf64=24）
     size_t strtab_size_ = 0;
     const void* rela_ = nullptr;    // DT_RELA（RELATIVE 反查表，cpp 中转 Elf64_Rela*）

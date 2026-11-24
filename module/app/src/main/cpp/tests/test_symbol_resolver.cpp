@@ -19,6 +19,7 @@ enum class Malformation {
     kLocalFunction,
     kHiddenFunction,
     kIfunc,
+    kOutOfRangeChain,
 };
 
 struct alignas(16) ElfFixture {
@@ -77,7 +78,9 @@ struct alignas(16) ElfFixture {
         hash[1] = 2;
         hash[2] = 1;
         hash[3] = 0;
-        hash[4] = malformation == Malformation::kCyclicChain ? 1 : 0;
+        hash[4] = malformation == Malformation::kOutOfRangeChain
+                      ? 0xFFFFFFFFu
+                      : (malformation == Malformation::kCyclicChain ? 1 : 0);
 
         auto* symbols = reinterpret_cast<Elf64_Sym*>(bytes + kSymbolOffset);
         symbols[1].st_name = malformation == Malformation::kBadNameOffset ? 16 : 1;
@@ -105,6 +108,11 @@ bool malformed_fixtures_are_rejected_or_bounded() {
     SymbolResolver resolver;
     resolver.attach(reinterpret_cast<uintptr_t>(cyclic.bytes));
     if (!resolver.attached() || resolver.resolveFunctionByName("NoSuchSymbol") != 0) return false;
+    // 改版把代码写进 SysV hash 尾部时 chain 索引越界：符号表仍有效，按名查找走线性扫描。
+    ElfFixture out_of_range(Malformation::kOutOfRangeChain);
+    SymbolResolver linear;
+    linear.attach(reinterpret_cast<uintptr_t>(out_of_range.bytes));
+    if (!linear.attached() || linear.resolveFunctionByName("FixtureExport") != 0x900) return false;
     for (Malformation case_id : {Malformation::kLocalFunction, Malformation::kHiddenFunction,
                                  Malformation::kIfunc}) {
         ElfFixture fixture(case_id);

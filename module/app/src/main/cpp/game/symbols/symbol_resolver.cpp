@@ -231,16 +231,22 @@ void SymbolResolver::attach(uintptr_t base) {
 
     const uint32_t* parsed_buckets = hash + 2;
     const uint32_t* parsed_chains = parsed_buckets + buckets;
-    for (uint32_t i = 0; i < buckets; ++i) {
-        if (parsed_buckets[i] >= chains) return;
-    }
     for (uint32_t i = 0; i < chains; ++i) {
-        if (parsed_chains[i] >= chains) return;
         const auto* symbol = reinterpret_cast<const Elf64_Sym*>(
             parsed_symtab + static_cast<uintptr_t>(i) * sizeof(Elf64_Sym));
         if (symbol->st_name >= parsed_strsz ||
             std::memchr(reinterpret_cast<const char*>(parsed_strtab + symbol->st_name), '\0',
                         parsed_strsz - symbol->st_name) == nullptr) return;
+    }
+    // SysV hash 索引只影响按名查找效率，不影响 .dynsym/.dynstr 的真实性。改版可能在
+    // 链接器不使用的 hash 尾部注入代码（狂暴 v1.4.x），使 bucket/chain 索引越界；
+    // 此时保留已通过校验的符号表，按名查找退化为线性扫描，而不是整体拒绝 attach。
+    bool hash_usable = true;
+    for (uint32_t i = 0; i < buckets; ++i) {
+        if (parsed_buckets[i] >= chains) hash_usable = false;
+    }
+    for (uint32_t i = 0; i < chains; ++i) {
+        if (parsed_chains[i] >= chains) hash_usable = false;
     }
 
     base_ = base;
@@ -250,6 +256,7 @@ void SymbolResolver::attach(uintptr_t base) {
     hash_chain_ = parsed_chains;
     hash_nbucket_ = buckets;
     hash_nchain_ = chains;
+    hash_usable_ = hash_usable;
     sym_entsize_ = sizeof(Elf64_Sym);
     strtab_size_ = parsed_strsz;
     rela_ = parsed_relasz == 0 ? nullptr : reinterpret_cast<const void*>(parsed_rela);
@@ -259,6 +266,18 @@ void SymbolResolver::attach(uintptr_t base) {
 
 uintptr_t SymbolResolver::resolveByName(const char* name) const {
     if (!attached_ || name == nullptr || name[0] == '\0') return 0;
+    if (!hash_usable_) {
+        const auto* symbols = reinterpret_cast<const Elf64_Sym*>(symtab_);
+        for (uint32_t i = 1; i < hash_nchain_; ++i) {
+            const Elf64_Sym& symbol = symbols[i];
+            if (ELF64_ST_TYPE(symbol.st_info) == STT_TLS || symbol.st_shndx == SHN_UNDEF) continue;
+            if (std::strcmp(strtab_ + symbol.st_name, name) != 0) continue;
+            uintptr_t address = 0;
+            if (checked_add(load_bias_, symbol.st_value, &address) && contains(address, 1, 0))
+                return address - base_;
+        }
+        return 0;
+    }
     uint32_t index = hash_bucket_[2 + elf_hash(name) % hash_nbucket_];
     for (uint32_t steps = 0; index != 0 && index < hash_nchain_ && steps < hash_nchain_; ++steps) {
         const auto* symbol = reinterpret_cast<const Elf64_Sym*>(
@@ -276,6 +295,27 @@ uintptr_t SymbolResolver::resolveByName(const char* name) const {
 
 uintptr_t SymbolResolver::resolveFunctionByName(const char* name) const {
     if (!attached_ || name == nullptr || name[0] == '\0') return 0;
+    const auto matches = [this, name](const Elf64_Sym& symbol) {
+        const unsigned char binding = ELF64_ST_BIND(symbol.st_info);
+        const unsigned char visibility = symbol.st_other & 0x3u;
+        return symbol.st_shndx != SHN_UNDEF && ELF64_ST_TYPE(symbol.st_info) == STT_FUNC &&
+               (binding == STB_GLOBAL || binding == STB_WEAK) &&
+               (visibility == STV_DEFAULT || visibility == STV_PROTECTED) &&
+               std::strcmp(strtab_ + symbol.st_name, name) == 0;
+    };
+    const auto address_of = [this](const Elf64_Sym& symbol) -> uintptr_t {
+        uintptr_t address = 0;
+        if (checked_add(load_bias_, symbol.st_value, &address) && contains(address, 1, PF_X))
+            return address - base_;
+        return 0;
+    };
+    if (!hash_usable_) {
+        const auto* symbols = reinterpret_cast<const Elf64_Sym*>(symtab_);
+        for (uint32_t i = 1; i < hash_nchain_; ++i) {
+            if (matches(symbols[i])) return address_of(symbols[i]);
+        }
+        return 0;
+    }
     uint32_t index = hash_bucket_[2 + elf_hash(name) % hash_nbucket_];
     for (uint32_t steps = 0; index != 0 && index < hash_nchain_ && steps < hash_nchain_; ++steps) {
         const auto* symbol = reinterpret_cast<const Elf64_Sym*>(
