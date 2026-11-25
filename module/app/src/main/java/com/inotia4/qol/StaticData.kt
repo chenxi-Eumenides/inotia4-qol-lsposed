@@ -3,13 +3,14 @@ package com.inotia4.qol
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 object StaticData {
 
     @Volatile
     private var appContext: Context? = null
 
-    private val cache = HashMap<String, String>()
+    private val cache = ConcurrentHashMap<String, String>()
 
     @Volatile
     private var itemNames: Map<Int, String>? = null

@@ -131,6 +131,7 @@ object RawStaticData {
             if (File(dir, SCHEMA_MARKER).isFile) return
             val root = dir.parentFile ?: return
             var removed = 0
+            var allRemoved = true
             for (name in LEGACY_CACHE_ENTRIES) {
                 val target = File(root, name)
                 if (!target.exists()) continue
@@ -138,8 +139,14 @@ object RawStaticData {
                 if (done) {
                     removed++
                 } else {
+                    allRemoved = false
                     LogFile.warn(LogDomain.HTTP, "legacy static-data cache removal failed: $name")
                 }
+            }
+            // 清理不完整时不能写 marker，否则旧缓存会永久残留并被误判 ready。
+            if (!allRemoved) {
+                LogFile.warn(LogDomain.HTTP, "legacy static-data cache migration incomplete")
+                return
             }
             if (!RawStaticDataIo.atomicWrite(File(dir, SCHEMA_MARKER), "1".toByteArray(Charsets.UTF_8))) {
                 LogFile.warn(LogDomain.HTTP, "raw schema marker write failed")
@@ -228,16 +235,26 @@ object RawStaticData {
         synchronized(lock) {
             val table = table(context, name) ?: return null
             val dir = rawDir(context) ?: return null
-            val cache = File(File(dir, "json/${table.hash}"), "tables/$name.json")
+            val offsets = TEXT_ID_FIELDS[name] ?: intArrayOf()
+            val textInfo = if (offsets.isEmpty()) null else zhTextInfo(context)
+            if (offsets.isNotEmpty() && textInfo == null) {
+                LogFile.warn(LogDomain.HTTP, "raw table text unavailable: $name")
+                return null
+            }
+            // 文本 hash 进入投影缓存键：变体表内容相同但文本不同时不能复用旧名称。
+            val cache = File(File(dir, "json/${table.hash}/${textInfo?.first ?: "notext"}"), "tables/$name.json")
             cached = readCached(cache)
             payload = cached
-                ?: generateTableJson(context, name, table)?.also { text ->
+                ?: generateTableJson(name, table, textInfo?.second)?.also { text ->
                     if (!RawStaticDataIo.atomicWrite(cache, text.toByteArray(Charsets.UTF_8))) {
                         LogFile.warn(LogDomain.HTTP, "raw table json cache write failed: $name")
                     }
                 }
                 ?: return null
-            setAsset("tables/$name.json", payload)
+            if (!setAsset("tables/$name.json", payload)) {
+                LogFile.warn(LogDomain.HTTP, "raw table native inject failed: $name")
+                return null
+            }
         }
         // 仅新生成时失效派生缓存；refreshMapNames 会重入本方法并命中 JSON 缓存路径，
         // 因此 MAPINFOBASE 刷新只挂在生成路径上，避免递归。
@@ -265,7 +282,10 @@ object RawStaticData {
                     }
                 }
                 ?: return null
-            setAsset("text/$lang.json", payload)
+            if (!setAsset("text/$lang.json", payload)) {
+                LogFile.warn(LogDomain.HTTP, "raw text native inject failed: $lang")
+                return null
+            }
         }
         if (cached == null) StaticData.invalidate()
         return payload
@@ -376,7 +396,14 @@ object RawStaticData {
             val manifest = activeManifest(context)
             val baseEntry = baseManifest()?.optJSONObject("assets")?.optJSONObject(key)
             val entry = manifest?.optJSONObject("assets")?.optJSONObject(key)
-            if (entry != null) {
+            val source = RawStaticDataIo.readAsset(context, "$GAME_RES/m$mapId.dat.jpg") ?: run {
+                LogFile.warn(LogDomain.HTTP, "raw map source missing: m$mapId")
+                return null
+            }
+            val containerSha = RawStaticDataIo.sha256Hex(source)
+            // manifest 条目只在当前容器 hash 与记录一致时复用；地图资源可单独更新而不改
+            // game.dat/text/eventdata 的变体身份，不能仅凭条目存在就返回旧 QMAP。
+            if (entry != null && entry.optString("container_hash") == containerSha) {
                 val hash = entry.optString("hash")
                 if (hash.isNotEmpty()) {
                     val blob = blobFor(context, key, hash, baseSuffix = ".qmap")
@@ -390,11 +417,6 @@ object RawStaticData {
                     LogFile.warn(LogDomain.HTTP, "raw map blob unavailable, regenerate: m$mapId")
                 }
             }
-            val source = RawStaticDataIo.readAsset(context, "$GAME_RES/m$mapId.dat.jpg") ?: run {
-                LogFile.warn(LogDomain.HTTP, "raw map source missing: m$mapId")
-                return null
-            }
-            val containerSha = RawStaticDataIo.sha256Hex(source)
             // 基线 container_hash 命中：直接用基线 qmap，源不解码（复用基线 blob 不复制）。
             // source_hash 是解码后 map 源，container_hash 是 assets 压缩容器；运行时先比
             // container_hash 才能避免为未变地图反复 LZMA 解码。
@@ -659,20 +681,23 @@ object RawStaticData {
         return tables
     }
 
-    /** zh-Hans 文本列表（表 JSON 注入 text_<offset> 用）；不可用时返回 null。 */
-    private fun zhText(context: Context): List<String>? {
+    /**
+     * zh-Hans 文本列表 + blob hash（表 JSON 注入 text_<offset> 与投影缓存键用）。
+     * 文本不可用/解码失败时返回 null，调用方不得缓存缺文本的表 JSON。
+     */
+    private fun zhTextInfo(context: Context): Pair<String, List<String>>? {
+        val blob = textBlob(context, "zh-Hans") ?: return null
         synchronized(textCache) {
-            textCache["zh-Hans"]?.let { return it }
+            textCache[blob.hash]?.let { return blob.hash to it }
         }
-        val blob = textBlob(context, "zh-Hans")?.blob ?: return null
         val parsed = try {
-            RawStaticDataIo.parseMemoryText(blob)
+            RawStaticDataIo.parseMemoryText(blob.blob)
         } catch (t: Throwable) {
             LogFile.error(LogDomain.HTTP, "raw memorytext parse failed: zh-Hans", t)
             return null
         }
-        synchronized(textCache) { textCache["zh-Hans"] = parsed }
-        return parsed
+        synchronized(textCache) { textCache[blob.hash] = parsed }
+        return blob.hash to parsed
     }
 
     // -----------------------------------------------------------------
@@ -809,8 +834,7 @@ object RawStaticData {
     }
 
     /** 与既有 `static-data/tables/<NAME>.json` schema 完全一致。 */
-    private fun generateTableJson(context: Context, name: String, table: RawTable): String? {
-        val text = zhText(context)
+    private fun generateTableJson(name: String, table: RawTable, text: List<String>?): String? {
         val offsets = TEXT_ID_FIELDS[name] ?: intArrayOf()
         // body 是去掉 6 字节表头（u32 count + u16 size）的记录区；记录偏移基于 body。
         val body = table.body

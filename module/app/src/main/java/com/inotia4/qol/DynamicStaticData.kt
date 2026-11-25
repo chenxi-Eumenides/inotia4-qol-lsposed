@@ -100,6 +100,9 @@ object DynamicStaticData {
                     }
                 }
                 File(cache, "maps").deleteRecursively()
+            } else if (tiles.exists() || exits.exists()) {
+                // 只有半套产物时不能留下旧 ready 文件，否则 API 会跳过 pending。
+                File(cache, "maps").deleteRecursively()
             }
             mapsQueued = true
             queue.addLast(MapTask(app))
@@ -173,22 +176,28 @@ object DynamicStaticData {
         null
     }
 
-    private fun writeMarker(cache: File, path: String, variant: String?) {
-        if (variant.isNullOrEmpty()) return
+    private fun writeMarker(cache: File, path: String, variant: String?): Boolean {
         val file = File(cache, path)
-        try {
+        return try {
             val parent = file.parentFile
-            if (parent != null && !parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) return
-            file.writeText(variant, Charsets.UTF_8)
+            if (parent != null && !parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) return false
+            file.writeText(variant.orEmpty(), Charsets.UTF_8)
+            true
         } catch (t: Throwable) {
             LogFile.warn(LogDomain.HTTP, "dynamic marker write failed: $path")
+            false
         }
     }
 
-    /** 批量投影产物是否已落盘，供 API 首请求返回 pending 而非旧数据。 */
+    /** 批量投影产物是否完整且属于当前变体，供 API 首请求返回 pending 而非旧数据。 */
     fun isPathReady(path: String): Boolean {
         val app = appContext ?: return false
-        return cacheFile(app, path) != null
+        if (cacheFile(app, path) == null) return false
+        if (path.startsWith("maps/")) {
+            val cache = cacheDir(app) ?: return false
+            if (!File(cache, "maps/tiles.json").isFile || !File(cache, "maps/exits.json").isFile) return false
+        }
+        return batchMarkerMatches(app, path)
     }
 
     /**
@@ -378,16 +387,21 @@ object DynamicStaticData {
                     return false
                 }
                 Stage.INJECT_TILES -> {
-                    NativeBridge.nativeCoreDataSetAsset(
-                        "maps/tiles.json", tilesPayload!!.toByteArray(Charsets.UTF_8),
-                    )
+                    if (!NativeBridge.nativeCoreDataSetAsset(
+                            "maps/tiles.json", tilesPayload!!.toByteArray(Charsets.UTF_8),
+                        )
+                    ) {
+                        throw IllegalStateException("maps/tiles.json native inject failed")
+                    }
                     stage = Stage.WRITE_TILES_FILE
                     return false
                 }
                 Stage.WRITE_TILES_FILE -> {
                     // 先注入 native 再写 ready 文件：isPathReady 以文件为准，避免文件已存在
                     // 但 native 尚未拿到资产时 API 返回 404。
-                    writeJson(cache, "maps/tiles.json", tilesPayload!!)
+                    if (!writeJson(cache, "maps/tiles.json", tilesPayload!!)) {
+                        throw IllegalStateException("maps/tiles.json write failed")
+                    }
                     tilesPayload = null
                     stage = Stage.WRITE_EXITS
                     return false
@@ -398,16 +412,23 @@ object DynamicStaticData {
                     return false
                 }
                 Stage.INJECT_EXITS -> {
-                    NativeBridge.nativeCoreDataSetAsset(
-                        "maps/exits.json", exitsPayload!!.toByteArray(Charsets.UTF_8),
-                    )
+                    if (!NativeBridge.nativeCoreDataSetAsset(
+                            "maps/exits.json", exitsPayload!!.toByteArray(Charsets.UTF_8),
+                        )
+                    ) {
+                        throw IllegalStateException("maps/exits.json native inject failed")
+                    }
                     stage = Stage.WRITE_EXITS_FILE
                     return false
                 }
                 Stage.WRITE_EXITS_FILE -> {
-                    writeJson(cache, "maps/exits.json", exitsPayload!!)
+                    if (!writeJson(cache, "maps/exits.json", exitsPayload!!)) {
+                        throw IllegalStateException("maps/exits.json write failed")
+                    }
                     exitsPayload = null
-                    writeMarker(cache, MAPS_VARIANT, RawStaticData.currentVariantId(context))
+                    if (!writeMarker(cache, MAPS_VARIANT, RawStaticData.currentVariantId(context))) {
+                        throw IllegalStateException("maps variant marker write failed")
+                    }
                     stage = Stage.DONE
                     return true
                 }
@@ -416,11 +437,17 @@ object DynamicStaticData {
             return false
         }
 
-        private fun writeJson(cache: File, path: String, payload: String) {
+        private fun writeJson(cache: File, path: String, payload: String): Boolean = try {
             val dir = File(cache, path.substringBeforeLast('/'))
             if (dir.isDirectory || dir.mkdirs() || dir.isDirectory) {
                 File(dir, path.substringAfterLast('/')).writeText(payload, Charsets.UTF_8)
+                true
+            } else {
+                false
             }
+        } catch (t: Throwable) {
+            LogFile.warn(LogDomain.HTTP, "dynamic json write failed: $path")
+            false
         }
     }
 
@@ -453,12 +480,17 @@ object DynamicStaticData {
                     val json = session!!.result()
                     // 先注入 native 再写 ready 文件：isPathReady 以文件为准，避免文件已存在
                     // 但 native 尚未拿到资产时 API 返回 404。
-                    NativeBridge.nativeCoreDataSetAsset("reverse/events.json", json.toByteArray(Charsets.UTF_8))
-                    val dir = File(cache, "reverse")
-                    if (dir.isDirectory || dir.mkdirs() || dir.isDirectory) {
-                        File(dir, "events.json").writeText(json, Charsets.UTF_8)
+                    if (!NativeBridge.nativeCoreDataSetAsset("reverse/events.json", json.toByteArray(Charsets.UTF_8))) {
+                        throw IllegalStateException("reverse/events.json native inject failed")
                     }
-                    writeMarker(cache, EVENTS_VARIANT, RawStaticData.currentVariantId(context))
+                    val dir = File(cache, "reverse")
+                    if (!(dir.isDirectory || dir.mkdirs() || dir.isDirectory)) {
+                        throw IllegalStateException("reverse directory unavailable")
+                    }
+                    File(dir, "events.json").writeText(json, Charsets.UTF_8)
+                    if (!writeMarker(cache, EVENTS_VARIANT, RawStaticData.currentVariantId(context))) {
+                        throw IllegalStateException("events variant marker write failed")
+                    }
                     // 派生缓存失效由 onGameFrame 完成回调统一执行。
                     stage = Stage.DONE
                     return true
