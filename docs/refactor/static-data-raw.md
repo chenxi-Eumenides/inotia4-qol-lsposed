@@ -45,6 +45,7 @@ manifest 的每个地图条目带 `index_offset/index_size`，并新增 `maps_in
     "maps/m0": {
       "hash": "<sha256(qmap)>",
       "source_hash": "<sha256(decoded map source)>",
+      "container_hash": "<sha256(compressed map asset)>",
       "width": 0, "height": 0, "blocking_count": 0, "exit_count": 0
     },
     "eventdata": {"hash": "<sha256(eventdata blob)>", "record_count": 0, "record_size": 10}
@@ -132,7 +133,8 @@ u16 exit_count
 exit_count * { u8 x, u8 y, u8 target_x, u8 target_y, u8 target_map_id }
 ```
 
-- 单地图按源 hash 复用；`maps/tiles.json`、`maps/exits.json` 只作为全量投影，由帧任务生成。
+- 单地图按 `container_hash`（assets 压缩文件）先行复用；未命中才解码并计算
+  `source_hash`。`maps/tiles.json`、`maps/exits.json` 只作为全量投影，由帧任务生成。
 - 单地图读取不生成全量 maps JSON。
 
 ### 事件

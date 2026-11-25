@@ -7,6 +7,7 @@
   },
   "maps/m0": {
    "blocking_count": 16,
+   "container_hash": "3fb038beeba0f0bac157b6178af6c60417e7654c94bc095774655c637ee798c0",
    "exit_count": 4,
    "hash": "5cc424c66ce19ea9658f2ceddc7c5eeb7805bc2f69b99ff1d698b8df83c88b68",
    "height": 30,
@@ -17,6 +18,7 @@
   },
   "maps/m1": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -27,6 +29,7 @@
   },
   "maps/m10": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -37,6 +40,7 @@
   },
   "maps/m100": {
    "blocking_count": 0,
+   "container_hash": "7ab3bff35bc0a94863f01402429a28737c70e2424ee54bfda259b027e99d28dd",
    "exit_count": 4,
    "hash": "bb6c9ed503c45271681c9e02e9fb57eb6f9390e3215525fb7d5a4ea6d4c08a52",
    "height": 29,
@@ -47,6 +51,7 @@
   },
   "maps/m101": {
    "blocking_count": 0,
+   "container_hash": "7f9c6a3b9760e91f9a4e8826d90b622e769d859a65e7ef151b8f8f3d276c3566",
    "exit_count": 10,
    "hash": "ce2b7691bcf13b478583bb02670cdd9707d597b79cff33acfbd67666c3686378",
    "height": 40,
@@ -57,6 +62,7 @@
   },
   "maps/m102": {
    "blocking_count": 0,
+   "container_hash": "a54982e47352849495f8b0c6132e4c737144ba8b8da5c448e5173929b6c99f58",
    "exit_count": 10,
    "hash": "e02325cc6f40f33db2be92c5964eca5361fbc58e54e6f4cf7069ded414df2209",
    "height": 37,
@@ -67,6 +73,7 @@
   },
   "maps/m103": {
    "blocking_count": 0,
+   "container_hash": "12fb23ae3fa1a74130f83abedca5ce43710de292355f647b35e6df414a092081",
    "exit_count": 7,
    "hash": "124eef15e151b9f1e595933a150bb8e8b0ff39b7df2e5235d32b6f9c9c830333",
    "height": 35,
@@ -77,6 +84,7 @@
   },
   "maps/m104": {
    "blocking_count": 0,
+   "container_hash": "99144984bf781f0efffc9830301bc291987692557536e6baed8c39e9f5522396",
    "exit_count": 7,
    "hash": "818cee45aa87de1852d1bd6ba151599cc051229bb1cce8bb677251c935748a3f",
    "height": 22,
@@ -87,6 +95,7 @@
   },
   "maps/m105": {
    "blocking_count": 0,
+   "container_hash": "7f9c6a3b9760e91f9a4e8826d90b622e769d859a65e7ef151b8f8f3d276c3566",
    "exit_count": 10,
    "hash": "ce2b7691bcf13b478583bb02670cdd9707d597b79cff33acfbd67666c3686378",
    "height": 40,
@@ -97,6 +106,7 @@
   },
   "maps/m106": {
    "blocking_count": 39,
+   "container_hash": "d7d7d7f6a52c679cc62d0fabdd43420959a406d1a4267a2f948e8c4280ecc989",
    "exit_count": 30,
    "hash": "affa6e8c4f9cdc819296957eb48f429f326a464a776d6e690063e092eb5ddd47",
    "height": 40,
@@ -107,6 +117,7 @@
   },
   "maps/m107": {
    "blocking_count": 0,
+   "container_hash": "4b81403136178baa75e65cfd96f5d0bdc1062457d30719b798c6c09e0dbd3e5b",
    "exit_count": 2,
    "hash": "67d03cf945e8feff627d599e6563c760d281106990d48bfdbaf74872ed1cdcdd",
    "height": 42,
@@ -117,6 +128,7 @@
   },
   "maps/m108": {
    "blocking_count": 0,
+   "container_hash": "bed4bf52362b4aebe3e4e98ed794c1886e6e084eaae91d09dc98b43b1fff5fa2",
    "exit_count": 9,
    "hash": "6ec353358b8540fd7509ce7887d78da3c582ab061693216d08e3f1d847fd1c95",
    "height": 33,
@@ -127,6 +139,7 @@
   },
   "maps/m109": {
    "blocking_count": 0,
+   "container_hash": "c247f6a0c7f7a4608f48abff2abe764f3b690199d47ae3b084cdbf03ed7e82e2",
    "exit_count": 8,
    "hash": "f21d766594578388bcbc19e677a93e5da2bed3c729c9a6d888bb8abecbb84920",
    "height": 16,
@@ -137,6 +150,7 @@
   },
   "maps/m11": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -147,6 +161,7 @@
   },
   "maps/m110": {
    "blocking_count": 0,
+   "container_hash": "612d9649f45878297f6330642074705000e50e1ffa1640f2b8a7100d25a2bd3a",
    "exit_count": 10,
    "hash": "e6c021de3d79a6d13d45f2278dc3c80e501ce37febb5bbe8788cded0cabafefd",
    "height": 45,
@@ -157,6 +172,7 @@
   },
   "maps/m111": {
    "blocking_count": 36,
+   "container_hash": "0b42f1f883fe0d962d36a5ff519e9f79cada6298675c9f0688c8cc8354b12e9b",
    "exit_count": 3,
    "hash": "69bd1e2f9d83e3067fa56d7a0a801262052343f00d90412ea2d4b82f910d7e30",
    "height": 30,
@@ -167,6 +183,7 @@
   },
   "maps/m112": {
    "blocking_count": 0,
+   "container_hash": "83bb1f19ceb66229a554db805a3bba58dbbc5e49c6e368b10c59dcb94ce3d1ed",
    "exit_count": 8,
    "hash": "c61c537a9eebab6a822cb779bb8e1c25ca15de7609854b86435332a3f2dc237a",
    "height": 39,
@@ -177,6 +194,7 @@
   },
   "maps/m113": {
    "blocking_count": 0,
+   "container_hash": "aa6f2910499d40ede62fa1dd8c16640fc73614eadf72db4bf62351afbc53210d",
    "exit_count": 8,
    "hash": "baf7bba082796710633c80e6a1265dfab06bb30fa861ee48217f2b449037791e",
    "height": 25,
@@ -187,6 +205,7 @@
   },
   "maps/m114": {
    "blocking_count": 0,
+   "container_hash": "b3001a3a1d3d793057d0d507e791044b116fdf4c9d93f871405cf53cea6b374f",
    "exit_count": 11,
    "hash": "282cb87c34d55b687e6477d191440bbe13787f6e23d0319c8aee76e8d308d8f2",
    "height": 35,
@@ -197,6 +216,7 @@
   },
   "maps/m115": {
    "blocking_count": 0,
+   "container_hash": "f216e045d72edd41efbdfcf3a89330204d0e00f617abc45115cda8a4a69703f4",
    "exit_count": 7,
    "hash": "bcd544d5cd6b6101376dc00d56333522f3b834d9da9bca7701927fc6a6650e0f",
    "height": 20,
@@ -207,6 +227,7 @@
   },
   "maps/m116": {
    "blocking_count": 0,
+   "container_hash": "a54982e47352849495f8b0c6132e4c737144ba8b8da5c448e5173929b6c99f58",
    "exit_count": 10,
    "hash": "e02325cc6f40f33db2be92c5964eca5361fbc58e54e6f4cf7069ded414df2209",
    "height": 37,
@@ -217,6 +238,7 @@
   },
   "maps/m117": {
    "blocking_count": 0,
+   "container_hash": "1eaffbb090187ac9d6818687d263aef937ca8bfaeedce6a1cd19c0b73153447b",
    "exit_count": 4,
    "hash": "e5225cdf0c00200a428b7a1198fd5665c30b19867fd53470ff72919eafe7fbe3",
    "height": 28,
@@ -227,6 +249,7 @@
   },
   "maps/m118": {
    "blocking_count": 0,
+   "container_hash": "fc0b43febdb5e6d8e72d77864e3102dc7f470165b6e83df5755e832315db8e79",
    "exit_count": 8,
    "hash": "a7f9431ee9a894f2c94e1f0762bc7d1854a6870f2e8285895f64ccd3d6a8cf86",
    "height": 32,
@@ -237,6 +260,7 @@
   },
   "maps/m119": {
    "blocking_count": 32,
+   "container_hash": "9a3de4c7f96007a9b3ce7e81a7c7185fb9da397d81e8ee8f12d1d9370b097bf9",
    "exit_count": 8,
    "hash": "35cf5e43464304918dd23eb89e37a27c73b08c7756abff89e6e8f0e2d0ddb0e2",
    "height": 35,
@@ -247,6 +271,7 @@
   },
   "maps/m12": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -257,6 +282,7 @@
   },
   "maps/m120": {
    "blocking_count": 0,
+   "container_hash": "0f2740bf53579463d5f7be14b3ad9e729accfff6edb453a9ebe92205285fb7ee",
    "exit_count": 5,
    "hash": "3d1ee44eb95ca218bd520dc71f7df10e95f9342477452b1588fcdf4c016c6839",
    "height": 35,
@@ -267,6 +293,7 @@
   },
   "maps/m121": {
    "blocking_count": 0,
+   "container_hash": "97e451d637ef5222284bfb40d591f38424fa8f67fbf741474712d4f7cc2d0483",
    "exit_count": 4,
    "hash": "e6fa05067481525486d56b0242891d10e7fd7cd022627b17d4500cdf1f99ccf7",
    "height": 23,
@@ -277,6 +304,7 @@
   },
   "maps/m122": {
    "blocking_count": 9,
+   "container_hash": "fcdda48d710577e4e3dd01341d3ebd90a5e1f6f5e7436da2c9401646f3f1ceae",
    "exit_count": 11,
    "hash": "609842725714cc34887fce29c3eb2f92e18ee8c289b5672b220303267f23219b",
    "height": 35,
@@ -287,6 +315,7 @@
   },
   "maps/m123": {
    "blocking_count": 0,
+   "container_hash": "4d47daab9ebc60878d02355c61eb05058862ebb14e35455dfc32696fab9405da",
    "exit_count": 3,
    "hash": "60f8478a58f4f9214d8b2d3bf73095c5136fac5dba79f5d5ea286d4da64874fb",
    "height": 35,
@@ -297,6 +326,7 @@
   },
   "maps/m124": {
    "blocking_count": 0,
+   "container_hash": "63815527409f0b6082d24baf71b07a7a12f3469fb86ad2349e633e16a60c0124",
    "exit_count": 12,
    "hash": "6d107a73faf0b9d7c2d624086d4d080789fcbd63404b4c1127c1c2a6952eb20a",
    "height": 30,
@@ -307,6 +337,7 @@
   },
   "maps/m125": {
    "blocking_count": 0,
+   "container_hash": "9e6ce69a890f084bca145dc1960860babb5e9ffbc12dad372712502359078d27",
    "exit_count": 12,
    "hash": "5907904321908d76133871c5903e61ec4c708adcfc0f11a74dd0a63e33616bc1",
    "height": 38,
@@ -317,6 +348,7 @@
   },
   "maps/m126": {
    "blocking_count": 0,
+   "container_hash": "60bb436dedd01a64dd93ad45a342fd3719acf7b06729ba2beb77668fb180b725",
    "exit_count": 4,
    "hash": "98219c01d2d3b9d038798a47605126e1fe990517918b78c9ad5d2417ae40f66c",
    "height": 18,
@@ -327,6 +359,7 @@
   },
   "maps/m127": {
    "blocking_count": 0,
+   "container_hash": "3c4b6b2c24958021b0cf4fca38a09c22b5df35e7ca64e96d58800637b85ddf62",
    "exit_count": 4,
    "hash": "918cc49f2733d4b1c181e1b7dd2d21f0e40f4f415ab4d11ece379afe78dc0a9e",
    "height": 23,
@@ -337,6 +370,7 @@
   },
   "maps/m128": {
    "blocking_count": 83,
+   "container_hash": "3eda6fd199e3897f43ca359abe9cde9332847d6e6e2d675b7d0ed9a9a0104cf3",
    "exit_count": 4,
    "hash": "15ee439771eeebea79dc82fcad3f60c1b74fc129e7ed49252627a2ef72fe2bbf",
    "height": 30,
@@ -347,6 +381,7 @@
   },
   "maps/m129": {
    "blocking_count": 0,
+   "container_hash": "5c420062917ef1df03d2313fcf06169b79d0c267e65c8289a17319549add59ba",
    "exit_count": 15,
    "hash": "5e28d1a02c6ec13093fe01ac2bc185eef76ced6e0e6a95d3c2105956f9deac59",
    "height": 46,
@@ -357,6 +392,7 @@
   },
   "maps/m13": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -367,6 +403,7 @@
   },
   "maps/m130": {
    "blocking_count": 0,
+   "container_hash": "0da16269d81c8a9761c0a9a0742cb178a159996874e0b0e92ca1416f85dd74eb",
    "exit_count": 4,
    "hash": "c5fd7b766dc8bba3faf651126c5722fff6028b45afce02a53b934372bc0ac84c",
    "height": 16,
@@ -377,6 +414,7 @@
   },
   "maps/m131": {
    "blocking_count": 0,
+   "container_hash": "426046e7b2ad8fba2f7a4ef93227b24201f6e24f558434add7efe7ce10f4de75",
    "exit_count": 8,
    "hash": "4ccc2dfe34c1d1f4b24d82b630c2382757bd52990910e0bcda34bc56792d2c61",
    "height": 31,
@@ -387,6 +425,7 @@
   },
   "maps/m132": {
    "blocking_count": 0,
+   "container_hash": "abe53bf97e8e745872252805c16bd7d4554f439e39f9bf9ef993e42c6e6c0065",
    "exit_count": 6,
    "hash": "00de6e88ea62bfd0c0f86d60c539c88f114892fb063a4e129e4e4e5779de53f8",
    "height": 26,
@@ -397,6 +436,7 @@
   },
   "maps/m133": {
    "blocking_count": 0,
+   "container_hash": "8b7a381f4d2c53f48b774f942348171e7d576d561e23d4fbcb3f550192627703",
    "exit_count": 11,
    "hash": "4c8a21069775cffdaecfb64b0f30852c7554eb163e1150f1d245c213ba198a05",
    "height": 40,
@@ -407,6 +447,7 @@
   },
   "maps/m134": {
    "blocking_count": 0,
+   "container_hash": "41b74ea2e892dee0b6b74cd46c65bee864b88263c62a75553e1408d5e481ec42",
    "exit_count": 5,
    "hash": "c42a7a84d55238817902e725d0d831a05c8bf0b9b0e527266823986496879578",
    "height": 31,
@@ -417,6 +458,7 @@
   },
   "maps/m135": {
    "blocking_count": 0,
+   "container_hash": "a8fa3b5a90463011113894be161ac0915e054abc11473a18cd10bf868ca4a219",
    "exit_count": 8,
    "hash": "8db9aa7b3a5e1e759c73420406171bfb086ca23520c7c9c12dbd863d2b5b3469",
    "height": 31,
@@ -427,6 +469,7 @@
   },
   "maps/m136": {
    "blocking_count": 0,
+   "container_hash": "f9f075289dcf2eb3f0dff5b4b34c391f2bb765eaf8c8020c4ca9b60d2d18deff",
    "exit_count": 7,
    "hash": "9dae9ffaba371107fe61140046785863a71fdd1fde4024628e97187892024e6b",
    "height": 35,
@@ -437,6 +480,7 @@
   },
   "maps/m137": {
    "blocking_count": 0,
+   "container_hash": "8dee33aa81feadb92efad125d1733a4dcb65ae364afa9657cca754faa015e354",
    "exit_count": 8,
    "hash": "9059e17377d34bb36d3a64f20894aed4cbb350aa90eb227e6af133a271a5d33e",
    "height": 37,
@@ -447,6 +491,7 @@
   },
   "maps/m138": {
    "blocking_count": 0,
+   "container_hash": "4da673cfb510ac8c56a2da498e3dc74c8773229b23e6e4d3b0af1170494d0453",
    "exit_count": 6,
    "hash": "5647d6b4a27f0368e1ba26a85145d979c383a819c3a6b313f2bcea8f0d90f25c",
    "height": 25,
@@ -457,6 +502,7 @@
   },
   "maps/m139": {
    "blocking_count": 0,
+   "container_hash": "8738009774ad21890ceabbc641bfe06302fa9bb834fb4b57e4b73f0a6d8e4494",
    "exit_count": 10,
    "hash": "ae2a7462199f1bc773669f3c61454b0f6117be3ce249041d11b681c5a6ab96ce",
    "height": 36,
@@ -467,6 +513,7 @@
   },
   "maps/m14": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -477,6 +524,7 @@
   },
   "maps/m140": {
    "blocking_count": 0,
+   "container_hash": "ce101b20d805bee120c67924f56de79e0850d92a7c338e0779daea12353a555e",
    "exit_count": 4,
    "hash": "0e8027ff2b0c52a20b13da859eec3046c0a69fd305087bd0f0845bad15fd1334",
    "height": 16,
@@ -487,6 +535,7 @@
   },
   "maps/m141": {
    "blocking_count": 0,
+   "container_hash": "04d2475990e8b4ef5256ef0313f6fc94f1807fb2fa0144e4cca7cd05b32ab059",
    "exit_count": 7,
    "hash": "8db39c58949a23406ada91607bb8ddabb74730928c51a7112e0d4435f7e704fa",
    "height": 29,
@@ -497,6 +546,7 @@
   },
   "maps/m142": {
    "blocking_count": 0,
+   "container_hash": "ec59ccdb5fee94f2f55a0044d0366988d8244b2cab4162d42d25b7151cae5216",
    "exit_count": 3,
    "hash": "21318eef84bc69cf796e0ff510ef32b63b6ef918d8d08cddb5b3f4647749b702",
    "height": 21,
@@ -507,6 +557,7 @@
   },
   "maps/m143": {
    "blocking_count": 0,
+   "container_hash": "30b4175d55909e443482e1bd6711c75255ddd35c90625b839ef8aad2cfa8fd23",
    "exit_count": 9,
    "hash": "1f82b97ec888bb3cd610fc6e01e1a5c6d37460d00ed024e72ff0eb0073a58381",
    "height": 35,
@@ -517,6 +568,7 @@
   },
   "maps/m144": {
    "blocking_count": 0,
+   "container_hash": "dd4884bcd396105b1831400dd643e6277bf5a02d707df913dea6bbbd88c11aab",
    "exit_count": 4,
    "hash": "ff695707c990cce9ae7d2931baad70b37dd557a6c37d5136cfa79f92e3d13b54",
    "height": 34,
@@ -527,6 +579,7 @@
   },
   "maps/m145": {
    "blocking_count": 0,
+   "container_hash": "0c3a2dc94e7a24fca6bd7e562d5402f9ab6ee60ab7a0a4ce60c7878859838eb8",
    "exit_count": 8,
    "hash": "3d1c9045b831628190d73ea3aa0985879151ed42ad40d7cb043c370abf49a56a",
    "height": 26,
@@ -537,6 +590,7 @@
   },
   "maps/m146": {
    "blocking_count": 0,
+   "container_hash": "e4ad9d629a5e732b4459e9b47ef676bd9334e3011a9c5e1ae7abcbf53ddbcb8b",
    "exit_count": 20,
    "hash": "a74cf35527fdb4c46e055ab37339d54b67ef751e2d0c721e46dddb28fc1dac9e",
    "height": 28,
@@ -547,6 +601,7 @@
   },
   "maps/m147": {
    "blocking_count": 0,
+   "container_hash": "bb06fb0a7b6559d194287a17c87149a4a321084a9552bd875af4d92c53d44993",
    "exit_count": 0,
    "hash": "e874db9653c88608469aaf514ce91be800f0abdc68cc1daeaf833ce27168ad9b",
    "height": 20,
@@ -557,6 +612,7 @@
   },
   "maps/m148": {
    "blocking_count": 0,
+   "container_hash": "39adb3f43c114fe7c33dcb3aaecef6fad23f6d5456dd24b37227aa44b6b001d6",
    "exit_count": 2,
    "hash": "a3edcea131d67d95322496b10212987bdf8f0a2241328f332aef2dc8eea95a23",
    "height": 26,
@@ -567,6 +623,7 @@
   },
   "maps/m149": {
    "blocking_count": 107,
+   "container_hash": "2aedcc8a0a5ca5f7d159fadc23f077ed6f780fa8c395955ed7be06e1e62f1279",
    "exit_count": 6,
    "hash": "0d5f52dc720a9d9d73e27837c9ef1d4b1be0a7f04432cb5526be34b9f96c3e7b",
    "height": 30,
@@ -577,6 +634,7 @@
   },
   "maps/m15": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -587,6 +645,7 @@
   },
   "maps/m150": {
    "blocking_count": 0,
+   "container_hash": "8dac576778f5343aba79cfaded30f358dc0067c32bcd94374f31d7d150e4ab4d",
    "exit_count": 11,
    "hash": "8e8118e2b4eacb6a63f341e51a6f2dd918f60a1f2db8b6b265dbb8e11b2e7de6",
    "height": 36,
@@ -597,6 +656,7 @@
   },
   "maps/m151": {
    "blocking_count": 96,
+   "container_hash": "bd74ec4f4c659af6a2624570e3c7b57b4ee6ed1acad4e125a5a9e66730cc6f40",
    "exit_count": 4,
    "hash": "3c0e959ee7a94f8c28473bc36ff616e21877d60fc8e6d170d44a185fab6e094f",
    "height": 35,
@@ -607,6 +667,7 @@
   },
   "maps/m152": {
    "blocking_count": 0,
+   "container_hash": "4c2cf758f69736e34242954c678c025a3368e9da0c48c417ff06b4be97500ba7",
    "exit_count": 7,
    "hash": "ed7c3c4b33e2aac58995b927d188494f95530546deff60e0ce5bf0951fa40d1b",
    "height": 26,
@@ -617,6 +678,7 @@
   },
   "maps/m153": {
    "blocking_count": 79,
+   "container_hash": "61c72b26934002aa2e04ee21eaade9038e265cbe814f2e640044f45bcaa58a65",
    "exit_count": 10,
    "hash": "c781ba8ba5d2e5e7c453bed880a8e0745532ed5138280a2274f763778614d13a",
    "height": 38,
@@ -627,6 +689,7 @@
   },
   "maps/m154": {
    "blocking_count": 79,
+   "container_hash": "dc6670315f5502c6cfdb197cee3a89d3cafd15b4ba96c30bd04baac6e4158064",
    "exit_count": 16,
    "hash": "6f8c3a9022dac11a6e670ba3c16b6b843d0aa4aaca76b4da9df174506821d34a",
    "height": 36,
@@ -637,6 +700,7 @@
   },
   "maps/m155": {
    "blocking_count": 0,
+   "container_hash": "d3518f3f6f3531a0c58ebf4ff8a207569a3028cbb39f2ceed5c491f8c43cf6e3",
    "exit_count": 7,
    "hash": "287d0f5d1ad9c62e491548cd1ddee1284b452093998f94bf2ccaa5fa61360e15",
    "height": 32,
@@ -647,6 +711,7 @@
   },
   "maps/m156": {
    "blocking_count": 0,
+   "container_hash": "cd83d152d4f72c19d374e69ca5daef829f94bde41c514a55593fa5201840ba32",
    "exit_count": 4,
    "hash": "1ab241b5ae67ba06387b713309aefac77df91fa99df1340ae709d04753ec4ab4",
    "height": 17,
@@ -657,6 +722,7 @@
   },
   "maps/m157": {
    "blocking_count": 0,
+   "container_hash": "20a6b980f6ffe9cdb78353a10d35229cc22609eac39c5d4030db247256950974",
    "exit_count": 4,
    "hash": "37dbedd0ec82c33c45249d255c9279eb9683e13351a61f2f1315f9c98d7aec57",
    "height": 15,
@@ -667,6 +733,7 @@
   },
   "maps/m158": {
    "blocking_count": 0,
+   "container_hash": "63387a41f8feefa9dc0c453ce24061ec917d5fa68d9af63c5bcfc59cb86077fd",
    "exit_count": 5,
    "hash": "0f64442edd0b99a66043f661f21b505771272b6a1449323cc8056c2eaed6b161",
    "height": 23,
@@ -677,6 +744,7 @@
   },
   "maps/m159": {
    "blocking_count": 0,
+   "container_hash": "646792bea2cd4f2fb52d0fe007f13a5ee9aab66fd1585100a010e83bde923fab",
    "exit_count": 9,
    "hash": "12786fc3e8c0550d1f80fb160776ea253ffb4035abd37d5e6fbf0dfb5a98d463",
    "height": 37,
@@ -687,6 +755,7 @@
   },
   "maps/m16": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -697,6 +766,7 @@
   },
   "maps/m160": {
    "blocking_count": 0,
+   "container_hash": "45867204f9adfa32dcf530979d24d686e2692c797ffcb57355f3d93a972e4567",
    "exit_count": 8,
    "hash": "c4c97e0c17e1ec85ff546693b77daf321c246ef86aa77679ff13018e7331f3c2",
    "height": 35,
@@ -707,6 +777,7 @@
   },
   "maps/m161": {
    "blocking_count": 0,
+   "container_hash": "ff0d46a1bf7c36360dac228ab3f6d92854dc86730379ec859e7a69894f9a71f1",
    "exit_count": 13,
    "hash": "92e4630a4b36bea513a85c05aa6ebec5e48281317f9b3022cecc673bf29c9145",
    "height": 34,
@@ -717,6 +788,7 @@
   },
   "maps/m162": {
    "blocking_count": 0,
+   "container_hash": "86cacb35f068a064019daa6bd7ed450e2d0a199aeba89143949a8eb0709affd6",
    "exit_count": 14,
    "hash": "772260c5ea8ffac6b95241bc2d626f1594fda282e5c76dbb6bc4e0a5afa9591c",
    "height": 30,
@@ -727,6 +799,7 @@
   },
   "maps/m163": {
    "blocking_count": 0,
+   "container_hash": "1d0ddc5f650f41ec76d93fe300c4e1227dba63077c5a74fe9f85322dd989e227",
    "exit_count": 0,
    "hash": "620b930d4c512f64ecb1a358c86f827e12ffbc6a1e2348a37ef83bd6c1aebbc0",
    "height": 23,
@@ -737,6 +810,7 @@
   },
   "maps/m164": {
    "blocking_count": 0,
+   "container_hash": "d781a89923f1cf2d2774027e67d7358ca87c31534f6ffd25bfee5d2d9357f628",
    "exit_count": 13,
    "hash": "0a9c62ae6c2b7a20b5c56f7787493571064b55cffe54ee6e20d50f2c577ee1a0",
    "height": 30,
@@ -747,6 +821,7 @@
   },
   "maps/m165": {
    "blocking_count": 0,
+   "container_hash": "560199ed4cf1fbb6c7173cb2da143993617cbba69f5fe5bf9f4ac91e1d38eafc",
    "exit_count": 24,
    "hash": "e67e7eab57431cc6ffb272c68444686578b2f25bad4e647c808508d301d6938e",
    "height": 25,
@@ -757,6 +832,7 @@
   },
   "maps/m166": {
    "blocking_count": 0,
+   "container_hash": "16ca4b151c425c02a4c6a9a2e840647a315fe351eeb184908ab99359420bf099",
    "exit_count": 27,
    "hash": "4e75a17b54014f47a6448d0a6cbc2d8d4764567cbb4750a2abdcbe3c29ff3acd",
    "height": 27,
@@ -767,6 +843,7 @@
   },
   "maps/m167": {
    "blocking_count": 0,
+   "container_hash": "1f8036f4efb96d7c517de4df40deed1abf65f257adb6fe9b5492821000425af8",
    "exit_count": 21,
    "hash": "2f130a4a5732fb09c28002146957a74a86ef37d2c6921880ebc087af62e25dfc",
    "height": 26,
@@ -777,6 +854,7 @@
   },
   "maps/m168": {
    "blocking_count": 0,
+   "container_hash": "b77a32cad09afa9deb14ac25cc64a1e311558e1406ffeb7ac9b6df31ff28a79e",
    "exit_count": 12,
    "hash": "54238a4e32b730df52eb80ddf5c1e7fa79494cefe3f13f4ce3af0651c652c2e2",
    "height": 25,
@@ -787,6 +865,7 @@
   },
   "maps/m169": {
    "blocking_count": 0,
+   "container_hash": "5fb1b1ef297aa1cf3b2d3995c18415cad43400bce998a34a92d2e93893838fad",
    "exit_count": 15,
    "hash": "e8de0350c8cd85623510b4ae541f8ef173ace9ad502cf9f845f0a7ce9faf34c1",
    "height": 25,
@@ -797,6 +876,7 @@
   },
   "maps/m17": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -807,6 +887,7 @@
   },
   "maps/m170": {
    "blocking_count": 0,
+   "container_hash": "b1429e7e495dbc5b18b7773bae239e68c735f1f5f54661ee8b5bf13af3c4d742",
    "exit_count": 19,
    "hash": "6dbbc680cbfe92137665f46240e3d9823a57d3dccb49a86d608dcd62277bf59c",
    "height": 35,
@@ -817,6 +898,7 @@
   },
   "maps/m171": {
    "blocking_count": 0,
+   "container_hash": "7a880a4eb554f6eac01bfb6260221354d20d6300e3987b365dd9fdee8b66b8cc",
    "exit_count": 13,
    "hash": "2f2c57f4d75ad6c674ed2029f362bfc2d131086e1c2c8ee99d9e2eca849b7fa2",
    "height": 25,
@@ -827,6 +909,7 @@
   },
   "maps/m172": {
    "blocking_count": 0,
+   "container_hash": "75d06e1411cbb1335b05f1c753c5b6647fe0826b22c24912b1e2a777ba02d9d7",
    "exit_count": 4,
    "hash": "b109f0d98a0c37a4a1491caa7e96ac5a8e2052d42f648f0f3524d829f0c1f1c2",
    "height": 45,
@@ -837,6 +920,7 @@
   },
   "maps/m173": {
    "blocking_count": 0,
+   "container_hash": "ba02fb3be2d6b1acc4affe9c04233853f712aeb48642fde23185521c6147529e",
    "exit_count": 10,
    "hash": "e7965abffd87e96bc7437024448e558028d8c5a8ad867121453621e8e7daa449",
    "height": 37,
@@ -847,6 +931,7 @@
   },
   "maps/m174": {
    "blocking_count": 0,
+   "container_hash": "5c205badf9951513f05ef49217d1c54be10b7c67dd6a132bfd06fa94f7a80b80",
    "exit_count": 4,
    "hash": "282f12ffd498b8cc07ec862ee6b9c2b8587f28cd3144cd3c014a55f6c30f7d0b",
    "height": 24,
@@ -857,6 +942,7 @@
   },
   "maps/m175": {
    "blocking_count": 0,
+   "container_hash": "1380b28db72d1056aa9de8a7312b449887a8de17a902f608f1d358e88825dd01",
    "exit_count": 7,
    "hash": "28fa92215a1e90a36bf67a2c0f82168c439d25eb99fad855645e910b2f07be92",
    "height": 30,
@@ -867,6 +953,7 @@
   },
   "maps/m176": {
    "blocking_count": 0,
+   "container_hash": "6df19ac2b1c33c055358d145ea1d516c5af6482a015250df8668ad69fe0efea2",
    "exit_count": 15,
    "hash": "42e152783cc1a81f454d08620e5e2fe6f4b4e1e10fe5fc25c09ac3f7077d5bbb",
    "height": 42,
@@ -877,6 +964,7 @@
   },
   "maps/m177": {
    "blocking_count": 0,
+   "container_hash": "ce52f1c6d2353c642a836a2bf87c84a1272638ffc39fcfeb2889dfc108b26ae2",
    "exit_count": 8,
    "hash": "1ba1b4f8e1d66145c37d1e32efacc77038b15d3feafc72ff8f4e049d530f0c15",
    "height": 45,
@@ -887,6 +975,7 @@
   },
   "maps/m178": {
    "blocking_count": 0,
+   "container_hash": "8d2ffa50156518cedb3b44ce141b082bf6cebe8263e7c2878d29cb29b335f914",
    "exit_count": 14,
    "hash": "10dab6c9e70a037eefde24044e8feb667b0ad4e537c5c30d22090ad7aae2ef32",
    "height": 33,
@@ -897,6 +986,7 @@
   },
   "maps/m179": {
    "blocking_count": 0,
+   "container_hash": "68471972a615cd81a99315cb59dc16b2aaa22839ecda2d47dc2ab1549aa1fda5",
    "exit_count": 4,
    "hash": "7e3843bd0d500f7914cbf6b0a73c34f2ac80335ca5d8d7c4ee330d23a6b1fc7a",
    "height": 35,
@@ -907,6 +997,7 @@
   },
   "maps/m18": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -917,6 +1008,7 @@
   },
   "maps/m180": {
    "blocking_count": 0,
+   "container_hash": "5462a3256691053b2a00e5e9a3bcc6f1e934375835b985201e3bf8c5e116ae04",
    "exit_count": 6,
    "hash": "533cc3d99b04c805791a8720a76b3f2a184e5df34b689848108336fd04586710",
    "height": 24,
@@ -927,6 +1019,7 @@
   },
   "maps/m181": {
    "blocking_count": 0,
+   "container_hash": "f4aabd9ada3adccea618e2608f837c73003572f93046c1adaaca3a9d38d4c639",
    "exit_count": 12,
    "hash": "228cac9632d7ab203096cbcb8288bbf95282b93efef32cc919b90cf9b9a7ea9f",
    "height": 36,
@@ -937,6 +1030,7 @@
   },
   "maps/m182": {
    "blocking_count": 0,
+   "container_hash": "650e558aaa7a1659d90fbefcafed6a29ffa36f443ea14c9005fe7029c67ecbaa",
    "exit_count": 10,
    "hash": "37d6fec48b5120b3297e6f8a2cc018c661a27128b91a7e77abe4973e9955a1a5",
    "height": 32,
@@ -947,6 +1041,7 @@
   },
   "maps/m183": {
    "blocking_count": 0,
+   "container_hash": "cb57e5dd341890ec927414bfb1a6ff5ce7094effea155d5b92c13d1bcd561c63",
    "exit_count": 8,
    "hash": "71d26f8d791230d9ab3d3e3ca2d295f4ecc37a3557ad7f8284bc6efcfd090f2f",
    "height": 30,
@@ -957,6 +1052,7 @@
   },
   "maps/m184": {
    "blocking_count": 0,
+   "container_hash": "c673b1ff4735d30efabc87f19a1d1e0fca387d9ea1e0612c19b7a82faa91302e",
    "exit_count": 5,
    "hash": "97d11938ce9c684dd2f76bc76aba72d5f8daf19d1fb3b823fa4d79884a1373bc",
    "height": 39,
@@ -967,6 +1063,7 @@
   },
   "maps/m185": {
    "blocking_count": 0,
+   "container_hash": "3de94dac19f2bc66570b1a08c9d62e8cdfbf6131b4d653d568c4bc2f4439a5f0",
    "exit_count": 23,
    "hash": "2c0816193e21c2a67a029c52d35c926a04078ee1a4b8296822fd7d076fdb5dd7",
    "height": 42,
@@ -977,6 +1074,7 @@
   },
   "maps/m186": {
    "blocking_count": 0,
+   "container_hash": "e97b68734960dafee94afd981e61e344579459921f214589319ab2727fad0778",
    "exit_count": 13,
    "hash": "fbec51037b2999c297436536723ca6b513cfd085bc6d20f1b50ed7bc102d9295",
    "height": 33,
@@ -987,6 +1085,7 @@
   },
   "maps/m187": {
    "blocking_count": 0,
+   "container_hash": "d82e1e8d496f5cfaf27e137b4e6b39334d12883e91c5b5b8dcebabf0a61ff634",
    "exit_count": 9,
    "hash": "a6303e9a757e1866856464db33b495ee189b79e22790bd42ff1926cc0a1544e9",
    "height": 25,
@@ -997,6 +1096,7 @@
   },
   "maps/m188": {
    "blocking_count": 0,
+   "container_hash": "9a10c3a3fd8196737ceba7eff9f845f91078d0239e93746d776d17f10fc24ae7",
    "exit_count": 9,
    "hash": "2da749635c837057053b47e089c345d490a33937d86a4b42bfa060731fa91d49",
    "height": 38,
@@ -1007,6 +1107,7 @@
   },
   "maps/m189": {
    "blocking_count": 0,
+   "container_hash": "b9f62b4b4a62180d794672f9e64535555589584082566c0123d316ecf91dffe8",
    "exit_count": 8,
    "hash": "4c36fd2cf5b01b2b791ec9de40ce3dd4524afb56d8295d6531e02da31ee452bf",
    "height": 25,
@@ -1017,6 +1118,7 @@
   },
   "maps/m19": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -1027,6 +1129,7 @@
   },
   "maps/m190": {
    "blocking_count": 0,
+   "container_hash": "5eab6652998cca47ce16c63a2f10216f8a8e03401cc018e12d3af3bcbebc7cff",
    "exit_count": 4,
    "hash": "e2ef2151ac82bbcc69315b9dc06a0f05b70cd4f106145dd06b46175769025b60",
    "height": 21,
@@ -1037,6 +1140,7 @@
   },
   "maps/m191": {
    "blocking_count": 0,
+   "container_hash": "fc7b7a21daf106ffa0173458a1879dbe2e6070b20dd0f7f0a83d98836e26efb5",
    "exit_count": 13,
    "hash": "b6dfd058beae37f7bb28c1357d99601e31085c687c17d5f80f86892d9fba0b41",
    "height": 33,
@@ -1047,6 +1151,7 @@
   },
   "maps/m192": {
    "blocking_count": 0,
+   "container_hash": "3fb2b674c23cc9a4b4f77a7e3b8fc8fca4255cee6f325cd796ae8ef9562c1696",
    "exit_count": 4,
    "hash": "292489efc4eb3fb39c4abaa9c66909afe2027bbf809ccaa5b4f072e573dbd4ae",
    "height": 15,
@@ -1057,6 +1162,7 @@
   },
   "maps/m193": {
    "blocking_count": 0,
+   "container_hash": "0fa5462e862aa6a079bab23fb1245d6a4bb7b10a6815c307f98e9eb39cc529e3",
    "exit_count": 4,
    "hash": "1f41d2da6269dfec9a2622dbdc73ecf0febceabfbf493eba3f424e914274e2df",
    "height": 17,
@@ -1067,6 +1173,7 @@
   },
   "maps/m194": {
    "blocking_count": 0,
+   "container_hash": "4a52e1d277e166e6ab2c4736d401dd7d753b43f350d51181ee07c5b0d053dbab",
    "exit_count": 11,
    "hash": "13ffe2e87b8cf7c50b922957823539809cd335c2fff309bce837ea4049f7ae6e",
    "height": 24,
@@ -1077,6 +1184,7 @@
   },
   "maps/m195": {
    "blocking_count": 0,
+   "container_hash": "0ecab7c4a4b9a9b70a6a992d4fbb99be28027d628a5394036e06c3ffdab74943",
    "exit_count": 4,
    "hash": "0d4c837f21e7a42c147ee495e1775d110b535a87c7b939cbca1d1a1b50827107",
    "height": 25,
@@ -1087,6 +1195,7 @@
   },
   "maps/m196": {
    "blocking_count": 0,
+   "container_hash": "4047759dfdac9390d042ff250afbf2ce51a514a925907772252e174e6798ad37",
    "exit_count": 6,
    "hash": "d92a02168ac9bf95b361a8418667c0aa87cad02d6a7f23de91f82c968ececa85",
    "height": 20,
@@ -1097,6 +1206,7 @@
   },
   "maps/m197": {
    "blocking_count": 0,
+   "container_hash": "7d71bb80eb017888359c358102d6ca219104d46cb12c7cf646eeda5b1423a365",
    "exit_count": 4,
    "hash": "c862d2d8fbaf89935fa154034866bd7e644f7eec2118ce75a39ea125801aaf04",
    "height": 16,
@@ -1107,6 +1217,7 @@
   },
   "maps/m198": {
    "blocking_count": 0,
+   "container_hash": "b816b3ba750fbb92a173c385ad03ebf121bc616b78191469482e253494e3f0e9",
    "exit_count": 8,
    "hash": "1304c4e78825733054376b5ba73cffff40872e83746c0b9f69bf0b94fb725bbf",
    "height": 32,
@@ -1117,6 +1228,7 @@
   },
   "maps/m199": {
    "blocking_count": 0,
+   "container_hash": "ce320b4d1ff15f2d052f5dfba03605025b9edc2e8e1b3bc4872b36c1f789bef2",
    "exit_count": 9,
    "hash": "5da9462720007ea9dbf3f33d5689d990c6f365e5c7e685e2c313a6331a26bd7e",
    "height": 44,
@@ -1127,6 +1239,7 @@
   },
   "maps/m2": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -1137,6 +1250,7 @@
   },
   "maps/m20": {
    "blocking_count": 0,
+   "container_hash": "051028c7f810b6fe278da6a47f7922d3d3f03087cf464c2161cfd45b21980198",
    "exit_count": 15,
    "hash": "80b159a8a8c1e639ac87477aec670e332001492b3808b38b89096970d1dc7051",
    "height": 29,
@@ -1147,6 +1261,7 @@
   },
   "maps/m200": {
    "blocking_count": 0,
+   "container_hash": "f78b57aa34ab1d4fa8f52cb89bb6c28707c517d0d5b2b3da4ee4c4e2a5e27afe",
    "exit_count": 8,
    "hash": "d5cbf702b9a8b355e600a2b7191f00a336e0ac2cc40a65cb022897067719be6a",
    "height": 38,
@@ -1157,6 +1272,7 @@
   },
   "maps/m201": {
    "blocking_count": 0,
+   "container_hash": "270967e625e85873b4cc11cae271791fe26aace5af49c67dec104cdac9ea8dbb",
    "exit_count": 8,
    "hash": "0422f3f3d4294a25994af10f061189361366a81ae308aee8166a3ae1431a304f",
    "height": 40,
@@ -1167,6 +1283,7 @@
   },
   "maps/m202": {
    "blocking_count": 0,
+   "container_hash": "4d6ace79fb575dc3273cee0d254062437c12a6bc8cad07b57c8986c66e027d6a",
    "exit_count": 7,
    "hash": "e8efbb94745c62217b9ab9ca5ebcc81d925371d4b1a690e8e0d4f3540014d4c2",
    "height": 45,
@@ -1177,6 +1294,7 @@
   },
   "maps/m203": {
    "blocking_count": 71,
+   "container_hash": "14b2d6afbf245597c0bb226a21eb0e5863938cd0b0c9940145ae2071228917cf",
    "exit_count": 6,
    "hash": "71041a7726d5dab9a43e9eee70336279fc3e04bb2764f3cbdc1b21a219f285df",
    "height": 40,
@@ -1187,6 +1305,7 @@
   },
   "maps/m204": {
    "blocking_count": 0,
+   "container_hash": "ecf234d8346f6e0339954f78767a4317dcaea5e2e1c122e1408f42d3e8b4bb3c",
    "exit_count": 7,
    "hash": "711c0cf8d4f382ddff05a703310f3cc13b6bed698c50a157ab342fe37e6af44e",
    "height": 25,
@@ -1197,6 +1316,7 @@
   },
   "maps/m205": {
    "blocking_count": 0,
+   "container_hash": "e1a81fa5eb8e745942f3d280b96b8ced4c0866d72a969c7d48663c880e9063fc",
    "exit_count": 8,
    "hash": "a5ad058ec99d80fb9ffef1407677cdcd7530e3f4b558a917740f5ca29e3d7018",
    "height": 43,
@@ -1207,6 +1327,7 @@
   },
   "maps/m206": {
    "blocking_count": 0,
+   "container_hash": "45c937594a88baeee9462a1a9cda41eee401e4eed069378d8b368d6c6c9629f9",
    "exit_count": 10,
    "hash": "1e574ad73fdfdb439848248998375c6cc4a1bee3b9c8444f0621709bc3d808a6",
    "height": 39,
@@ -1217,6 +1338,7 @@
   },
   "maps/m207": {
    "blocking_count": 0,
+   "container_hash": "d5f679dfe22bbcfcad2c3e935288a90a12a13d04fee48d52cc56249c265a1cc6",
    "exit_count": 6,
    "hash": "e455e1290739f19f4d07296ae60ad129df450b8942bc20b4c5709739405f3fa6",
    "height": 24,
@@ -1227,6 +1349,7 @@
   },
   "maps/m208": {
    "blocking_count": 0,
+   "container_hash": "d2112051a0fa8299193a910cff47932db21729b3532b8bac46be99f2079a2e5b",
    "exit_count": 4,
    "hash": "aee8b10d154c79da28d7e5fc0f0332a89ba307b0dc3ea37a75ceee770ed9e394",
    "height": 22,
@@ -1237,6 +1360,7 @@
   },
   "maps/m209": {
    "blocking_count": 0,
+   "container_hash": "5f9a64cf1f11570c0650200bd3400959fb327d5ac9ecd2b0f8754fe298061ee6",
    "exit_count": 8,
    "hash": "d59bff71946fded37f4a6a00ddd3575a2ae6aaf99ae3273378b488a8388a6011",
    "height": 41,
@@ -1247,6 +1371,7 @@
   },
   "maps/m21": {
    "blocking_count": 0,
+   "container_hash": "ce6bae04b8235f2ac5a6113e29b0bd9a8f6acd8421a96772f501245693738e5e",
    "exit_count": 4,
    "hash": "e834652a9f51ef33e0434df9549a77f7a7b6d8a21871ef6a46a20d23f8041792",
    "height": 15,
@@ -1257,6 +1382,7 @@
   },
   "maps/m210": {
    "blocking_count": 0,
+   "container_hash": "d1b104ab31a0b0d1acccd0b5bed5b5cc46ac1aa86654a7aa636764a8d1cee43b",
    "exit_count": 8,
    "hash": "a24bafa2cb834d9f1e35cc6ef89e44073daeb2d02f42ebb5542f94c4673671ad",
    "height": 45,
@@ -1267,6 +1393,7 @@
   },
   "maps/m211": {
    "blocking_count": 25,
+   "container_hash": "d788578fff89260dd419e1b8ae2aecf206b735fd9b6978acdf53b61d6697da95",
    "exit_count": 7,
    "hash": "b4dd00c816197d30ea3aaeadbe61e8b9873697aa53d1c612cb898df796e8915a",
    "height": 45,
@@ -1277,6 +1404,7 @@
   },
   "maps/m212": {
    "blocking_count": 83,
+   "container_hash": "b6e6533552a5cdf6a62eb4d6639720fc138354e84a49376de2a2e654b85eed3d",
    "exit_count": 4,
    "hash": "96b4244c5d60d2689185c87975c2955da863bd392648f406a91f0bc75ee5c15d",
    "height": 32,
@@ -1287,6 +1415,7 @@
   },
   "maps/m213": {
    "blocking_count": 0,
+   "container_hash": "6a084edb643497318bda04dac1de52e514958a564aca4009c1ed156e84068154",
    "exit_count": 8,
    "hash": "d466be27a449c813292dec58c50d5f49efa2ccb3eaab66fce8dfee02a1795385",
    "height": 46,
@@ -1297,6 +1426,7 @@
   },
   "maps/m214": {
    "blocking_count": 0,
+   "container_hash": "e6d65b0101c3d29c9e83c923025c39f0d08848a87cc2d6f5b4e00d9f9af1ca5e",
    "exit_count": 9,
    "hash": "429fbc4cf08b30e7cdba4439baac5bd0e895b9dac67f0acac848e7d5fb99261f",
    "height": 41,
@@ -1307,6 +1437,7 @@
   },
   "maps/m215": {
    "blocking_count": 0,
+   "container_hash": "39d380c2a6f1930998c044c9f456cf047880f7dbfd061c2ab6d96b1739f12dbc",
    "exit_count": 8,
    "hash": "dbd3128d4917fee37975f061a3cef89345c5eb12dfa5a328b090dcd80784a3da",
    "height": 48,
@@ -1317,6 +1448,7 @@
   },
   "maps/m216": {
    "blocking_count": 21,
+   "container_hash": "7c53403773920e41be5f2f1aeb11e9ed92a7ef527206707689d65ab6d97aeb4f",
    "exit_count": 7,
    "hash": "6b5fc6883bd80a19acc63b24ab9f35b94c14ab70fd0f58fdfea2c045d04de1e6",
    "height": 45,
@@ -1327,6 +1459,7 @@
   },
   "maps/m217": {
    "blocking_count": 0,
+   "container_hash": "2570e4d7cd04b0429ffb88908ec28ecebc11ba38e6bd2908386497160633b91c",
    "exit_count": 17,
    "hash": "c1b2aa0b18589247de152e5be52ee45b02234fa91e617b7c3a13545787a1c0d8",
    "height": 45,
@@ -1337,6 +1470,7 @@
   },
   "maps/m218": {
    "blocking_count": 0,
+   "container_hash": "cb42c2e2dc56d40455686d1c8bbf9d7287b0bb50efdcb8d1d759e22e089bae00",
    "exit_count": 8,
    "hash": "923f429a1481f3a54a62ec0274dfc766fc520599b0fbaece3f346bbe1760adc3",
    "height": 40,
@@ -1347,6 +1481,7 @@
   },
   "maps/m219": {
    "blocking_count": 0,
+   "container_hash": "13df02d7de04d30ad10bc04e75c1a27c7325afdda65e402f371595788c41792d",
    "exit_count": 4,
    "hash": "110c3e3c0a574f5173bcbf00831bc718657e65698e6522a21ca9870022470561",
    "height": 29,
@@ -1357,6 +1492,7 @@
   },
   "maps/m22": {
    "blocking_count": 0,
+   "container_hash": "b71ab0e321aebcc89ac776d3c8724c9450b0349382aae9ff56b02e8450578b55",
    "exit_count": 8,
    "hash": "7c7041cb849cb59a3b7c01b39f812211ba14d99ab146c73fac82504c812f3dfd",
    "height": 25,
@@ -1367,6 +1503,7 @@
   },
   "maps/m220": {
    "blocking_count": 0,
+   "container_hash": "2a3cae905c07399b36beb6e128d783fc11f5b79228cdc7963536ca29ea7d40af",
    "exit_count": 4,
    "hash": "a3a38b3a6b8e61a65e3076be79f156d1390717799238b8175ae93aece1e259d5",
    "height": 28,
@@ -1377,6 +1514,7 @@
   },
   "maps/m221": {
    "blocking_count": 20,
+   "container_hash": "fe428a11f654b7baa9cf569a8785f6b4a8b9fc4d9f12e677a76437934e0ff6ed",
    "exit_count": 6,
    "hash": "2a58035ff67591de821708a5110b6934a76eea7b9bd4e2f6265a826590b73d47",
    "height": 37,
@@ -1387,6 +1525,7 @@
   },
   "maps/m222": {
    "blocking_count": 53,
+   "container_hash": "16e7fa996486d5350ed6ac7ba9c67c9462132fda7c88d47c1b610436b00fdb4a",
    "exit_count": 12,
    "hash": "ce880a8b8257cd688056805ead529b7b2776bfeb8c6fe1bb8f5b0c93c31a663c",
    "height": 35,
@@ -1397,6 +1536,7 @@
   },
   "maps/m223": {
    "blocking_count": 46,
+   "container_hash": "07627414627a2dd3054cd1a6fa2bb6bf7140d105554adb3795b587ccdd62132e",
    "exit_count": 6,
    "hash": "8a1a93873c2c01d1db8fc966e6bd02f2bbb5c5de6e2a40b7bbb4b9b963fa7ea4",
    "height": 40,
@@ -1407,6 +1547,7 @@
   },
   "maps/m224": {
    "blocking_count": 12,
+   "container_hash": "7d44c953693402b79a3616f62219e503df86a8321a9cb14aadf00095ad7af4bf",
    "exit_count": 13,
    "hash": "09a615693e7afe86fed23d33f68c0dbdeba334b3edd9a48b02edd6e68195ef3d",
    "height": 40,
@@ -1417,6 +1558,7 @@
   },
   "maps/m225": {
    "blocking_count": 52,
+   "container_hash": "d4ec71b635daa50be661689f90b586cc66fb97a1f4afcf87b1fe6bcc2d03766d",
    "exit_count": 6,
    "hash": "130ef2f0a7c922994a0aa0a5ae0c90ef0ba10f85c3b7ce40051abdbbd9b4070c",
    "height": 40,
@@ -1427,6 +1569,7 @@
   },
   "maps/m226": {
    "blocking_count": 19,
+   "container_hash": "c994196ea2bb9fc2bef6fd8fe49f77494c02bced18e5afbe4171b7c9b3ad8db8",
    "exit_count": 8,
    "hash": "70ca74d6be43e6d9d94e1d7dc94616adf86979fd401cd0da8784c65276ae6932",
    "height": 30,
@@ -1437,6 +1580,7 @@
   },
   "maps/m227": {
    "blocking_count": 0,
+   "container_hash": "93406b44786f53375a66b1962fb511898ec864a2c7368e0e018fa3f6913c2b7d",
    "exit_count": 8,
    "hash": "985e11390413a02377025b95f87c3acb412dadc0b733ee24ec3464a49d579af6",
    "height": 20,
@@ -1447,6 +1591,7 @@
   },
   "maps/m228": {
    "blocking_count": 0,
+   "container_hash": "0c27dca31aabf1e3ffde29de37e16fed5adb2b65c61cca5f30aad4efff9dc6c9",
    "exit_count": 16,
    "hash": "503cbdf6f36dacda28e1f268c1dad9c7e21046bba54fc882201553224b838942",
    "height": 38,
@@ -1457,6 +1602,7 @@
   },
   "maps/m229": {
    "blocking_count": 0,
+   "container_hash": "6a4ae3bce5841a621ec5275cb810ab09253616cb584137dc8e479053309a41c8",
    "exit_count": 5,
    "hash": "fbb1bc97212d415ba574df523bb6b33c9ee28525f3a2af1996ead70cb691726e",
    "height": 40,
@@ -1467,6 +1613,7 @@
   },
   "maps/m23": {
    "blocking_count": 0,
+   "container_hash": "f5e854239fc77b2ae5d2f3430300bc6e017865bfeb919686ca73f1fc45353839",
    "exit_count": 4,
    "hash": "c86d9338d27c43613cfcbc2b6a6d1ee565f534fe65701197be26f90f63faf943",
    "height": 26,
@@ -1477,6 +1624,7 @@
   },
   "maps/m230": {
    "blocking_count": 0,
+   "container_hash": "add24d7d093130fd1b24f5d3dbc14146c247dc3e63d8832d254331e8ad76feaa",
    "exit_count": 4,
    "hash": "3c98f224ef7b045e627a68a18048ca9640b73336e44ad523dd962d3063e829cf",
    "height": 17,
@@ -1487,6 +1635,7 @@
   },
   "maps/m231": {
    "blocking_count": 0,
+   "container_hash": "a170f5807f7ad228f30ff6454b75f13565c81f7e7fad2e3aae38432b8490adc1",
    "exit_count": 11,
    "hash": "d99f586bd74ed54b1e56a19092da3745bb6dbf250146c07148d0fcb632da5a5d",
    "height": 44,
@@ -1497,6 +1646,7 @@
   },
   "maps/m232": {
    "blocking_count": 0,
+   "container_hash": "5f6b32f28cd18be28a39265dd3d643d33e3a1bbf7551cce8ad58e679e8b5f54a",
    "exit_count": 16,
    "hash": "62a760ad8abffaee5f181d3da503971296c3c9c390730b3ac0b96ddb4fa9571f",
    "height": 40,
@@ -1507,6 +1657,7 @@
   },
   "maps/m233": {
    "blocking_count": 0,
+   "container_hash": "39b81a83e3c010b0fdc360970c6f2b8ef8d534bbfe1efa44203f369ff6d67c23",
    "exit_count": 19,
    "hash": "aacab8fd9c5564e41d40acaac872b1130524a085254f084e0de32f18c92a7e23",
    "height": 44,
@@ -1517,6 +1668,7 @@
   },
   "maps/m234": {
    "blocking_count": 36,
+   "container_hash": "2464e2b1a696bce032d7c116ee183b33ccb45a22c0629c5b28ce7a17ff1b5ee4",
    "exit_count": 4,
    "hash": "f21cb3db183fa7bb43012e5a9e384f16a14a0f71f8a85ee833dbb6ec4ebc8263",
    "height": 27,
@@ -1527,6 +1679,7 @@
   },
   "maps/m235": {
    "blocking_count": 0,
+   "container_hash": "8b1c355a91333f0956fb2b6e47693bf25bc5a0392eb8feab8d108381769aeace",
    "exit_count": 0,
    "hash": "86ae487ebdcaed615f654d493e27b885d4ab7bd0f4c88ee2a3ac39675ef87615",
    "height": 28,
@@ -1537,6 +1690,7 @@
   },
   "maps/m236": {
    "blocking_count": 0,
+   "container_hash": "bb727efcbad167fe8e3725cf95bd2babf3514f6250d6a93e8cb8d03861f51e14",
    "exit_count": 6,
    "hash": "1684c9646ab5b6309311b67224b63cf63ab60197527c0780f807d5ebaef5555c",
    "height": 39,
@@ -1547,6 +1701,7 @@
   },
   "maps/m237": {
    "blocking_count": 0,
+   "container_hash": "96cf664ed8ace375ed2a8f311f4787d5ebc8e5fc44c9c3c8bcdba9ffbf9ff42a",
    "exit_count": 5,
    "hash": "91c1675a832ba1e91c8f9840e2874c59e06a012e982e4a2175c87670a36bc9f5",
    "height": 23,
@@ -1557,6 +1712,7 @@
   },
   "maps/m238": {
    "blocking_count": 0,
+   "container_hash": "3ada8b3862066875bc2e5a9c1182c9b9cc1921bca6f7be1223001b2a6ea88825",
    "exit_count": 4,
    "hash": "d2077672bf73bbd2bc5d798a39e0f24183255cb3f87fb8797bb222b3e009e4c8",
    "height": 31,
@@ -1567,6 +1723,7 @@
   },
   "maps/m239": {
    "blocking_count": 0,
+   "container_hash": "be52687a8807c5707205c6705d2c7f1bbe42eae56c71a889d7df58ade31a632c",
    "exit_count": 4,
    "hash": "25804263edfbba8c48b51afd49302e0d110df904ae700e58e0e6e8dbb8c80a5f",
    "height": 15,
@@ -1577,6 +1734,7 @@
   },
   "maps/m24": {
    "blocking_count": 37,
+   "container_hash": "22ff89060f9545dd2a75e6cf4769e99dd0426806bd343c80089eece2ddd1c90c",
    "exit_count": 10,
    "hash": "3bd63a9b01e1ef16edece9dafc73c1a831f924eeb66b7f92bf8142f676517132",
    "height": 30,
@@ -1587,6 +1745,7 @@
   },
   "maps/m240": {
    "blocking_count": 0,
+   "container_hash": "d8375baf1b8eb5326feda584ca5dcbbb7f9989ca849ce733f1bdb044894bd251",
    "exit_count": 10,
    "hash": "00ee67cc5c00c004cf1c02240da81a3e0a5342b78dbc281d78ece5ae361194e1",
    "height": 44,
@@ -1597,6 +1756,7 @@
   },
   "maps/m241": {
    "blocking_count": 0,
+   "container_hash": "ebac0a85f5de1b2fdf78b88c65a25327ee7d820083a68a08a9568fe6e471d66a",
    "exit_count": 7,
    "hash": "38165f379df77623f3bee7bbf62ff8deb126082e3a3b2e8ed28b01620deb2d56",
    "height": 44,
@@ -1607,6 +1767,7 @@
   },
   "maps/m242": {
    "blocking_count": 0,
+   "container_hash": "52240acdc38bbeb84def93053a243bd09e37ee579c079db19f2b6f0c37571c29",
    "exit_count": 4,
    "hash": "c0c969cc94f55113e322d41a6f44fb965f4068e01f04aa103a5ab899c01ca3e9",
    "height": 26,
@@ -1617,6 +1778,7 @@
   },
   "maps/m243": {
    "blocking_count": 0,
+   "container_hash": "90c6810cf8cb58b6d1fa072403dfc77ca9404c41b5fdd716aeb5c53ae4e0a3b4",
    "exit_count": 4,
    "hash": "e258b2b432c94fa01bc17a7ba7f842d74c4f8ecf02c4aee0d5d0fa7f249b40cd",
    "height": 15,
@@ -1627,6 +1789,7 @@
   },
   "maps/m244": {
    "blocking_count": 0,
+   "container_hash": "4147e2284ee5e35e4df95247cb58514bb648d3ca50fef7f8bce64b6d4c1e286f",
    "exit_count": 4,
    "hash": "135f6a7f9119c20d03ea87300caab5fbf8b7814d62d7e21a24c0c8c490f3fde4",
    "height": 15,
@@ -1637,6 +1800,7 @@
   },
   "maps/m245": {
    "blocking_count": 0,
+   "container_hash": "f8de5b7aa18c64600846a84d9c8f283fbd684bbfd8f819b3accfe4817d0b9f4b",
    "exit_count": 6,
    "hash": "490baab40e3fdb81e89b6798109512d157740601f2f6aa22a42ec2722883ee21",
    "height": 16,
@@ -1647,6 +1811,7 @@
   },
   "maps/m246": {
    "blocking_count": 0,
+   "container_hash": "df1f843076e7f03e479a22cfbe16dc8c1deaf10bc5f7cb1cdfcaa452fdb4db55",
    "exit_count": 10,
    "hash": "5251827a92fc4b829658e1c020e48bb7d2c8c8728b65f67cdc017752ee08f573",
    "height": 48,
@@ -1657,6 +1822,7 @@
   },
   "maps/m247": {
    "blocking_count": 0,
+   "container_hash": "4705ac88e1fa779b3126248466bb676daa9d9bd09b0d7fee011e7774e6870ca4",
    "exit_count": 15,
    "hash": "24ead97a6d83c5797758b0f920eca90da6bbd2f679653e9bc3e7b6c3bae1a3a9",
    "height": 26,
@@ -1667,6 +1833,7 @@
   },
   "maps/m248": {
    "blocking_count": 0,
+   "container_hash": "b73db47f1b56c73cee83413b3ac8db937ab4d560005fc8e7bd015eab1e928c92",
    "exit_count": 12,
    "hash": "94e9147ec5b964a83dde20990e9d2253454b8f15c458b1a2300a828b6ba82057",
    "height": 32,
@@ -1677,6 +1844,7 @@
   },
   "maps/m249": {
    "blocking_count": 0,
+   "container_hash": "31ee22d845fdb0e8ffaa15a41d29110008acc1cb9f44d315d2273acf5682b671",
    "exit_count": 7,
    "hash": "8bbb6ee6eb22e3e5a18b1a2976c466d8aaa021a4b04ed3a987b42d340410e80d",
    "height": 40,
@@ -1687,6 +1855,7 @@
   },
   "maps/m25": {
    "blocking_count": 0,
+   "container_hash": "5c10a13fbce197d98ffd35ffed097b8eab31c2e60f246316b80c79e8c9573b71",
    "exit_count": 4,
    "hash": "40d47850567bedb94c9ffc3e8b5e1cc8243b9e208fd6b8d78530c3761694ac7c",
    "height": 25,
@@ -1697,6 +1866,7 @@
   },
   "maps/m250": {
    "blocking_count": 0,
+   "container_hash": "43b1dbfa497e4462843b4859363243215572acdb1ca5a66084780ac55e40463e",
    "exit_count": 5,
    "hash": "43551158cc269dcdf3db0468799854245de5ab302cbc90a2afef54f086644f17",
    "height": 25,
@@ -1707,6 +1877,7 @@
   },
   "maps/m251": {
    "blocking_count": 0,
+   "container_hash": "698adf0d0923d20d48596650c16d81cff5895c963a5f3f0a8d3a41e12904d193",
    "exit_count": 10,
    "hash": "00be9c19c92fa4bee018c2ee3290cfce1b31d79ef94ff9c4d86345f531e576a6",
    "height": 50,
@@ -1717,6 +1888,7 @@
   },
   "maps/m252": {
    "blocking_count": 24,
+   "container_hash": "80994f09377df64aa1696a6ed1120e045e898ff662cecef9354fa4589d67b8ca",
    "exit_count": 12,
    "hash": "b0bf8e2693cd9065ea1b08bf7b0791c441000a0f6a09e266d548f7ce3ca83c72",
    "height": 49,
@@ -1727,6 +1899,7 @@
   },
   "maps/m253": {
    "blocking_count": 0,
+   "container_hash": "255a0efa5cdcfe29160a6660da4ed4bb213c4ef8a7aed1f863e52ea4cb849b1a",
    "exit_count": 6,
    "hash": "4c4317673989f074f48ffc23bbf6c6c687ce741b981a11b215bce24121a33c41",
    "height": 40,
@@ -1737,6 +1910,7 @@
   },
   "maps/m254": {
    "blocking_count": 128,
+   "container_hash": "95fca0740bbc2f091895fdb50e10d64043e46a9c3968c4181e767062024b02a1",
    "exit_count": 3,
    "hash": "e79d4d1408ee598c5852ee57e041b8ad5a76f331399d654d709ea1228eb33d5b",
    "height": 21,
@@ -1747,6 +1921,7 @@
   },
   "maps/m255": {
    "blocking_count": 0,
+   "container_hash": "409bbf49c7f30710a20cc3cde0ad742f2ded97f9f6ef595eaeabf3602ba98072",
    "exit_count": 12,
    "hash": "94e5e288671b54ecac0a1c9921748f00fa8bed25112e4825210869308563f450",
    "height": 22,
@@ -1757,6 +1932,7 @@
   },
   "maps/m256": {
    "blocking_count": 0,
+   "container_hash": "7afb3c813e503020a54163848f2f044fb636e4737dd82052abe3977f795a5846",
    "exit_count": 3,
    "hash": "144c38101d74b7a0508c150ae13c856d71379e24c5b6d2d36eea5a2fe9064a71",
    "height": 25,
@@ -1767,6 +1943,7 @@
   },
   "maps/m257": {
    "blocking_count": 0,
+   "container_hash": "dfb316902580423c8af873c24ba57f7d8d9486883fdc80f09f3707efc1514181",
    "exit_count": 3,
    "hash": "9b8261741d5a226849cd27a5e7f4f92394b0df534e07fe1018a81c9afb07983f",
    "height": 25,
@@ -1777,6 +1954,7 @@
   },
   "maps/m258": {
    "blocking_count": 27,
+   "container_hash": "ea286fa30d89e617f71c146fad09510b590b372c0dc39c48f7bc1d3522ece7f5",
    "exit_count": 3,
    "hash": "0587fa0c3d4f45e473903a5d876f24461761e75016d77e1d38d0e94baa18d772",
    "height": 25,
@@ -1787,6 +1965,7 @@
   },
   "maps/m259": {
    "blocking_count": 0,
+   "container_hash": "9ac756059edc7c7b553473a33afb99ef907156ff0606931293e13dbc2bfe3b98",
    "exit_count": 2,
    "hash": "dff98aa246075d5a50247cce9b2d31218d9e107744c7341b7f25469589c6ad0d",
    "height": 20,
@@ -1797,6 +1976,7 @@
   },
   "maps/m26": {
    "blocking_count": 0,
+   "container_hash": "2224c3520bcea549395c98f01232f7ef7efd51b2c280166ee610b16d5ac5e7a7",
    "exit_count": 6,
    "hash": "c139c3def0ccb8e3746afd39cc4b14549fe24bd4f116bf4e36c1ef40cb3a81a6",
    "height": 35,
@@ -1807,6 +1987,7 @@
   },
   "maps/m260": {
    "blocking_count": 131,
+   "container_hash": "10bf2add9ad09b443108ce815ad5df023d3705910ee1dfabd9bd592b82864b38",
    "exit_count": 3,
    "hash": "ef612ee342fcdda95dd9b7b33bd339f4fdb14a388986a68708ce0a4296407995",
    "height": 21,
@@ -1817,6 +1998,7 @@
   },
   "maps/m261": {
    "blocking_count": 0,
+   "container_hash": "bce52d1f343f8db842f52bc0f49b1bc8d7a0077348302c28ca29ad6695cde8e3",
    "exit_count": 9,
    "hash": "324fee573d48ed6033d551e2b1cee12edc91ed2979f22d72ab7b1f1924115555",
    "height": 35,
@@ -1827,6 +2009,7 @@
   },
   "maps/m262": {
    "blocking_count": 0,
+   "container_hash": "e82e3c18977a98ad23eb8ccb4a371689a60f44f787a39a36e5d18ab04b985d2a",
    "exit_count": 9,
    "hash": "cdde69c9908c5fa8663db8dc20313adb9b4a3184e29a0796e3ff7a21e98f9736",
    "height": 37,
@@ -1837,6 +2020,7 @@
   },
   "maps/m263": {
    "blocking_count": 25,
+   "container_hash": "3a6ada2f080dcaa28358a79e23ffe9cbd37932b5074dfcaea146a7f99a023aa8",
    "exit_count": 7,
    "hash": "d0b58d6ed99b8df233274c4de61b8badc11fd84e55d1f605f3e04e59395fc3dc",
    "height": 40,
@@ -1847,6 +2031,7 @@
   },
   "maps/m264": {
    "blocking_count": 16,
+   "container_hash": "e79575161e6fe027eee50c0434e6e8db1327266b45936f3188f844405465b02b",
    "exit_count": 6,
    "hash": "48c5151ef04f69b79f7843f66b432e4d2f3b77a036af255de59f7734e95980e0",
    "height": 45,
@@ -1857,6 +2042,7 @@
   },
   "maps/m265": {
    "blocking_count": 0,
+   "container_hash": "250e0ca917a9113666fd75f6f0614eaf3820c58b5d4f116779281e8e12429442",
    "exit_count": 8,
    "hash": "43f76a9304fdf5c0ede4522285feaf0ca03e9702a259e363014a156601ebd697",
    "height": 35,
@@ -1867,6 +2053,7 @@
   },
   "maps/m266": {
    "blocking_count": 0,
+   "container_hash": "d0675784c5155d939a689c79d78dddc8fefcd087c557a683980eaa03db2d30f0",
    "exit_count": 3,
    "hash": "7abafa91f8d6257e663e7410d64468788967dd563295dd91fc37a8039ed073bd",
    "height": 40,
@@ -1877,6 +2064,7 @@
   },
   "maps/m267": {
    "blocking_count": 16,
+   "container_hash": "79d5466cef428ed1c9b849c87faa5c34adfd4c175e64c4e3bc8c3acb577e511e",
    "exit_count": 10,
    "hash": "9d157ceb5aa241cd9b8b9fda437259d6f72c769019dc2548a01d2cc4e618be11",
    "height": 45,
@@ -1887,6 +2075,7 @@
   },
   "maps/m268": {
    "blocking_count": 0,
+   "container_hash": "bfa9b10db39f73f07b005ae517fd1dfff6a0a2b88af857c6eab899323f5a68a6",
    "exit_count": 3,
    "hash": "2070fa5a3e003d0a9a6051aa9096bda6ec79b50310161df88827b0d168d195e4",
    "height": 33,
@@ -1897,6 +2086,7 @@
   },
   "maps/m269": {
    "blocking_count": 29,
+   "container_hash": "be1ed9b7e2323db98d7a0d14dbfae3db038192ea8b02a4546194e94953f997d9",
    "exit_count": 10,
    "hash": "6bb362f5bf6abf26079019a0888a2a29dc2007474ace67b555b402997d692c82",
    "height": 45,
@@ -1907,6 +2097,7 @@
   },
   "maps/m27": {
    "blocking_count": 0,
+   "container_hash": "5f0c64e52e91f4121396943a461520384b97e24524aa8d2f4b196059490ea9d9",
    "exit_count": 9,
    "hash": "9000da1b3e83200dc0289a72bb9c67f5cc26b1662c0b95ad6d477786890d68dc",
    "height": 30,
@@ -1917,6 +2108,7 @@
   },
   "maps/m270": {
    "blocking_count": 25,
+   "container_hash": "ad9c920b6bc7fc90e9a4c46517d2f25266e4d179dd6c6b218d2921d92648a821",
    "exit_count": 12,
    "hash": "f84f6337671c0127c12a26233b535f3e0f43a3ed72539f5d9d407bb5e489b3e2",
    "height": 38,
@@ -1927,6 +2119,7 @@
   },
   "maps/m271": {
    "blocking_count": 0,
+   "container_hash": "25beb9f129595c33304519f45e13b50e0c96a85248fecf535c1ca7316d86447f",
    "exit_count": 6,
    "hash": "f45dc0dfec423f6bbe9e85f1260a7157854365d9060dd4317397671369f98caa",
    "height": 25,
@@ -1937,6 +2130,7 @@
   },
   "maps/m272": {
    "blocking_count": 0,
+   "container_hash": "38e2c0df0ef689939962ea7b7e347fb40d5c679d4262d4413bc430af09ddcbea",
    "exit_count": 7,
    "hash": "980b1d1919e9bd799eeae41c6e8796e12fae0c8c5cb6bf5e92e86c305f8d0983",
    "height": 25,
@@ -1947,6 +2141,7 @@
   },
   "maps/m273": {
    "blocking_count": 0,
+   "container_hash": "9902c8e0881ea459f65b45c208fbf79692d2771e742051b9d017a7823f82408e",
    "exit_count": 9,
    "hash": "b99dbef39086e8cbfcb73874b78fc0dfeeda9ebbb9bc4cd6379a031495593fbd",
    "height": 46,
@@ -1957,6 +2152,7 @@
   },
   "maps/m274": {
    "blocking_count": 26,
+   "container_hash": "bf459a85ebf0c12ae7f07f291bf5616899efc22e1f479e2eddf682551f6afbce",
    "exit_count": 3,
    "hash": "6fc5e3dc5828a7f3878c2efce2403040177437761db9e32ee58201fe8103e5a3",
    "height": 29,
@@ -1967,6 +2163,7 @@
   },
   "maps/m275": {
    "blocking_count": 0,
+   "container_hash": "ba72921d00b59f9535a9c3d4d4601eaac06a8ca44f613c553349fd47d484b2b5",
    "exit_count": 8,
    "hash": "80e31ed19c5e49dd96823a5919718817590598806f428150734b59126ae233de",
    "height": 25,
@@ -1977,6 +2174,7 @@
   },
   "maps/m276": {
    "blocking_count": 0,
+   "container_hash": "c13ddba06ea65adeeb4b78a3d1c379dad81f4af00c008a1117ef10bf38bcd945",
    "exit_count": 4,
    "hash": "1a50c6634c4ab484dfea2fb44043aa009e50208484a000a1921083e40ada1bd4",
    "height": 21,
@@ -1987,6 +2185,7 @@
   },
   "maps/m277": {
    "blocking_count": 31,
+   "container_hash": "3479135a3508e8775a4b35d32b9733b8f214ef114a16a41b1ccbb2e13b757970",
    "exit_count": 4,
    "hash": "f7eaa9086176879e3ea7255967f306e8534da8e4c870083ae795f05b766828bb",
    "height": 35,
@@ -1997,6 +2196,7 @@
   },
   "maps/m278": {
    "blocking_count": 0,
+   "container_hash": "35a179fea083aacb3af5dba591c58a07e2bdd468c91296457309e533c87bb1fc",
    "exit_count": 7,
    "hash": "d2f55c824502ee9f0a62c8fff693b4a95b72ec105095a2e79b8ef3ad95130f30",
    "height": 42,
@@ -2007,6 +2207,7 @@
   },
   "maps/m279": {
    "blocking_count": 0,
+   "container_hash": "00c90addb874e9afa0f540e27243c2e835df1cf3d96aeaadda9660e31c98424d",
    "exit_count": 7,
    "hash": "0f922f40494a4a9987d6aca0c9d96ea9112477e4ca3d0d69b4551c95031e7bfc",
    "height": 48,
@@ -2017,6 +2218,7 @@
   },
   "maps/m28": {
    "blocking_count": 0,
+   "container_hash": "72c46d40f71407d5d5fca91278660433ff15d6a13f306dc898129d6b89e8e6de",
    "exit_count": 8,
    "hash": "49c598db32f0a0b4412598e76add98e664511b018495233945d1b48d69e061ab",
    "height": 43,
@@ -2027,6 +2229,7 @@
   },
   "maps/m280": {
    "blocking_count": 0,
+   "container_hash": "0f71f5fef96258463f1643dd268e928534622113331c68cbb44d8e64e8b4af30",
    "exit_count": 8,
    "hash": "55c2471ab3e9efc2885e9a7b0faa5ecdbd9251f212d9c0a73fa988459b958577",
    "height": 30,
@@ -2037,6 +2240,7 @@
   },
   "maps/m281": {
    "blocking_count": 0,
+   "container_hash": "1d0e55b2f707bcfa49bb13b7e424f28bb0d75ae019186ebf32f6d71a3cf30462",
    "exit_count": 4,
    "hash": "4b2d08fbfa2b923898958a37813c38098712a76678eba2c8c5e8e0d67e8267e6",
    "height": 20,
@@ -2047,6 +2251,7 @@
   },
   "maps/m282": {
    "blocking_count": 0,
+   "container_hash": "fe1b31d778b5efdce24dc9484c4476deb4f007ed179cc29b9fa0a53588ca5e6f",
    "exit_count": 4,
    "hash": "bc20e21574263a0982dec6d76e85c07f3934b3ede93b53fbc17dc28a72019173",
    "height": 20,
@@ -2057,6 +2262,7 @@
   },
   "maps/m283": {
    "blocking_count": 0,
+   "container_hash": "94b3b9daab80bc7573e9852db00565976d4ab918d062b784d365e001a7ea8cd1",
    "exit_count": 4,
    "hash": "de1534fd6d6f1b30114570cae20e987eaf92920248508ca34e394f2aaf5b168e",
    "height": 22,
@@ -2067,6 +2273,7 @@
   },
   "maps/m284": {
    "blocking_count": 0,
+   "container_hash": "a7c4c3d58073cfc094964ac143b357cff1538db3214fdcda4de659fc7751da27",
    "exit_count": 4,
    "hash": "5320f71c40df19a8dd6d9063cf0fd394dfb3be5d884a19b84dc0af5880f516d6",
    "height": 16,
@@ -2077,6 +2284,7 @@
   },
   "maps/m285": {
    "blocking_count": 0,
+   "container_hash": "775ea5c46edc3cf200362037ceeb5ec957032f9c0e4fd9193c4a7ea45ee439dd",
    "exit_count": 14,
    "hash": "b9165ed25457369e0be25357fd92196d46339f6ef46a3c7b5dc81d4395eb9f8f",
    "height": 20,
@@ -2087,6 +2295,7 @@
   },
   "maps/m286": {
    "blocking_count": 0,
+   "container_hash": "f248c32461b39bd5f9c2fceb53ef200b17016eb618b5c4b1c8091977e15061ca",
    "exit_count": 11,
    "hash": "44786d7997d1818e34299df4c619d53def1c40665fb6c6c067a56d52a13f8b62",
    "height": 42,
@@ -2097,6 +2306,7 @@
   },
   "maps/m287": {
    "blocking_count": 0,
+   "container_hash": "bf254fdb944a6a79c172d0309a938c35147bab287eaf380a2362c4da088a7381",
    "exit_count": 9,
    "hash": "76255a1a78f734fb0f87aa4a7c2e232899967bd6f7fc2f31ffaf57c81db7bd92",
    "height": 24,
@@ -2107,6 +2317,7 @@
   },
   "maps/m288": {
    "blocking_count": 0,
+   "container_hash": "f7dadf3b6fe881f6661177c544a7af524f1fc32a8febca3bba84c759728d506f",
    "exit_count": 9,
    "hash": "6da16d0f00088c41a5ca5d05eaef88367a65436027f93f4c3e25d0a40c97992a",
    "height": 32,
@@ -2117,6 +2328,7 @@
   },
   "maps/m289": {
    "blocking_count": 0,
+   "container_hash": "4c25cd0b6094b2ae16087f57a668e7be5429a3a00f96065328e000445155c60e",
    "exit_count": 10,
    "hash": "eeee16ff2c93ad91707ee9df52ef6fd5537c9e864d70ecbb10d56e629ba9ad3f",
    "height": 25,
@@ -2127,6 +2339,7 @@
   },
   "maps/m29": {
    "blocking_count": 0,
+   "container_hash": "50f706f7f7852da87789a15b283396f084c8eaae113f1fb736bd7a4edc17590b",
    "exit_count": 4,
    "hash": "ae08ed35a060b90c40094bce615db7834b54332b5ee1b8a4e2f3c35ad13af86a",
    "height": 15,
@@ -2137,6 +2350,7 @@
   },
   "maps/m290": {
    "blocking_count": 0,
+   "container_hash": "265a599e6c225d892d00c4828609c7d0e5a8449e5314957769cbbc1ad786d58d",
    "exit_count": 8,
    "hash": "be5aa1e5f8c3b0e565e0ec1032ae8771e75f14e150ef4ccb167fe6bdd0c294ce",
    "height": 27,
@@ -2147,6 +2361,7 @@
   },
   "maps/m291": {
    "blocking_count": 0,
+   "container_hash": "302dd1f43fac6ca36fcbeb0f3f2e00ba98d3d747cf9b32e3b42e0dd7a5a7e457",
    "exit_count": 8,
    "hash": "860082e8627476cc8f8c38434a262f599395ebc9dba73e1c2e51ce3149920edc",
    "height": 42,
@@ -2157,6 +2372,7 @@
   },
   "maps/m292": {
    "blocking_count": 0,
+   "container_hash": "7fb43cdf748cd15725705dba0c0cc5bbfe95293499d3eff26ac01848782b0480",
    "exit_count": 8,
    "hash": "248e9267e9061136ef39d35ba8eda22d481107ca4be6948dfc11fceb820298b4",
    "height": 23,
@@ -2167,6 +2383,7 @@
   },
   "maps/m293": {
    "blocking_count": 0,
+   "container_hash": "95007f0946c15f4fdbbf74561418debe32936325acfb24242d1c6467b6ce6811",
    "exit_count": 8,
    "hash": "e5fcdd01273f0fdaf90580d230e4146647cd12c0054bc4291eb5c943dd429c93",
    "height": 41,
@@ -2177,6 +2394,7 @@
   },
   "maps/m294": {
    "blocking_count": 0,
+   "container_hash": "5f46588083be73b7b85cf0f9fcff2caadd32e5dd200f0d0f687e57ed521cbcca",
    "exit_count": 5,
    "hash": "715b2c8de13f677fda2f2fa6b1285d4bf7c8d6b28952f6fd9c90b6cc8e08a455",
    "height": 40,
@@ -2187,6 +2405,7 @@
   },
   "maps/m295": {
    "blocking_count": 0,
+   "container_hash": "a8ff156de1b6fed2a91863a097f90b1c867c5d148607dcca6861d1dc80dda949",
    "exit_count": 20,
    "hash": "f9da62a71de38921ca9b125b0e1edb830de9795e6f9c7f76aabd778b11addd72",
    "height": 28,
@@ -2197,6 +2416,7 @@
   },
   "maps/m296": {
    "blocking_count": 0,
+   "container_hash": "42afb18ed9ce9540ba8364d107415c49f4d1a16e6c789786a713825b0aed10f4",
    "exit_count": 8,
    "hash": "899ce256f9c4901716e5af81eadf40cecd4bf1f14bc9da254133e4dd5b4a9999",
    "height": 45,
@@ -2207,6 +2427,7 @@
   },
   "maps/m297": {
    "blocking_count": 0,
+   "container_hash": "a9027a0a05cf1dea72f2802bd69aa19a4bb63dd09e34b590794c46e932af316e",
    "exit_count": 8,
    "hash": "f3b58d0c4d79a6c9ff8a670ad136487323f9f5f74d8e956e45769e07df4c2803",
    "height": 41,
@@ -2217,6 +2438,7 @@
   },
   "maps/m298": {
    "blocking_count": 0,
+   "container_hash": "b7c0d20e5363d44336293337c126e8a406562492be668e9f12d55679c55dce52",
    "exit_count": 8,
    "hash": "62410f39344ee4291511ee11a6dcf04c8d64dc3e2d0e74ee8b7f8bce4e82bc88",
    "height": 33,
@@ -2227,6 +2449,7 @@
   },
   "maps/m299": {
    "blocking_count": 0,
+   "container_hash": "63dc61d5c3331b7d181aec4a78174fb23bce6f2e2ef5f440ff30ad7f6454c6fe",
    "exit_count": 8,
    "hash": "8a3bc19bf25c97a0ee08ddadc714974b1195f4529874d287caee53248892f263",
    "height": 32,
@@ -2237,6 +2460,7 @@
   },
   "maps/m3": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -2247,6 +2471,7 @@
   },
   "maps/m30": {
    "blocking_count": 21,
+   "container_hash": "2213ddc5ea5a085aecb0a13a5fe8892a801e3356c82ebe726bca7f70d97bb2c1",
    "exit_count": 10,
    "hash": "debc6aa2b95970541360f0e1e068e8c040e3251a588f310ddd9d81a53698ae96",
    "height": 45,
@@ -2257,6 +2482,7 @@
   },
   "maps/m300": {
    "blocking_count": 0,
+   "container_hash": "9b8e3171ad5fab5d906f23dbb190636f1471d29ce8636e52c72b4d59e14c0a18",
    "exit_count": 12,
    "hash": "bcda84433078c5a5ef580bb82c7e8a37caf0c4c345bcd083fce61f054fc55a42",
    "height": 42,
@@ -2267,6 +2493,7 @@
   },
   "maps/m301": {
    "blocking_count": 0,
+   "container_hash": "9f9b851742cab4909c10fd11a2d44e459baed3df9ee00e4f03bfb58e6124a0a1",
    "exit_count": 19,
    "hash": "d7ad25109f6cc640a90b3ef78c556da40db6f7e6d0f9946ec4f212fc0a9cf3c1",
    "height": 45,
@@ -2277,6 +2504,7 @@
   },
   "maps/m302": {
    "blocking_count": 0,
+   "container_hash": "5584d44bd73a31df5a2b8cc8bfca0b4b12e19bac78467f861d1b690049703034",
    "exit_count": 8,
    "hash": "fa586b6ef24335b626c78f9f54fb111114065f205922f1a564d82ee1b64c4fca",
    "height": 40,
@@ -2287,6 +2515,7 @@
   },
   "maps/m303": {
    "blocking_count": 0,
+   "container_hash": "3194f938e6e32354ba5ec18fa6611395f0ed17286d099a13b7a4ca51a14faac5",
    "exit_count": 16,
    "hash": "e22e60ab1be70f3fc5c328f7b62dd0b1684de391a8cea0a970eb16b83e5d53aa",
    "height": 25,
@@ -2297,6 +2526,7 @@
   },
   "maps/m304": {
    "blocking_count": 0,
+   "container_hash": "b900d5556909217bb811ad6056e3e73ed9b19dfb318a2d274d41b6a8c5987774",
    "exit_count": 8,
    "hash": "4629fcd7b40fe96fdd60f08a89a9a1fc7cb11db90690c23fa4dfb23d21852a51",
    "height": 28,
@@ -2307,6 +2537,7 @@
   },
   "maps/m305": {
    "blocking_count": 0,
+   "container_hash": "87a614ac91251bfb0aafdae411cf9cc806fa5f6ec664752bae50dc52ce383826",
    "exit_count": 8,
    "hash": "85ddcd8b02e79a010a3d969ef3c4857e99b2152a0b2d279f4521edf8a2cb418d",
    "height": 28,
@@ -2317,6 +2548,7 @@
   },
   "maps/m306": {
    "blocking_count": 0,
+   "container_hash": "20719cd1ee0b35533f078dcf0bd417dee0bcd9d4bd8352778c45e818a9943e42",
    "exit_count": 8,
    "hash": "26369416b1d2ec20a6b7a6ed5448d44fcd162b716d83576b0f9f5b6631448481",
    "height": 22,
@@ -2327,6 +2559,7 @@
   },
   "maps/m307": {
    "blocking_count": 0,
+   "container_hash": "c3ac453fe49b76b81efebc25967f188936f7d48df67f0b9e258f27c78a263aee",
    "exit_count": 8,
    "hash": "058802771ff466f7e0b3389320b5973a2f3797d0604af84d33ba309915ae7023",
    "height": 28,
@@ -2337,6 +2570,7 @@
   },
   "maps/m308": {
    "blocking_count": 0,
+   "container_hash": "67ca09a5b8401749f678e06dc0f3565e8c337d2e21479b6412d13adafe05f5b4",
    "exit_count": 8,
    "hash": "fed1a6cadc4282a78a17edb44de896d797b0486b3d51319297568f72338f40c3",
    "height": 45,
@@ -2347,6 +2581,7 @@
   },
   "maps/m309": {
    "blocking_count": 0,
+   "container_hash": "08962ab2e2db56cfbef63a28aca5a5d80c0f9df7568bf8ff22a2d8df5d38c6d4",
    "exit_count": 4,
    "hash": "325a8fe48cb63f495d1d3c51188f4db46955572cc0341813b79c7f223bf3f77a",
    "height": 20,
@@ -2357,6 +2592,7 @@
   },
   "maps/m31": {
    "blocking_count": 20,
+   "container_hash": "68f76bb94c5a2afd855a16352fb449689107c9d49738881fa7f86892566eb5a0",
    "exit_count": 9,
    "hash": "7274d39f14c80bbbf9fdef139ed2588341c42ec34457ebb7fb71fbed8280d5d9",
    "height": 30,
@@ -2367,6 +2603,7 @@
   },
   "maps/m310": {
    "blocking_count": 59,
+   "container_hash": "c850fc81c1d82d2cfec04c2af11e6dae3a9bf7e8dbc838434235053fe982d127",
    "exit_count": 6,
    "hash": "728891bd3925a5e6ae7480cdcae4738ee4a4cb9a9ff8eaf4849160abbc08628c",
    "height": 38,
@@ -2377,6 +2614,7 @@
   },
   "maps/m311": {
    "blocking_count": 0,
+   "container_hash": "8167890e615517d7cfcbd54df1a1962859a40869b41e26849b470e6952048be4",
    "exit_count": 8,
    "hash": "bce88ce47ed2b920988ef49f93d2ae8261d7918c7343220e0566ea602649ebd6",
    "height": 42,
@@ -2387,6 +2625,7 @@
   },
   "maps/m312": {
    "blocking_count": 228,
+   "container_hash": "92bd55b2662430b9795d8d4c2e50554b6c5ea8e3387012d359cd2845e36f8f48",
    "exit_count": 8,
    "hash": "0595000cf9009020a4862dbec872e397eb5a9e3c6c4cf52d45e5b74e45c7daff",
    "height": 57,
@@ -2397,6 +2636,7 @@
   },
   "maps/m313": {
    "blocking_count": 21,
+   "container_hash": "ad3aff1a616f2b93dc7312147a095198d9e7885c197030427afd98b3227ddce3",
    "exit_count": 11,
    "hash": "674acb8d4183dcf6da4449a1a72fc8bcd218109a3d687295f40bff5650836bdd",
    "height": 45,
@@ -2407,6 +2647,7 @@
   },
   "maps/m314": {
    "blocking_count": 0,
+   "container_hash": "f87bfa4df51def6cb974ab791ea450936761d952a62013135af4e55105964b75",
    "exit_count": 8,
    "hash": "7de1ee181301378776053c4ac79623dcc04d7b25e06e4db0dfc42c80399a2624",
    "height": 52,
@@ -2417,6 +2658,7 @@
   },
   "maps/m315": {
    "blocking_count": 0,
+   "container_hash": "8fb003d3da4a52aa009f9cb359927fd8bec20746dbfaac649c12a471dd9ce77d",
    "exit_count": 7,
    "hash": "9b97baf0b799c594e4c94e335a62734ad626e651fd53211c39023ba191cca30a",
    "height": 40,
@@ -2427,6 +2669,7 @@
   },
   "maps/m316": {
    "blocking_count": 0,
+   "container_hash": "6c471715a31f6cd6907f6ee1f152566451f8cf01ffe117c94c6c5903d40aa2cc",
    "exit_count": 7,
    "hash": "77a5ed6c82ca3cb9a8cd807dc67ea0e43c4456f860700dc521c7aa6d17d592da",
    "height": 30,
@@ -2437,6 +2680,7 @@
   },
   "maps/m317": {
    "blocking_count": 0,
+   "container_hash": "23c0ae02427230f0948315402d0b0448da560f3775cc17fa77ff09bd96ca36d8",
    "exit_count": 4,
    "hash": "16a67a532af7c7c318607219a5af977835403039dc62914022c00e5ba183341c",
    "height": 22,
@@ -2447,6 +2691,7 @@
   },
   "maps/m318": {
    "blocking_count": 0,
+   "container_hash": "db830ed6e78003455f3a521f7dd83ee6d7db416a58458e3290cd57446574cc74",
    "exit_count": 6,
    "hash": "674bbf13bbe8c4698e2e1f9778f51d507329c73d8203cd84b06a22c36416a421",
    "height": 25,
@@ -2457,6 +2702,7 @@
   },
   "maps/m319": {
    "blocking_count": 15,
+   "container_hash": "65e531202d90f222d1fd0e3851dc586590d17c9e8d64ec4f9b2d3d8f8081678b",
    "exit_count": 9,
    "hash": "638ea4ac5a710a4ef5d43de031e1c2cf9d46fc98793be47f253c029270bc347f",
    "height": 33,
@@ -2467,6 +2713,7 @@
   },
   "maps/m32": {
    "blocking_count": 43,
+   "container_hash": "b22b4f1a7a8c1e7235d99995294459438ba8e5b0f80f46529e9430c686cae465",
    "exit_count": 9,
    "hash": "0f4ff8992417a50b99ed66e2081c04118cf2733cac1f1a0a485981bd34eeb683",
    "height": 30,
@@ -2477,6 +2724,7 @@
   },
   "maps/m320": {
    "blocking_count": 73,
+   "container_hash": "116ef38947d7d204972064f3cae63735d15ad330d8fde92b2bd6bbc87ba1a6e3",
    "exit_count": 5,
    "hash": "65251347a5d970b648fe6d1a0ff05682c1ffe03a954583be1ed47ee1f93329ad",
    "height": 45,
@@ -2487,6 +2735,7 @@
   },
   "maps/m321": {
    "blocking_count": 33,
+   "container_hash": "10b560e2c17dfc5613f13593bf4ca72ba21b42a7164d4484e1713410d4289552",
    "exit_count": 6,
    "hash": "ac64455934b7ad194ad8ccba71d1ac969b8dc75a86b54b433ee0343fdb03ff33",
    "height": 28,
@@ -2497,6 +2746,7 @@
   },
   "maps/m322": {
    "blocking_count": 0,
+   "container_hash": "d8fa7cc96febfa626b421e703769605f2b7da1efb0d33d1e82407413849a3c7e",
    "exit_count": 4,
    "hash": "f3637e0a93572d3351eb272d505a24fd7510ace8633277ea7136175dec10697d",
    "height": 16,
@@ -2507,6 +2757,7 @@
   },
   "maps/m323": {
    "blocking_count": 0,
+   "container_hash": "58383efb0c3b83bf829dff9c6b62e27469dc028e8761fad707793e5e1edf70a9",
    "exit_count": 4,
    "hash": "971dd0378562a109be565ef0c75478b6a5f84aa0fe4b891c523c8ce7c2a23a71",
    "height": 16,
@@ -2517,6 +2768,7 @@
   },
   "maps/m324": {
    "blocking_count": 0,
+   "container_hash": "4acaf835a47a064495b31415b6799f12c7c69af460de57a72baf70677b31905a",
    "exit_count": 3,
    "hash": "2369bbcfcc0b74b72b1542592238b0c7c2cd3fa6f73bd9700727694efa54f1a5",
    "height": 23,
@@ -2527,6 +2779,7 @@
   },
   "maps/m325": {
    "blocking_count": 0,
+   "container_hash": "70d2074a5817eb0cad8a0c415f2f6db8d8b06b416493320d9426b03ab81fed4f",
    "exit_count": 28,
    "hash": "259d791a11205051f96c5c78f23239283a1ba04a221ee683f52d50cc5db7401a",
    "height": 45,
@@ -2537,6 +2790,7 @@
   },
   "maps/m326": {
    "blocking_count": 30,
+   "container_hash": "b4a581e2841e3697bdffa59b1841901d20a735bc2b69dd290fd540d518747bbd",
    "exit_count": 11,
    "hash": "9186b5c97384878456d67196925ae39f0422805b1b1767127a624535fd3271dc",
    "height": 40,
@@ -2547,6 +2801,7 @@
   },
   "maps/m327": {
    "blocking_count": 14,
+   "container_hash": "e06bb66bd43aead18e048f0752ee400296ee7effa5ad07541cf9cec487515127",
    "exit_count": 6,
    "hash": "4ff86de469bf1122c05a1e72d8fa22ab8549608ab75d70d10460de401322e9bc",
    "height": 35,
@@ -2557,6 +2812,7 @@
   },
   "maps/m328": {
    "blocking_count": 19,
+   "container_hash": "5c8f479752bc70c921887d5ffef0c077b19960c04c2ae2407ad10bc3f864ef4f",
    "exit_count": 5,
    "hash": "dec28dff6362060c3ff454980da4f80b00b90bee7e94f064b1518265f46e20ba",
    "height": 45,
@@ -2567,6 +2823,7 @@
   },
   "maps/m329": {
    "blocking_count": 0,
+   "container_hash": "44c9218db73c9ae3ef08f5e7ccef92a8547a739001dcbb686fd3c8a1eb7d578b",
    "exit_count": 4,
    "hash": "04097e67541dc3b2550e8c257f27dc0ae39b3e0998a7bb3439551ed96d517b05",
    "height": 20,
@@ -2577,6 +2834,7 @@
   },
   "maps/m33": {
    "blocking_count": 7,
+   "container_hash": "7d84e675f6aab3506e00b22b30b678e28c0156e1188d3f8532393da365ed4dfa",
    "exit_count": 3,
    "hash": "adf77c91de74eef5d6f842d6bda3cc4df381e7ff147ac61645697cd54465ea8b",
    "height": 20,
@@ -2587,6 +2845,7 @@
   },
   "maps/m330": {
    "blocking_count": 0,
+   "container_hash": "004d63f21d9c599dec64446352fa77de5e159ba864dc91669276df30921ef976",
    "exit_count": 4,
    "hash": "ec1ac62aadc50b935888b6a68079282ab61f73ea22959d46ccccdcede2278c79",
    "height": 15,
@@ -2597,6 +2856,7 @@
   },
   "maps/m331": {
    "blocking_count": 0,
+   "container_hash": "96d4a9223dffd68263bff6fe955d25bf81e185c84f838a6f2641f1ecab074970",
    "exit_count": 7,
    "hash": "807bd6fad9db9a8081db77763b3879752a3f9590117114444bcbfcd18aca89ba",
    "height": 28,
@@ -2607,6 +2867,7 @@
   },
   "maps/m332": {
    "blocking_count": 0,
+   "container_hash": "dc3d37a00cca24f68530c71d5cb4c4737cfa975bdc54502bf33b1365d4191dd3",
    "exit_count": 9,
    "hash": "815195c25fff42424a8c2107c6a524b1eedd99ab30941422adaf79adce091741",
    "height": 31,
@@ -2617,6 +2878,7 @@
   },
   "maps/m333": {
    "blocking_count": 0,
+   "container_hash": "bc57681345e0128065e5f292f524a7ecb9f6facfe25b5f2375ddcb41fdc10d0b",
    "exit_count": 8,
    "hash": "8ceb012299d735cfa910c24a457dba34c577b86a433fb3a3d44f990155d7a544",
    "height": 45,
@@ -2627,6 +2889,7 @@
   },
   "maps/m334": {
    "blocking_count": 0,
+   "container_hash": "7fdb5a854418cafd16cda21e59784826583acbf5f08c87f18a68b4e335d7fc89",
    "exit_count": 4,
    "hash": "233ac8a914ba9d6fb0709bd772835d65a6c4b1d8cc5401ff65e150a4fff2ca63",
    "height": 15,
@@ -2637,6 +2900,7 @@
   },
   "maps/m335": {
    "blocking_count": 74,
+   "container_hash": "69aa999e617655a50b9214326a0c02354350862c451e05ef6b11126db10fdeb6",
    "exit_count": 9,
    "hash": "ab8acfbad0bde48cf244d9b6b0b69815968a7d1d4e4006ec36d2bf9306d637da",
    "height": 40,
@@ -2647,6 +2911,7 @@
   },
   "maps/m336": {
    "blocking_count": 81,
+   "container_hash": "7abcd5451fb79ecfe0dce31fc47e64e40dac19d9f24f06b6767206dd59eaccf7",
    "exit_count": 5,
    "hash": "0b365a0b12269aaf39f07507c678a8bf0791862b085a50d74550ab536c4e0cf5",
    "height": 40,
@@ -2657,6 +2922,7 @@
   },
   "maps/m337": {
    "blocking_count": 19,
+   "container_hash": "215e9180f9316eff51be4ea0300bbde7a4c62ab6298e40abd968e25f76fddea4",
    "exit_count": 6,
    "hash": "d8eaf02bf0162cd2ae0bf19874d4a0ed94bd62e9f2e85ed89876fe72f0bcebe6",
    "height": 25,
@@ -2667,6 +2933,7 @@
   },
   "maps/m338": {
    "blocking_count": 31,
+   "container_hash": "e80f681f438a5b444803d00e5ffbdba1d3cbf380b64b0da7a556f66a74aadc4a",
    "exit_count": 8,
    "hash": "85282060361f9fc9bae6e2292a8450ca3c31bf87db9e693b450d850f58337d7b",
    "height": 36,
@@ -2677,6 +2944,7 @@
   },
   "maps/m339": {
    "blocking_count": 0,
+   "container_hash": "9ede3db140813d47e832e32894efa0cef621995d8987030cd23fa6e3dd500070",
    "exit_count": 34,
    "hash": "aa1a1e0c07a390b9fa7921f19981b525be199879a2b523fa97f0c867500e1d41",
    "height": 45,
@@ -2687,6 +2955,7 @@
   },
   "maps/m34": {
    "blocking_count": 0,
+   "container_hash": "39327b8d32712222fbbcd1163abc80c9c0fe234df6bc15619aaf19ec9e026fb7",
    "exit_count": 4,
    "hash": "aa85102a4e84e45a36579858fb664dc3f5b0b605cb331414ce605b06e090bfcd",
    "height": 22,
@@ -2697,6 +2966,7 @@
   },
   "maps/m340": {
    "blocking_count": 12,
+   "container_hash": "16d8bf72944c092a525e8e169bc43214fe1f5ccae6ae105eb4da3a0b57f92950",
    "exit_count": 6,
    "hash": "3966b57050031a7478440a1edcc8644ac711cb2a1652db6ebf363e1de2550fec",
    "height": 24,
@@ -2707,6 +2977,7 @@
   },
   "maps/m341": {
    "blocking_count": 0,
+   "container_hash": "61a6dda37b5c5b961e063e5cb0707df11614cb56eb53b7637ff05a1c6fe432de",
    "exit_count": 4,
    "hash": "d187d36d501ab72afd502cf2e9290146dba318f24d52f90cdfdb792e8a959333",
    "height": 22,
@@ -2717,6 +2988,7 @@
   },
   "maps/m342": {
    "blocking_count": 0,
+   "container_hash": "b8213942d8a1f5d411012dcfb6885e633d5e71b031a186616cf21dacad236d3a",
    "exit_count": 3,
    "hash": "ed152dbe1c4dc1d5db88c987c1537bc29a5dd953d25c860c188920d58eedf388",
    "height": 22,
@@ -2727,6 +2999,7 @@
   },
   "maps/m343": {
    "blocking_count": 0,
+   "container_hash": "d7746da58ae8c8c239e4b227e29c83a028b5d3742171ae99dc6db6c781af1f45",
    "exit_count": 4,
    "hash": "f39f08d63bd14f4d6ef8d53a978c3e93a584172d3eb2103acd49bc8e78ea71d4",
    "height": 22,
@@ -2737,6 +3010,7 @@
   },
   "maps/m344": {
    "blocking_count": 0,
+   "container_hash": "8610cc8fb89851a1a9dc3dec637de6ad6beee2c2bd6f4246444062a742ebf36a",
    "exit_count": 3,
    "hash": "3a911da25098d9d43fe0d7a91b6a51a587e93e7d28b6a6fdad69a25b5b25e898",
    "height": 22,
@@ -2747,6 +3021,7 @@
   },
   "maps/m345": {
    "blocking_count": 0,
+   "container_hash": "bc9ece0b82e4049676b8b03b76de267066a481e04e4ec0c1c54d9acd953de122",
    "exit_count": 5,
    "hash": "89a1f1dee09b3e9c35752152845fb5caf72b028b5b2f95a33312fc061cab7826",
    "height": 30,
@@ -2757,6 +3032,7 @@
   },
   "maps/m346": {
    "blocking_count": 23,
+   "container_hash": "a36aec00aa7d653416af382696bd6d6e5716f7a5fec88ccc17a5b319aaf0ab3f",
    "exit_count": 6,
    "hash": "dab0e183422fc00405c3b7d0231cb32b7107049f0bee65c9a2f8819c06c14ab4",
    "height": 40,
@@ -2767,6 +3043,7 @@
   },
   "maps/m347": {
    "blocking_count": 0,
+   "container_hash": "f2a45733fe70fa3c1bcf2421e4e5d6391bd3ef0d57d790cfc9ab1b8052b91ae4",
    "exit_count": 0,
    "hash": "56958f663aea8259b5c690fd7920a9d0f51b70a4451213c7468b0e8acb42a112",
    "height": 25,
@@ -2777,6 +3054,7 @@
   },
   "maps/m348": {
    "blocking_count": 0,
+   "container_hash": "59083622bd562445f1f6ac60418658e1abf524f947af0915230a8ffa3867e7c1",
    "exit_count": 14,
    "hash": "7e81aeadfc54bb45e15c3e892b8b7043af75ae3bf56f782e5d18407b3853ecec",
    "height": 22,
@@ -2787,6 +3065,7 @@
   },
   "maps/m349": {
    "blocking_count": 0,
+   "container_hash": "94223694012678d543c032c0421ccdb24350484f48ea268f0938eaeda2a0f820",
    "exit_count": 8,
    "hash": "96ad09d856633a8262e5ca7358e26080ac2d376601fdb7bc162075d1ab0245af",
    "height": 30,
@@ -2797,6 +3076,7 @@
   },
   "maps/m35": {
    "blocking_count": 0,
+   "container_hash": "63c0b7bf6078c72e62a0cdc22008a331e369f2b64e2410c7a23cf51b86789a8e",
    "exit_count": 10,
    "hash": "33b08e0006f24e598cf38a8a666f3961b6c279e53215ec14127f6be622aa4f60",
    "height": 20,
@@ -2807,6 +3087,7 @@
   },
   "maps/m350": {
    "blocking_count": 0,
+   "container_hash": "895df93bea5c61dafe2cefa9e184f37b483a5fbaaf3513e9661e09520c37e33c",
    "exit_count": 7,
    "hash": "5662bf43a7216d83ff6cae918bc43809b56e48f97c6d7073926b612955e9d274",
    "height": 22,
@@ -2817,6 +3098,7 @@
   },
   "maps/m351": {
    "blocking_count": 220,
+   "container_hash": "87f7f25e537ac3ce2c5103ef2155f381e444842602cb6275192af75fe6202dd2",
    "exit_count": 0,
    "hash": "ebf87d782e4f485247968bf27b5296eafc4a4d6a56d3c62241f72d3a8243071e",
    "height": 20,
@@ -2827,6 +3109,7 @@
   },
   "maps/m352": {
    "blocking_count": 75,
+   "container_hash": "6b52ceb4e0016f890723188970ffe3b35e726117e32ad882882dee19747c2062",
    "exit_count": 0,
    "hash": "456bd3b9704103abdd6e03a4914ec164fb114b1bda2308d277f99b9d3bb1e4c9",
    "height": 25,
@@ -2837,6 +3120,7 @@
   },
   "maps/m353": {
    "blocking_count": 0,
+   "container_hash": "b4512392edf9df508b421c4d85b0842e2e0d325ffac72de4b8c1357f53d540ef",
    "exit_count": 0,
    "hash": "db8e37e7c3807bf8615ae79dc66f5761b3b7d763644d6b2cf82482fc5509161a",
    "height": 24,
@@ -2847,6 +3131,7 @@
   },
   "maps/m354": {
    "blocking_count": 0,
+   "container_hash": "d24e90e0a2865178995794560eead5175a278590ada0e7b1c49884d4f825105b",
    "exit_count": 0,
    "hash": "5c9ac5bfd11d069b09f404bc429c818e5e7f2f35002a4609a5c825a36e99bb35",
    "height": 30,
@@ -2857,6 +3142,7 @@
   },
   "maps/m355": {
    "blocking_count": 0,
+   "container_hash": "c22f6cf760613f50e36f81a19df962c0e752d276d51aa733eab9478cb2d13e68",
    "exit_count": 10,
    "hash": "42f0f6b9ee6fa8ee0cb0d0ebd456c9edba3c5efe93f901d72e9930d34acd7d4e",
    "height": 20,
@@ -2867,6 +3153,7 @@
   },
   "maps/m356": {
    "blocking_count": 0,
+   "container_hash": "a42f28bf2ab066332954353806b6b63c2ed69a818349bc829010eb82d5ff9983",
    "exit_count": 5,
    "hash": "7d0a19cefa2b908e405a19a8201bf24f92c8b97bb1ba708beb3b47c8f2399b5d",
    "height": 40,
@@ -2877,6 +3164,7 @@
   },
   "maps/m357": {
    "blocking_count": 293,
+   "container_hash": "197ba9ef535d81300a2be5a7a4d3376cdf0bd579bba489aefc0bc8c9ba22b1fa",
    "exit_count": 4,
    "hash": "183c36e2d0571c288b50ba21649a3a9475fd96e4ebb524d99d23b9de01b6c1f3",
    "height": 45,
@@ -2887,6 +3175,7 @@
   },
   "maps/m358": {
    "blocking_count": 0,
+   "container_hash": "81515fc6a78743fae8ce20b12832b90a3609af35f1fb1a9278ff388266c9580c",
    "exit_count": 5,
    "hash": "f5533d0b993838dc8bb9f5f096fccf7f30d105af6462cbaec9257bdc4dcbc38b",
    "height": 42,
@@ -2897,6 +3186,7 @@
   },
   "maps/m359": {
    "blocking_count": 170,
+   "container_hash": "13bd2c74019259318e836376f3d146232c5d7c56a7ae78114b61327587d74fc6",
    "exit_count": 0,
    "hash": "14cb1e29e3809acf21fcc706f56c700023214eb7c219e38ff5274df0e15c69fb",
    "height": 35,
@@ -2907,6 +3197,7 @@
   },
   "maps/m36": {
    "blocking_count": 0,
+   "container_hash": "5b7c49400fe58a1040f914c281c5b43a38906f6e2e5b027327238a1037ec262c",
    "exit_count": 3,
    "hash": "61cc52f2f597e1cd31e1342db92b234b8bf70df893df4220afcf96b32fdc489c",
    "height": 15,
@@ -2917,6 +3208,7 @@
   },
   "maps/m360": {
    "blocking_count": 0,
+   "container_hash": "e3b85e6323c995704ee69982d17fc6b3da99b9e3e8e95e2ff1ae75fb0f05771f",
    "exit_count": 8,
    "hash": "f37fb43a5a262d4ad27474c9b0e8465afdff748ab200d41379bee8e452fa16bf",
    "height": 40,
@@ -2927,6 +3219,7 @@
   },
   "maps/m361": {
    "blocking_count": 29,
+   "container_hash": "7d3c288e12bf8ab782561e1891075d93ee532ef6af744039df80b373d597bbf3",
    "exit_count": 7,
    "hash": "45d22d43a3008b1e5006376222c1d8d2662af11631b494747c47749dc46d9983",
    "height": 32,
@@ -2937,6 +3230,7 @@
   },
   "maps/m362": {
    "blocking_count": 26,
+   "container_hash": "ffabcc25be05c3d2ad05a629530b0cc1815c59eff5199493299d4d940ce58aa3",
    "exit_count": 7,
    "hash": "33a0d3147c0fbae0333504562c5c4528fdc1c96d0fb773dc019bdd8cee488f2d",
    "height": 42,
@@ -2947,6 +3241,7 @@
   },
   "maps/m363": {
    "blocking_count": 0,
+   "container_hash": "186dc1419c4d1a55887e8329167d4611c67fb0bc1f3a4a035a480db0fbc1cdb5",
    "exit_count": 10,
    "hash": "42f0f6b9ee6fa8ee0cb0d0ebd456c9edba3c5efe93f901d72e9930d34acd7d4e",
    "height": 20,
@@ -2957,6 +3252,7 @@
   },
   "maps/m364": {
    "blocking_count": 0,
+   "container_hash": "e90295d94e50da6ea0735a5991eeafde5fe4ad9ef44eed5132ac097b2c265a95",
    "exit_count": 11,
    "hash": "8dd23419109b53a26c77df44d65228ae5a20dfe87f7a152a65fbe65714d1874e",
    "height": 23,
@@ -2967,6 +3263,7 @@
   },
   "maps/m365": {
    "blocking_count": 0,
+   "container_hash": "0c4bb5f562d5633397f719a276ac5a1644cfba2e9d08dadb3fd7db2335ea93d8",
    "exit_count": 17,
    "hash": "54dcf44433a4b07c97a7609a456e36b529d1337cca2a4725a841aef01e9d4298",
    "height": 42,
@@ -2977,6 +3274,7 @@
   },
   "maps/m366": {
    "blocking_count": 0,
+   "container_hash": "4d66dd1f21a9783fc8eab1b7fb9ea9f4d8d2232f0068582175c923a0d648b9f0",
    "exit_count": 8,
    "hash": "2d43e66c8269ba308d87021fbba2f15655da3e050ae5f11371e0b3d4ea19cfa4",
    "height": 40,
@@ -2987,6 +3285,7 @@
   },
   "maps/m367": {
    "blocking_count": 0,
+   "container_hash": "2441a83b0d27d677ce958119669d30830291bb8d955d5a9e01323b9613c449d4",
    "exit_count": 6,
    "hash": "6536f7aec83e160c752c28e7ee255142866e758730b8225da8f516e0f2a5b4c0",
    "height": 21,
@@ -2997,6 +3296,7 @@
   },
   "maps/m368": {
    "blocking_count": 0,
+   "container_hash": "80ca6fa21c38d08f90c0aa6d687b0c627f4325a246d055ff51836e247094e1b6",
    "exit_count": 9,
    "hash": "a71c0ef74a8c433ff4ae2bf4c9b734f506f44b7718ffcf2cfa61a210097dfcb2",
    "height": 50,
@@ -3007,6 +3307,7 @@
   },
   "maps/m369": {
    "blocking_count": 26,
+   "container_hash": "23b05cb52b85511098018d5f445b24c57c5f2cd22f65551c95646a51fd4e4d25",
    "exit_count": 9,
    "hash": "ac399260285ad851bca843238fece6df1f9243ed3a5ed212671ca4b36a9f8bfe",
    "height": 40,
@@ -3017,6 +3318,7 @@
   },
   "maps/m37": {
    "blocking_count": 0,
+   "container_hash": "708d2e3e99b373d1993a8a2eba79eccf755f0cd4708bae941c9d33739343a8f2",
    "exit_count": 36,
    "hash": "1e179e0c0ba2a0c5814a6d7e8239e71a4396625df5ec6d9634e3ec68ec25170e",
    "height": 45,
@@ -3027,6 +3329,7 @@
   },
   "maps/m370": {
    "blocking_count": 13,
+   "container_hash": "cc48a31ef9c2a069bd46e550af5b9a0903018a4393d87e3b333b8d0916c858b4",
    "exit_count": 5,
    "hash": "746f94d62468d52471a2ae80a7f753b50d88d3d20e13f17ff8e98e66bdbeea6b",
    "height": 30,
@@ -3037,6 +3340,7 @@
   },
   "maps/m371": {
    "blocking_count": 0,
+   "container_hash": "bd08569b6e3bd2e1c40c696d625e88e2a355cf2f81a4690f3927a8c4a01a0e70",
    "exit_count": 7,
    "hash": "e8e942bd132e802e1b3ceb5324966b8a2bc16087c3f96d928875750602fffd79",
    "height": 45,
@@ -3047,6 +3351,7 @@
   },
   "maps/m372": {
    "blocking_count": 30,
+   "container_hash": "8e4a5fea6bad72e037b17acae8275c914d99e4d5525f518d544d50f6a93ef23a",
    "exit_count": 7,
    "hash": "6ab8d3afd825b322f4906184388d7b8d01c93fd60482f5b10f444a778445648e",
    "height": 35,
@@ -3057,6 +3362,7 @@
   },
   "maps/m373": {
    "blocking_count": 13,
+   "container_hash": "22e9ae832c7308bf4cff7f602119d208569fff428e98a4da12d227b950e52a3a",
    "exit_count": 6,
    "hash": "361cd8195e301aad5641c845921aba4f016fd3a95b2ab42a37abf7da683e4c12",
    "height": 45,
@@ -3067,6 +3373,7 @@
   },
   "maps/m374": {
    "blocking_count": 20,
+   "container_hash": "db5e10ec928354d6f078456d23611e9da6fef9580a722ed76a2dfdb32ae98295",
    "exit_count": 4,
    "hash": "fa95c3952a273441dff9b36ffe27b63f84f3452fbce570f6db5d59ea790295df",
    "height": 28,
@@ -3077,6 +3384,7 @@
   },
   "maps/m375": {
    "blocking_count": 0,
+   "container_hash": "d4c04a1ee54d358c88507839557f0dc87ab0136f69201afefed4f03dbb11148d",
    "exit_count": 10,
    "hash": "44174064405912c56cc7d96af55ab99ce022802a918ecf1fba21acc1eda27d91",
    "height": 23,
@@ -3087,6 +3395,7 @@
   },
   "maps/m376": {
    "blocking_count": 25,
+   "container_hash": "09ce5a1b022904e246a45ec0b40dfe604317b79dd06c14ac6f044e57d242028f",
    "exit_count": 8,
    "hash": "988a679af300e3bcf96b2500cdbff654cef2be1dfec050a69a7997f04c78111c",
    "height": 45,
@@ -3097,6 +3406,7 @@
   },
   "maps/m377": {
    "blocking_count": 0,
+   "container_hash": "d52456d25a40ee206ba377a24617ee5bdb93b22aa2816c3c83b0dd3038fc021d",
    "exit_count": 6,
    "hash": "0ecaa0e44385a42c30aea4e86f4cd8727bf6d4f876157068a34610c6ade47342",
    "height": 23,
@@ -3107,6 +3417,7 @@
   },
   "maps/m378": {
    "blocking_count": 19,
+   "container_hash": "efbc6fe73621910e7f3cfc7c727992eec44aecdd43d93a6e2cdedccb1bb46de4",
    "exit_count": 9,
    "hash": "3217b94e3c9801d57f0baa72705aea9f603c2ae63cb199df06f5daa50110446e",
    "height": 45,
@@ -3117,6 +3428,7 @@
   },
   "maps/m379": {
    "blocking_count": 0,
+   "container_hash": "a78b35a6b2e42e1c6c16678574ab2777dfaa21e7bf5a80d5d20a437eab90ebce",
    "exit_count": 4,
    "hash": "b7b73fd73c4aeea322345a137c0800b4e91b259b576913d20a40f799d193346a",
    "height": 25,
@@ -3127,6 +3439,7 @@
   },
   "maps/m38": {
    "blocking_count": 40,
+   "container_hash": "51f7d4a4022860c360d00d0624e81fe661837bbfd1cb7fab4adfc493f82583c5",
    "exit_count": 12,
    "hash": "dc17fc77693ed81943d706012636aa48e61b9ea98d294c8a9cc643da2847619b",
    "height": 45,
@@ -3137,6 +3450,7 @@
   },
   "maps/m380": {
    "blocking_count": 123,
+   "container_hash": "2c566ff2efa8d74eeb5dbdfb0160740e04dcfff4d96428122a4bb8c9e3cfd25b",
    "exit_count": 8,
    "hash": "eec63b7fbb1898dd37b9055126340d7cd67ee382555acf0bd3a9f0703b301d4f",
    "height": 40,
@@ -3147,6 +3461,7 @@
   },
   "maps/m381": {
    "blocking_count": 44,
+   "container_hash": "3ed635995ba215a0ffb715e998de3e88eb865cc08b1b26fd5f11a1e35af88e78",
    "exit_count": 8,
    "hash": "a4baf95314d7007933762a05f5405ca9792bcb0a6cdd7677e4f13fe64c371b3e",
    "height": 40,
@@ -3157,6 +3472,7 @@
   },
   "maps/m382": {
    "blocking_count": 30,
+   "container_hash": "d98e31e7abe2ac230b1727df552721905c79d0ef013fd08d851d7d047a4beb07",
    "exit_count": 4,
    "hash": "7b51058b80be4e547bc74e783be08734aba4d77c2464a80a2913f3645ef2e25f",
    "height": 23,
@@ -3167,6 +3483,7 @@
   },
   "maps/m383": {
    "blocking_count": 0,
+   "container_hash": "0793303bb1b3eeb1174269ca920604debd13e4f422a20bfd91f039052915cce6",
    "exit_count": 11,
    "hash": "9b42259ca43f012c337977e75245efc94271517c91c103b38808fb2b4ff135e6",
    "height": 40,
@@ -3177,6 +3494,7 @@
   },
   "maps/m384": {
    "blocking_count": 27,
+   "container_hash": "a8bf868f294cba95fd885663bed716c77e1b56bdb51c1fd11e619184a122a5b6",
    "exit_count": 7,
    "hash": "1bc2334b9824caec8f5c78c1dc34a6b196176b26356007f77e11332d5b034aad",
    "height": 35,
@@ -3187,6 +3505,7 @@
   },
   "maps/m385": {
    "blocking_count": 30,
+   "container_hash": "9976fa46c3054dd6e4378b8d71446bb9017fc2d988e827eba78f3100cea5835a",
    "exit_count": 4,
    "hash": "94fe9155058beb561f8d6d8cbfd173b68aaaaeca428bc866707df64f2d0b932d",
    "height": 23,
@@ -3197,6 +3516,7 @@
   },
   "maps/m386": {
    "blocking_count": 0,
+   "container_hash": "0e2616e21e6ec3ac21105304f18d97ccdb951a708df9473546ed5ff2e2357aa7",
    "exit_count": 13,
    "hash": "5caf9940e88b6dd648cacd787121f952ffe58e4b513454840ed9d75c532a5dc1",
    "height": 25,
@@ -3207,6 +3527,7 @@
   },
   "maps/m387": {
    "blocking_count": 0,
+   "container_hash": "1764ee344077722f47a707d92879698f2182f128f9520924863682abaa6fd0be",
    "exit_count": 6,
    "hash": "e4e0116d29aab939ee651e17d4af9d7a830e541277738fa16d32350d47e6745f",
    "height": 35,
@@ -3217,6 +3538,7 @@
   },
   "maps/m388": {
    "blocking_count": 0,
+   "container_hash": "220a6bde660328c107506dd74d2be95d06cf2ef357b16fe2677156194fb15681",
    "exit_count": 10,
    "hash": "4ba48b4908e094755e51570928d6e9c9432169ad6d7b457f94836b49c28244fa",
    "height": 48,
@@ -3227,6 +3549,7 @@
   },
   "maps/m389": {
    "blocking_count": 0,
+   "container_hash": "d3a61276ccba53512f53751c68fccc0726a588e158754f118f4dfbba39592f7d",
    "exit_count": 6,
    "hash": "c2efd048c52f5d26af871c29886e880bbfc1181951c40615553f7472102bda2f",
    "height": 26,
@@ -3237,6 +3560,7 @@
   },
   "maps/m39": {
    "blocking_count": 40,
+   "container_hash": "44741f28fd126074fac36f7555fd3e626650c29c4c2e46530cfb47f50f444605",
    "exit_count": 4,
    "hash": "583a733c99bf37dfc439009dd10cd8d87288206b7574b3fd705168d9ca2d77bd",
    "height": 33,
@@ -3247,6 +3571,7 @@
   },
   "maps/m390": {
    "blocking_count": 0,
+   "container_hash": "84f67613842779d3278b4c8bd0160b8465fc0fc7c3b70d7c8fd03975437b347d",
    "exit_count": 10,
    "hash": "3b72156b7f6d8f89a110c48679d0dfc47c0b2e3d5f6b9064f59d5deca72b80ae",
    "height": 37,
@@ -3257,6 +3582,7 @@
   },
   "maps/m391": {
    "blocking_count": 0,
+   "container_hash": "d84c0d173ec136fe7548e0417b243e47c5fc03b8bf8e62491a8ab5c9b5a3b63f",
    "exit_count": 8,
    "hash": "3cf13e046dba5619f54546eb4d5fac02ede38ce855372d0073074d5adf9326e3",
    "height": 40,
@@ -3267,6 +3593,7 @@
   },
   "maps/m392": {
    "blocking_count": 0,
+   "container_hash": "aedc874ded78c01d30549874e7272c0e9b6f12ea0af46cdab1c57fbeb86700d8",
    "exit_count": 6,
    "hash": "e885345308ca84bead49899cb6ff895983afc6e89bd7029cfa48a993f297f202",
    "height": 21,
@@ -3277,6 +3604,7 @@
   },
   "maps/m393": {
    "blocking_count": 0,
+   "container_hash": "e97041ae75c16b6d799638f3363664fa0475e220cc46955bd29470c35c68ad30",
    "exit_count": 9,
    "hash": "9ad4b5a0c05e69b33c4458f6400719ca393de0385ed74240ce42f454a49202e2",
    "height": 50,
@@ -3287,6 +3615,7 @@
   },
   "maps/m394": {
    "blocking_count": 21,
+   "container_hash": "2a49e3eef6606904fdc993e0f13ec367e2976235cadaa27963e68e820e4e045a",
    "exit_count": 15,
    "hash": "17f32b87f082f0910532e63368715ccc0cafa2c798c7914678371fc5013fc936",
    "height": 45,
@@ -3297,6 +3626,7 @@
   },
   "maps/m395": {
    "blocking_count": 13,
+   "container_hash": "58d0f89be7bd0f22120eb5beec97cd491612e240feac3c03ccbdc57cb192039f",
    "exit_count": 5,
    "hash": "699ecf27b18dda9f0607dcd114ff1af9b7a39daa0cd005dd6e1229d1e419ed65",
    "height": 30,
@@ -3307,6 +3637,7 @@
   },
   "maps/m396": {
    "blocking_count": 0,
+   "container_hash": "58c55b8f0098e9b6e04709afd2762f012ccc6071797a7992cdd1c200a7782a30",
    "exit_count": 13,
    "hash": "a8b144a585b32451626c3e0158a85b65a238a9fe39e90cd7f553ee4bd8e91467",
    "height": 25,
@@ -3317,6 +3648,7 @@
   },
   "maps/m397": {
    "blocking_count": 59,
+   "container_hash": "7a2dfe921bbf8ca30c0f99fbe6beff3130cad2c84a35930e0e17b06fd4cbc72f",
    "exit_count": 6,
    "hash": "80a4fbd5b9ed1d09953b5586e838fc677c8ee65f6dc546827b9ad8b5604e38be",
    "height": 38,
@@ -3327,6 +3659,7 @@
   },
   "maps/m398": {
    "blocking_count": 0,
+   "container_hash": "974a2ab4bee33992c9c814c963b1aae5c4fba3ffdf93119a4ac3834598e10f0b",
    "exit_count": 7,
    "hash": "7b0b0b3894dcda90942ffa63229ca2c421d5cfe3136434dc819b3f8f50672cd6",
    "height": 50,
@@ -3337,6 +3670,7 @@
   },
   "maps/m399": {
    "blocking_count": 131,
+   "container_hash": "4eb5e298abf6125af6a017a713301ba91db66af11b119f9f884fb71a04bc1c2f",
    "exit_count": 3,
    "hash": "d3c96da89fdefb90a1102462123adaf08686e7282dffb3c61e96a9dba8b66908",
    "height": 21,
@@ -3347,6 +3681,7 @@
   },
   "maps/m4": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -3357,6 +3692,7 @@
   },
   "maps/m40": {
    "blocking_count": 0,
+   "container_hash": "73169259a50c428f1a09e34e8d7a0b828f147a65d59758b3e6ba298d3c96c739",
    "exit_count": 4,
    "hash": "92c0afeae5792da0255b9bbafbd89e38714cef12ff3140ecd2225ca0f1fa2968",
    "height": 15,
@@ -3367,6 +3703,7 @@
   },
   "maps/m400": {
    "blocking_count": 35,
+   "container_hash": "f501201d9f14522b170ec2814bab270072d2fbb83e28b06ba8ebb7e8d9d1fee5",
    "exit_count": 7,
    "hash": "8258404386d336f9230e5d222d731683bc1fa2eac56e1afdf90bcb7197ab37a6",
    "height": 35,
@@ -3377,6 +3714,7 @@
   },
   "maps/m401": {
    "blocking_count": 25,
+   "container_hash": "0f6d586db7fb33f5f4b5bcc7785892b3a296d6b4405e37a34a6fbbd28afb46fe",
    "exit_count": 8,
    "hash": "f94627f083f16980bdb2e9ee9738f13d69cb0106f3b3518e0bda40b9fba6e0ee",
    "height": 45,
@@ -3387,6 +3725,7 @@
   },
   "maps/m402": {
    "blocking_count": 0,
+   "container_hash": "f010fb1ca1defbbd4a096ccc3e65c7b86e27e4e803b0c08680daa1600e3ca6d7",
    "exit_count": 3,
    "hash": "2c890b73a3ae0236f71f96343a5091360240ffc21285f0f1c3ce40454f916aaf",
    "height": 26,
@@ -3397,6 +3736,7 @@
   },
   "maps/m403": {
    "blocking_count": 0,
+   "container_hash": "87397f267d73808b3bbfaa882284d8ebe30a26c0e4298538c7ed8a310ff58229",
    "exit_count": 10,
    "hash": "a329e3672342c39557e8a2960d21892d083a280b0bfccb9a937464d3ad063ad3",
    "height": 37,
@@ -3407,6 +3747,7 @@
   },
   "maps/m404": {
    "blocking_count": 0,
+   "container_hash": "eab18fef5512f7b8a88e45ac194ea847ca867386f34c5254f93bda2247e67143",
    "exit_count": 8,
    "hash": "a99cd2cc139eb0d542be8a70671029cca2c04178507786ff8557ab03972579ae",
    "height": 40,
@@ -3417,6 +3758,7 @@
   },
   "maps/m405": {
    "blocking_count": 0,
+   "container_hash": "b45d3a6d2a169c0d0a851c6aba63952cafcb713f4f49dd96708b70323cfc0ae4",
    "exit_count": 6,
    "hash": "c9b525d75f7d045f8639dc1fe905cab7b3aed5d762b57f9e85b8022ed499ab21",
    "height": 21,
@@ -3427,6 +3769,7 @@
   },
   "maps/m406": {
    "blocking_count": 0,
+   "container_hash": "839e7df34b75b42a6f8a9c13f87c34571f52f41e76baa476d4adfc701d457907",
    "exit_count": 8,
    "hash": "ec248e37f5cec2e9b0ec00a94b4c09f3df201b7b57682d8402a5c1725a7c0550",
    "height": 23,
@@ -3437,6 +3780,7 @@
   },
   "maps/m407": {
    "blocking_count": 0,
+   "container_hash": "030f8e315099b8d1ea4f78b5269c307a28af8d335b6f354eb89a2b67d9a5f1ea",
    "exit_count": 8,
    "hash": "a8735be2fefe29176172237a154979b238b090fbdbc3c2ee4e98e2fd255900a9",
    "height": 23,
@@ -3447,6 +3791,7 @@
   },
   "maps/m408": {
    "blocking_count": 0,
+   "container_hash": "61216936311912bf435e909ec15e1eec437db33d8943e15b5d42198d0344285a",
    "exit_count": 8,
    "hash": "1231e44db86d4bb61b9cc86fce2f639fbca0d5fa2fcf257150bc664cefd328c3",
    "height": 23,
@@ -3457,6 +3802,7 @@
   },
   "maps/m409": {
    "blocking_count": 0,
+   "container_hash": "3aa1b6853cdaee8f645486c69d28899f3c521770ce8f95a36084c35a4b1e5e8d",
    "exit_count": 4,
    "hash": "74592f7833ccd39541811644da7497d5a06a9cd82d86099b27dd46f5907167e4",
    "height": 28,
@@ -3467,6 +3813,7 @@
   },
   "maps/m41": {
    "blocking_count": 0,
+   "container_hash": "e0b14371e08e714dc33f6e032d50b88f1ae9b0dde363e3224dfaf71d15301cb4",
    "exit_count": 8,
    "hash": "278d9b4279610135688207a1c986911ea25e7f00f12062b3a4125c1a8e0bba2f",
    "height": 17,
@@ -3477,6 +3824,7 @@
   },
   "maps/m410": {
    "blocking_count": 0,
+   "container_hash": "a1d443d73d2c102d122409399a4fa49a54963adeac1c1172c0865c10c53b7503",
    "exit_count": 11,
    "hash": "e3527172c66cee34b777e199d54637ba729f616aff646abbbe525214288cec31",
    "height": 35,
@@ -3487,6 +3835,7 @@
   },
   "maps/m411": {
    "blocking_count": 0,
+   "container_hash": "1fcc63af567127de7e4e36895f08777c71d95016ee105aff4df84ef34c441aa5",
    "exit_count": 10,
    "hash": "0ec4c978b1b2a2703b9a4d046bb6ee27896687763c69c56ad24c87ade605613d",
    "height": 37,
@@ -3497,6 +3846,7 @@
   },
   "maps/m412": {
    "blocking_count": 0,
+   "container_hash": "086ce855cf20420f3f9226376901a341bf949e84a967539264c84df9712805b7",
    "exit_count": 10,
    "hash": "4ee4d4f819aecd531c1d500461d37f6a3d72a7fad7009a50c654cc2025d6cb70",
    "height": 40,
@@ -3507,6 +3857,7 @@
   },
   "maps/m413": {
    "blocking_count": 0,
+   "container_hash": "735505568a69a2dbec71145bcc680e90444383b257f3e83c68cfed9e1afb5ba5",
    "exit_count": 6,
    "hash": "f45182102d527cd6b23c1d44042b0e4ea80a72607534019c5eccf115fc5567db",
    "height": 30,
@@ -3517,6 +3868,7 @@
   },
   "maps/m414": {
    "blocking_count": 0,
+   "container_hash": "034e94351090e2941b339f6740b63d317397484fa1970e9171086a9b5d6818bd",
    "exit_count": 10,
    "hash": "005196df7fab910b9212ce8aaaeb6f4f8ac3489a902acdbd426a8a987c32df43",
    "height": 45,
@@ -3527,6 +3879,7 @@
   },
   "maps/m415": {
    "blocking_count": 0,
+   "container_hash": "1da29d456dff223ea8d2d9f180d753480a80b444d68ca4057a45074b059dbea0",
    "exit_count": 8,
    "hash": "b6ecf1bd1f8895c5b8d965bec71623b4906ab6a4a212cc2af7809cb4bd66e14f",
    "height": 30,
@@ -3537,6 +3890,7 @@
   },
   "maps/m42": {
    "blocking_count": 43,
+   "container_hash": "bcd2be4b12dd7bd6d21eecbea710c77a65ca81f45d3fab39a720ded53604ce6a",
    "exit_count": 3,
    "hash": "f4ae404010a2db73923783c629fc7a00fa271b9a9524297ab6f3442573c08b29",
    "height": 30,
@@ -3547,6 +3901,7 @@
   },
   "maps/m43": {
    "blocking_count": 13,
+   "container_hash": "c6592a8cfe59508f7536e7912ceb706db3cb95376f69473bbe85d23f20bbe947",
    "exit_count": 7,
    "hash": "664939a8c039ed469777a78b1829def8a8a4fc2e6a217f9f4c3a79ca4a27d86a",
    "height": 34,
@@ -3557,6 +3912,7 @@
   },
   "maps/m44": {
    "blocking_count": 27,
+   "container_hash": "7df4fde7ed4a0e63aa2e15d2b3dff5667f24387321d6d349b34d5a5604ed81b7",
    "exit_count": 8,
    "hash": "6338ef386bf989cc392066bab8884b08747f16b8891e0c178f80c9f57d5edb26",
    "height": 35,
@@ -3567,6 +3923,7 @@
   },
   "maps/m45": {
    "blocking_count": 0,
+   "container_hash": "28c8fd836642dda83075d7f2f6e64dca481d0e97c97ac342bf2adcc89e133189",
    "exit_count": 5,
    "hash": "0bac60f044994551c35717ace6fc7a75aab5fa3e6ee8c0ef8d7918b23f4ffa8e",
    "height": 37,
@@ -3577,6 +3934,7 @@
   },
   "maps/m46": {
    "blocking_count": 43,
+   "container_hash": "e2054afa48bff54a8f43cccb5c0c11ab92973f898febefde85abf6f060c6d659",
    "exit_count": 12,
    "hash": "87820ff91b1abda08ed9e0bfe2f5f97ce45f03d2aef53feddd54c5fcbde68dd2",
    "height": 35,
@@ -3587,6 +3945,7 @@
   },
   "maps/m47": {
    "blocking_count": 30,
+   "container_hash": "957192c16f4e7665533f81ae933b33e7ebe6e4ee7a590a8005fe5f0b3b7b20bf",
    "exit_count": 10,
    "hash": "fef1d528426ebce30b55b11990d9ec2b21b566c422b8eb76106d3477252e4037",
    "height": 30,
@@ -3597,6 +3956,7 @@
   },
   "maps/m48": {
    "blocking_count": 36,
+   "container_hash": "d1cc7d040ad62845e782b45e6971814f62c2a4cd9d79238405714d3d5fb604b1",
    "exit_count": 4,
    "hash": "2629242771df4c415ac70af2808f85048b280072f1eb0e2fdab00fddc3aa4d3e",
    "height": 24,
@@ -3607,6 +3967,7 @@
   },
   "maps/m49": {
    "blocking_count": 29,
+   "container_hash": "6d8af1f1acb16c3217b089aab20a613e0f57d591e685b4b8cc29d75110b2e5f6",
    "exit_count": 8,
    "hash": "ff1fe9cfd66d6b2561c53983101f538d1bee9924d2ef1addcdfb2b6a36487ea2",
    "height": 30,
@@ -3617,6 +3978,7 @@
   },
   "maps/m5": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -3627,6 +3989,7 @@
   },
   "maps/m50": {
    "blocking_count": 16,
+   "container_hash": "5ce43e7022a7f0d5b60c3113297c09f866c8050517b512f8603f907b8f152ee6",
    "exit_count": 8,
    "hash": "056742eb7772ea8fe2068529c981bf38b9350a0912f1c7c763963135a2aef9ee",
    "height": 32,
@@ -3637,6 +4000,7 @@
   },
   "maps/m51": {
    "blocking_count": 24,
+   "container_hash": "5f08cd5238a463cd7e3159b89e5ad9f262942744341f119d32d1bcd3073fbaa1",
    "exit_count": 6,
    "hash": "f21e483a5042b06bb432a801af7d6e9c2e798caabcc835d704842afaee38e6a8",
    "height": 35,
@@ -3647,6 +4011,7 @@
   },
   "maps/m52": {
    "blocking_count": 14,
+   "container_hash": "d25c8a0a7249c831bf23c3f80036ac5d5380c8f47a7db9b6b5fcdc28bbfd6082",
    "exit_count": 6,
    "hash": "4b64e35eb3e24baa39199a90ba8cc797d10add1a724d9be1b856d6abbcaa5095",
    "height": 19,
@@ -3657,6 +4022,7 @@
   },
   "maps/m53": {
    "blocking_count": 12,
+   "container_hash": "9fa71be1289a01fcaf9a9223549ee05fe80d0b87376d880267ce56258189ff88",
    "exit_count": 7,
    "hash": "daa1eed0ce6542f3d4fa243b4ae416f8c860215363f3b26bacf17bd4461ae69d",
    "height": 35,
@@ -3667,6 +4033,7 @@
   },
   "maps/m54": {
    "blocking_count": 5,
+   "container_hash": "91a70bfdaf4c89ba19797e09cce4a15f84af90d438ed988d64a2a7d62e8bff31",
    "exit_count": 10,
    "hash": "8e00f71b96325db2967dff60fb54aca6e7091f14a2ab9ee225797679264706fd",
    "height": 37,
@@ -3677,6 +4044,7 @@
   },
   "maps/m55": {
    "blocking_count": 0,
+   "container_hash": "90db16a0d7b35383e90c4482ddd6c21de1af6ccce934755687597123f61f1f89",
    "exit_count": 11,
    "hash": "00992d5bea4ed0bc950fa3bed269eb4dfdf678eb7935eef716442e875675aab1",
    "height": 40,
@@ -3687,6 +4055,7 @@
   },
   "maps/m56": {
    "blocking_count": 0,
+   "container_hash": "54389c689aedfaf697d1cb6af17e39a7cb2a0e7df7741363c23c61618f700265",
    "exit_count": 6,
    "hash": "bfed8973fa8c8a96029bb13e34136873530c5fb8f8c6e6623b15f885a847437a",
    "height": 19,
@@ -3697,6 +4066,7 @@
   },
   "maps/m57": {
    "blocking_count": 15,
+   "container_hash": "878669d47b375e32397c0855c5058de9507d606915069c15f41112a8739241ae",
    "exit_count": 11,
    "hash": "6f4d1b7a3acfd4a288bcd1fee327e37fa8e41d716840524881fe3503f491c589",
    "height": 42,
@@ -3707,6 +4077,7 @@
   },
   "maps/m58": {
    "blocking_count": 0,
+   "container_hash": "ea0eb00ef08f25c90ba9ab923f76215f2d1b5c98c18ebe412501ec756522b9ca",
    "exit_count": 6,
    "hash": "553242a59be2bcfb5cfb41291b8996dea3ff371bbf41f8c6c3ea7f15ff38b199",
    "height": 30,
@@ -3717,6 +4088,7 @@
   },
   "maps/m59": {
    "blocking_count": 53,
+   "container_hash": "778fb87b7feec6d0e4edaf764e4dc9754a0e8d16c7f99b3d5a1e410749bf6d40",
    "exit_count": 7,
    "hash": "6785e635d86a639a0abde7d0083aa15a5d213e7837530b40c0b11cad152322ba",
    "height": 22,
@@ -3727,6 +4099,7 @@
   },
   "maps/m6": {
    "blocking_count": 0,
+   "container_hash": "24186359c7cf906b1469d5841f214ebeae197eb8eb29a155bb3b20b6ebb49810",
    "exit_count": 0,
    "hash": "264ae8de00ccb2c80dafd3a4a4d10e1cd268d60f0c08408cae74c9f1b02b29ad",
    "height": 20,
@@ -3737,6 +4110,7 @@
   },
   "maps/m60": {
    "blocking_count": 11,
+   "container_hash": "7aecf6a1474660a072b9b77ce715b215be5958117b89bc7cc031b5a55248aca8",
    "exit_count": 4,
    "hash": "a5dd2b1e952c1d599109476a4fccfa94b8f6719dfcf6b4383eebfa6ffa9b8651",
    "height": 31,
@@ -3747,6 +4121,7 @@
   },
   "maps/m61": {
    "blocking_count": 21,
+   "container_hash": "0ca4807e07447fa073fca31be95aa1fecb7df71bc816353ab2b1a9c5aa8e96ba",
    "exit_count": 6,
    "hash": "f0febcfdf21cda63c256c569dae348818b4d32d1e02ca0b8baccc8d975670f57",
    "height": 25,
@@ -3757,6 +4132,7 @@
   },
   "maps/m62": {
    "blocking_count": 0,
+   "container_hash": "9eb6eb0782fda1a2d89f2a8477e1697f892ce748a77695351596e81eb9750f7c",
    "exit_count": 4,
    "hash": "ab6fe8f52d96f4c5fd32ab6ec5ffae0f1a75e75106761b43b1210e6a88660e92",
    "height": 16,
@@ -3767,6 +4143,7 @@
   },
   "maps/m63": {
    "blocking_count": 0,
+   "container_hash": "7fc3678211f88208291e7c0ff8cf862f9570da5238fa058afc3593eba3da7bac",
    "exit_count": 13,
    "hash": "2f2c57f4d75ad6c674ed2029f362bfc2d131086e1c2c8ee99d9e2eca849b7fa2",
    "height": 25,
@@ -3777,6 +4154,7 @@
   },
   "maps/m64": {
    "blocking_count": 0,
+   "container_hash": "624024be2e7bf18e66867bc504d52f15b401b2cabce0229ee0e7038510c847ee",
    "exit_count": 4,
    "hash": "0338e7fd95274e7d5ff4f82f8a3c55d86c216ce83044f4c68a6ebcc64da28bd6",
    "height": 16,
@@ -3787,6 +4165,7 @@
   },
   "maps/m65": {
    "blocking_count": 20,
+   "container_hash": "886d266e86b63517b3b995631e4a9e143489c21de67ddc29e861fb6ef56950c4",
    "exit_count": 11,
    "hash": "1c331051de6824ee9a2720e59e276f5e34c9fab0e263539de2be1c0f39a835fc",
    "height": 35,
@@ -3797,6 +4176,7 @@
   },
   "maps/m66": {
    "blocking_count": 28,
+   "container_hash": "aa11e499022202ced67fa80d8a124efd0401e4e454ba9b0a8433ee124e2e408b",
    "exit_count": 6,
    "hash": "f68697aaf50083b1e805b0fba9b44d21857a0bf5fcee9fd56894d28b397a2fdc",
    "height": 20,
@@ -3807,6 +4187,7 @@
   },
   "maps/m67": {
    "blocking_count": 0,
+   "container_hash": "6ca9c3b76448138be06ad8610dc29f7443fe3e23f306190e4f421b8083fa9686",
    "exit_count": 13,
    "hash": "a44c195a9d4be857ca9eec0a287bdcacc74d329c7ee26156a5b0b2e671efde49",
    "height": 30,
@@ -3817,6 +4198,7 @@
   },
   "maps/m68": {
    "blocking_count": 0,
+   "container_hash": "812935cf6f484f22e206651c13c208f9f392447af1c8d6525995ee38adcfed37",
    "exit_count": 9,
    "hash": "f46c2f86c3e29efc44c63320f2d747f0f5ccd02f168b0f3c09e2721de1f2abf9",
    "height": 20,
@@ -3827,6 +4209,7 @@
   },
   "maps/m69": {
    "blocking_count": 27,
+   "container_hash": "ffe7a96bd78b266088695c38dba33a89143b8dea4becde365290a96deae99c11",
    "exit_count": 4,
    "hash": "57be9cf41e71248112775c95af2307b331c102a71faefbf9267a7cc33b61f736",
    "height": 30,
@@ -3837,6 +4220,7 @@
   },
   "maps/m7": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -3847,6 +4231,7 @@
   },
   "maps/m70": {
    "blocking_count": 11,
+   "container_hash": "639a112d40e85d8d0cd4e88c4e9e8b40990bd0ca03fdbc4bf93d2a72b1b95f07",
    "exit_count": 6,
    "hash": "3aa06265b7c422a5f08fea5a4087c3fff9de61eda33f66dc0202c5ed8dfabb3f",
    "height": 20,
@@ -3857,6 +4242,7 @@
   },
   "maps/m71": {
    "blocking_count": 25,
+   "container_hash": "bd41f1e11aafc8e60954ef7443ad49257801504b166721a3cc588f8eb79a0af1",
    "exit_count": 11,
    "hash": "aa73622b8d676551363e63652e2c839eeeb029e4cee2e1da4c190df76d926183",
    "height": 35,
@@ -3867,6 +4253,7 @@
   },
   "maps/m72": {
    "blocking_count": 11,
+   "container_hash": "7aecf6a1474660a072b9b77ce715b215be5958117b89bc7cc031b5a55248aca8",
    "exit_count": 4,
    "hash": "a5dd2b1e952c1d599109476a4fccfa94b8f6719dfcf6b4383eebfa6ffa9b8651",
    "height": 31,
@@ -3877,6 +4264,7 @@
   },
   "maps/m73": {
    "blocking_count": 0,
+   "container_hash": "fca19f89286774d6fc9ef28adcafda6592066e1988305bdf11d6c9338b3a669d",
    "exit_count": 0,
    "hash": "b374983a83a45b2fcd34769037da9fd56bf25aafaee7cdb78c9f325f666bf3d7",
    "height": 19,
@@ -3887,6 +4275,7 @@
   },
   "maps/m74": {
    "blocking_count": 28,
+   "container_hash": "6ac267294f5efba2ec4dbb5b557fe813d50a0b2b4ec96a45288ed8a227c16155",
    "exit_count": 3,
    "hash": "0f77516ea23607a34f34b5608efc2c3b32212b03eb67b97c2c54161b8bbe6378",
    "height": 30,
@@ -3897,6 +4286,7 @@
   },
   "maps/m75": {
    "blocking_count": 40,
+   "container_hash": "4fe71e6f1bde72b0bf958340c5653ca6d523f17a61157e6b0929228c3083d2f9",
    "exit_count": 6,
    "hash": "60da46f79216334009cdc0fc13929a69d1fcf56f76e97ad2b3a138583923c7e9",
    "height": 36,
@@ -3907,6 +4297,7 @@
   },
   "maps/m76": {
    "blocking_count": 19,
+   "container_hash": "4df3e87a3a39d047508dfb4e52df59c18acff457bdeb299bdd88727e8cc28fc7",
    "exit_count": 6,
    "hash": "24777beece297b7175c87ebddf2818f39e01f51bb2073d90b5d45e5b98783d4c",
    "height": 29,
@@ -3917,6 +4308,7 @@
   },
   "maps/m77": {
    "blocking_count": 0,
+   "container_hash": "8847c08a687838338a975315db361e3c7a8ea3dd0528ac6d88ff6a8fa3665394",
    "exit_count": 4,
    "hash": "7df1262cb495fb18426aa23c1133461cb6e924180cf68bb537effa9c97fb67b9",
    "height": 21,
@@ -3927,6 +4319,7 @@
   },
   "maps/m78": {
    "blocking_count": 0,
+   "container_hash": "43fda10b111035adcd8d0bd3292a2cccd0fd03623c2f5dc4df49f88c61612d6e",
    "exit_count": 4,
    "hash": "f42c0545c72aa0990792d19f7990d7e1c47e6d09a12949301fe3b8ef7e396630",
    "height": 15,
@@ -3937,6 +4330,7 @@
   },
   "maps/m79": {
    "blocking_count": 0,
+   "container_hash": "a3386e8ba2d2a72cbc048fbf83a4e2b86851d253b8bdbe330f67be61f77c79d7",
    "exit_count": 2,
    "hash": "b1b4e8fc362a92fa2aa0924face9746ee239d3031037a64ed0d647625ad8164c",
    "height": 20,
@@ -3947,6 +4341,7 @@
   },
   "maps/m8": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -3957,6 +4352,7 @@
   },
   "maps/m80": {
    "blocking_count": 13,
+   "container_hash": "c24fd418b786a3ce39de8ab37357161ec2bc07c6be83267f9fe6332125339cf8",
    "exit_count": 17,
    "hash": "e2075a2de2497aed189ceb2fbcd2d82e097227848abea0290138dbe238014de0",
    "height": 38,
@@ -3967,6 +4363,7 @@
   },
   "maps/m81": {
    "blocking_count": 26,
+   "container_hash": "d3e0c13102c4b308d1f8e13cf3e575dfff9662eda78142e6a0641ca5899050a2",
    "exit_count": 9,
    "hash": "f623d72ad846d98d85097435fa695521db161f9c3efabae2327440c96e1300e8",
    "height": 40,
@@ -3977,6 +4374,7 @@
   },
   "maps/m82": {
    "blocking_count": 5,
+   "container_hash": "2feeb7013b244fc86dbdcb4f4ced85fe21261a8d880f33de0ca5e84efc772e09",
    "exit_count": 7,
    "hash": "ac134b0b1a81d1d07554b1620d32af2a29c2d3fb7acfc25d6fdf14aaaa5e8583",
    "height": 30,
@@ -3987,6 +4385,7 @@
   },
   "maps/m83": {
    "blocking_count": 0,
+   "container_hash": "73689488dabedc87404bedbe3b4469e1eaf1e86e7bef64e5a674dbe29ac18fd9",
    "exit_count": 6,
    "hash": "73fc5f9f66cbe3b81305021b20cbe11e9d4050f01996c633124d1d13816d0cd6",
    "height": 20,
@@ -3997,6 +4396,7 @@
   },
   "maps/m84": {
    "blocking_count": 0,
+   "container_hash": "0539aeaf5677fa508f00da0c1a74d865d68bd3a23fb9f988360f56531aa9925a",
    "exit_count": 3,
    "hash": "4c9bf125c6b9892637d92f8193e12e04f844fcfb3d686ccbfb87bf98dcdddd34",
    "height": 15,
@@ -4007,6 +4407,7 @@
   },
   "maps/m85": {
    "blocking_count": 0,
+   "container_hash": "11ea8d26f4cc7543405ccdecec800d5f6db9a7f66c74aa92a14dd3c4226716f5",
    "exit_count": 3,
    "hash": "62fdf21356cdcd89d3c172ca280b74b0ca5d1afc7c733d56b043ad6210a3e20a",
    "height": 20,
@@ -4017,6 +4418,7 @@
   },
   "maps/m86": {
    "blocking_count": 0,
+   "container_hash": "00fe7765d3bb3f8faf93c91adc430ca258ebdb1272e581b6686466ae20eb5ec8",
    "exit_count": 4,
    "hash": "ac6bc43ea3ecfa3cfa6299702aeb847af1cc18d25cf3ce3ffeb3707b15cc9969",
    "height": 23,
@@ -4027,6 +4429,7 @@
   },
   "maps/m87": {
    "blocking_count": 0,
+   "container_hash": "25f41bd824e5bb9272fd96e644365dd151673de64352b6cc303bc36911d4ebcf",
    "exit_count": 9,
    "hash": "122fa87b47b7e40a7a21e24334a70e820854d5916ec9f40ea1416ef09ac2eb3d",
    "height": 38,
@@ -4037,6 +4440,7 @@
   },
   "maps/m88": {
    "blocking_count": 0,
+   "container_hash": "535c0ea5fc69f7af67e1ab5d3c6e79b647568c1493a4860dfd273b5311972076",
    "exit_count": 4,
    "hash": "b9bfa66aaaec257785624589c6b5d04e794da6a26c0cb2a81df6a4134d2ac063",
    "height": 19,
@@ -4047,6 +4451,7 @@
   },
   "maps/m89": {
    "blocking_count": 0,
+   "container_hash": "d7442c4c45e950edecc37a38d9ea76ab78eb2fd016fb359b7cef4ffc0d411d47",
    "exit_count": 4,
    "hash": "88cf8103096b2c6bb5291bf73a2576c199092c5569ec74702b654ff9898d5380",
    "height": 19,
@@ -4057,6 +4462,7 @@
   },
   "maps/m9": {
    "blocking_count": 0,
+   "container_hash": "d479edecf2d3a46c49d5887167dffafb85bdafe64a8e9ba188dc13c55af16aff",
    "exit_count": 0,
    "hash": "992137c05af2e40ba5ae00e54626974771c948f05951d8d2fc4cff7da3ff10c9",
    "height": 25,
@@ -4067,6 +4473,7 @@
   },
   "maps/m90": {
    "blocking_count": 0,
+   "container_hash": "0dd3780c0c48d4cac761638866db53dbf744ab5dde74c2be01976667e56d09c2",
    "exit_count": 4,
    "hash": "a16520878eaedc061ad205310dd9414f3a1fcff019ede975e2e6cf52eb65956c",
    "height": 15,
@@ -4077,6 +4484,7 @@
   },
   "maps/m91": {
    "blocking_count": 0,
+   "container_hash": "ddd1a8984e82b6c8ed1ae088ce47b7915b178a43d840003881a144d83d4a24fb",
    "exit_count": 7,
    "hash": "b1624d358e46b4385362a09170a16194cb855efae9c133fca6bd38567a8a4aa5",
    "height": 30,
@@ -4087,6 +4495,7 @@
   },
   "maps/m92": {
    "blocking_count": 0,
+   "container_hash": "fca273074d56ec624e7c615bdb1bce1f171bbae903ed1c82fb0fb5ebd6e2e674",
    "exit_count": 6,
    "hash": "d31933d3bd31a1141cdd1999b3aae0ea5b11d2dc040db2762848a7f3d39d4c14",
    "height": 40,
@@ -4097,6 +4506,7 @@
   },
   "maps/m93": {
    "blocking_count": 0,
+   "container_hash": "ec58cd799796363531f3455462c1be6c10bbee2f022f4c09521c4fca35a703b8",
    "exit_count": 19,
    "hash": "b3277ae64b9f6d62850c31abd6f8f18f4fe6249948f820a51c91e5edc2e605b6",
    "height": 37,
@@ -4107,6 +4517,7 @@
   },
   "maps/m94": {
    "blocking_count": 0,
+   "container_hash": "b359aaa0b91538d4266b0f0a87b499bcd6ad3910a5cdd845ab2d4aa231b0a9a2",
    "exit_count": 6,
    "hash": "35a019d9c35609d728191bce8b3b5c7757e43dc038dd3ddb026ec272d08424fc",
    "height": 20,
@@ -4117,6 +4528,7 @@
   },
   "maps/m95": {
    "blocking_count": 0,
+   "container_hash": "7efa251fa68dc0431d99b61552720db280c435c84fc97f41865adc8b740a0a49",
    "exit_count": 4,
    "hash": "4396987a42af2f0f2e9f78ae7fe56f442e3084201a461a5687b942d74da74502",
    "height": 15,
@@ -4127,6 +4539,7 @@
   },
   "maps/m96": {
    "blocking_count": 0,
+   "container_hash": "e28f83fa98d33a88119cc11ebfc2de6924ccb109392761e95d7466865573c70c",
    "exit_count": 10,
    "hash": "1619dc7e04aa1925d879ae87dcc40d85e78b08da117c7cc31099b44fd0e84a3d",
    "height": 37,
@@ -4137,6 +4550,7 @@
   },
   "maps/m97": {
    "blocking_count": 124,
+   "container_hash": "6ba0a090c6c3d6ad0e1fab8c0e0e092fcd76948e66e6c05ece64f68944e636ce",
    "exit_count": 9,
    "hash": "445dd01b360f54c067ee7a2a74cbac625291747c8f66ed51886c1874f18a56c4",
    "height": 35,
@@ -4147,6 +4561,7 @@
   },
   "maps/m98": {
    "blocking_count": 0,
+   "container_hash": "2149e29ac3dcd464a7863d055e3aee22d833adbb227512c16cde160d2a11c8af",
    "exit_count": 4,
    "hash": "c1cefd887a51a7d89c952029bee62f0ca3f736537b65fbe5a1a6f619e0dc5849",
    "height": 45,
@@ -4157,6 +4572,7 @@
   },
   "maps/m99": {
    "blocking_count": 119,
+   "container_hash": "076c831eef675c0771d45b0204fb5ce8a11514fb76a2d024eb2fa7f8fa5fecd2",
    "exit_count": 6,
    "hash": "a37e97d0147e038638387791f10d888cbb3135b87cab0c514bec9a89cf7e3f49",
    "height": 30,

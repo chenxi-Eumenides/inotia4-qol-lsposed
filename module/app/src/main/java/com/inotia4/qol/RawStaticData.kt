@@ -363,7 +363,7 @@ object RawStaticData {
 
     /**
      * 单图 raw（QMAP1）：manifest `maps/m<id>` 命中则按 hash 取 blob；缺失时读源
-     * （`common/game_res/m<id>.dat.jpg`）算 source sha——与基线 `source_hash` 相同则
+     * （`common/game_res/m<id>.dat.jpg`）算 container sha——与基线 `container_hash` 相同则
      * 直接用基线 qmap（不解码源），否则解码、编码 QMAP1、写 `blobs/<hash>`。
      *
      * persist=false 供批量任务（MapTask）使用：只更新内存 manifest，不逐图落盘；
@@ -394,9 +394,11 @@ object RawStaticData {
                 LogFile.warn(LogDomain.HTTP, "raw map source missing: m$mapId")
                 return null
             }
-            val sourceSha = RawStaticDataIo.sha256Hex(source)
-            // 基线 source_hash 命中：直接用基线 qmap，源不解码（复用基线 blob 不复制）。
-            if (baseEntry != null && baseEntry.optString("source_hash") == sourceSha) {
+            val containerSha = RawStaticDataIo.sha256Hex(source)
+            // 基线 container_hash 命中：直接用基线 qmap，源不解码（复用基线 blob 不复制）。
+            // source_hash 是解码后 map 源，container_hash 是 assets 压缩容器；运行时先比
+            // container_hash 才能避免为未变地图反复 LZMA 解码。
+            if (baseEntry != null && baseEntry.optString("container_hash") == containerSha) {
                 val baseHash = baseEntry.optString("hash")
                 val blob = readBaseMapBlob(context, mapId, baseHash)
                 if (blob != null) {
@@ -405,7 +407,8 @@ object RawStaticData {
                         JSONObject()
                             .put("hash", baseHash)
                             .put("source", "base")
-                            .put("source_hash", sourceSha)
+                            .put("source_hash", baseEntry.optString("source_hash"))
+                            .put("container_hash", containerSha)
                             .put("width", baseEntry.optInt("width"))
                             .put("height", baseEntry.optInt("height"))
                             .put("blocking_count", baseEntry.optInt("blocking_count"))
@@ -413,14 +416,15 @@ object RawStaticData {
                     )
                     if (persist) persistActive(context)
                     return RawMap(
-                        mapId, baseHash, sourceSha, blob,
+                        mapId, baseHash, baseEntry.optString("source_hash"), blob,
                         baseEntry.optInt("width"), baseEntry.optInt("height"),
                         baseEntry.optInt("blocking_count"), baseEntry.optInt("exit_count"),
                     )
                 }
                 LogFile.warn(LogDomain.HTTP, "raw base map asset missing: m$mapId")
             }
-            val decoded = decodedSource(context, "$GAME_RES/m$mapId.dat.jpg", sourceSha) ?: return null
+            val decoded = decodedSource(context, "$GAME_RES/m$mapId.dat.jpg", containerSha) ?: return null
+            val decodedSha = RawStaticDataIo.sha256Hex(decoded)
             val parsed = MapParser.parseMapData(decoded)
             val blob = MapParser.encodeQmap(parsed)
             val hash = RawStaticDataIo.sha256Hex(blob)
@@ -430,7 +434,8 @@ object RawStaticData {
                 JSONObject()
                     .put("hash", hash)
                     .put("source", src)
-                    .put("source_hash", sourceSha)
+                    .put("source_hash", decodedSha)
+                    .put("container_hash", containerSha)
                     .put("width", parsed.width)
                     .put("height", parsed.height)
                     .put("blocking_count", parsed.blockingCount)
@@ -438,7 +443,7 @@ object RawStaticData {
             )
             if (persist) persistActive(context)
             return RawMap(
-                mapId, hash, sourceSha, blob,
+                mapId, hash, decodedSha, blob,
                 parsed.width, parsed.height, parsed.blockingCount, parsed.exits.size,
             )
         }
@@ -596,7 +601,7 @@ object RawStaticData {
 
     /**
      * 解码后的游戏资源：读源 → sha → `decoded/<source-sha>` 缓存 → native 解码。
-     * knownSha 传入调用方已算好的源 sha（如单图 base source_hash 对比场景），避免
+     * knownSha 传入调用方已算好的容器 sha（单图优先比 container_hash），避免
      * 重复摘要。失败有冷却窗口，避免解码不可用时反复读源与尝试。
      */
     fun decodedSource(context: Context, assetPath: String, knownSha: String? = null): ByteArray? {

@@ -48,6 +48,7 @@ from export_map_tiles import parse_map_tiles  # noqa: E402
 
 ROOT = SCRIPT_DIR.parents[1]
 RAW_DIR = ROOT / "apk" / "static-data" / "raw"
+CONTAINER_DIR = ROOT / "apk" / "decoded" / "original" / "assets" / "common" / "game_res"
 OUT_DIR = ROOT / "module" / "app" / "src" / "main" / "assets" / "static-raw" / "base"
 
 BASE_NAME = "original-v1.3.2"
@@ -134,6 +135,10 @@ def build_maps() -> tuple[dict, int, int]:
     for f in files:
         map_id = int(f.stem[1:].split(".")[0])
         source = f.read_bytes()
+        container_path = CONTAINER_DIR / f"m{map_id}.dat.jpg"
+        if not container_path.is_file():
+            raise ValueError(f"m{map_id}: missing source container {container_path}")
+        container = container_path.read_bytes()
         width, height, matrix, blocking_count, exits = parse_map_tiles(source)
         if len(matrix) != MATRIX_BYTES:
             raise ValueError(f"m{map_id}: matrix is {len(matrix)} bytes, expected {MATRIX_BYTES}")
@@ -169,6 +174,7 @@ def build_maps() -> tuple[dict, int, int]:
         assets[key] = {
             "hash": digest,
             "source_hash": sha256(source),
+            "container_hash": sha256(container),
             "width": width,
             "height": height,
             "blocking_count": blocking_count,
