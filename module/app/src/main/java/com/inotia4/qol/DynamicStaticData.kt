@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import com.inotia4.qol.dynamic.EventParser
 import com.inotia4.qol.dynamic.MapParser
-import org.json.JSONObject
+import com.inotia4.qol.service.info.NativeHttpQuery
 import java.io.File
 
 /**
@@ -39,6 +39,9 @@ object DynamicStaticData {
     private var mapNamesReady = false
     private var mapNamesRetryFrame = 120L
     private var mapNamesAttempts = 0
+    // deferred 票据（maps tiles/exits、events）：批任务完成后在帧内回取响应写回票据。
+    private val mapsDeferredTickets = ArrayList<Pair<Long, String>>()
+    private val eventsDeferredTickets = ArrayList<Pair<Long, String>>()
 
     fun cacheDir(context: Context): File? {
         val root = QolPaths.root(context) ?: File(context.filesDir, "qol")
@@ -86,50 +89,143 @@ object DynamicStaticData {
      */
     fun requestMaps() {
         val app = appContext ?: return
+        synchronized(lock) { requestMapsLocked(app) }
+        ensureDriver()
+    }
+
+    /**
+     * deferred 票据入口（HTTP 线程只调用本方法）：登记票据并排队分派任务；帧线程内
+     * 若投影已 ready 直接回取响应完成票据，否则挂到当前/下一次 [MapTask]，任务完成
+     * 注入 native 后在帧内统一回取。多个并发请求按 (id, path) 列表收尾，
+     * requestMapsLocked 的 queued/injected 判重保证不重复生成。
+     */
+    fun requestMapsForTicket(path: String): Long {
+        val id = StaticDataTicketStore.register()
         synchronized(lock) {
-            if (mapsQueued || mapsInjected) return
-            val cache = cacheDir(app) ?: return
-            val tiles = File(cache, "maps/tiles.json")
-            val exits = File(cache, "maps/exits.json")
-            if (tiles.isFile && exits.isFile) {
-                val expected = RawStaticData.currentVariantId(app)
-                if (expected != null && readMarker(cache, MAPS_VARIANT) == expected) {
-                    if (injectCachedMaps(tiles, exits)) {
-                        mapsInjected = true
-                        return
-                    }
-                }
-                File(cache, "maps").deleteRecursively()
-            } else if (tiles.exists() || exits.exists()) {
-                // 只有半套产物时不能留下旧 ready 文件，否则 API 会跳过 pending。
-                File(cache, "maps").deleteRecursively()
-            }
-            mapsQueued = true
-            queue.addLast(MapTask(app))
+            queue.addLast(TicketTask(id) { dispatchMapsTicket(id, path) })
         }
         ensureDriver()
+        return id
+    }
+
+    /** 同 [requestMapsForTicket]，事件投影（reverse/events.json）。 */
+    fun requestEventsForTicket(path: String): Long {
+        val id = StaticDataTicketStore.register()
+        synchronized(lock) {
+            queue.addLast(TicketTask(id) { dispatchEventsTicket(id, path) })
+        }
+        ensureDriver()
+        return id
+    }
+
+    /** 帧线程：投影 ready 则直接回取响应；否则挂 deferred 并触发批任务，返回 null 挂起票据。 */
+    private fun dispatchMapsTicket(id: Long, path: String): String? {
+        val app = appContext ?: throw IllegalStateException("module context not attached")
+        if (isPathReady("maps/tiles.json")) return NativeHttpQuery.get(path)
+        synchronized(lock) {
+            mapsDeferredTickets.add(id to path)
+            requestMapsLocked(app)
+            if (mapsInjected && isPathReadyLocked(app, "maps/tiles.json")) {
+                mapsDeferredTickets.remove(id to path)
+                return NativeHttpQuery.get(path)
+            }
+        }
+        return null
+    }
+
+    private fun dispatchEventsTicket(id: Long, path: String): String? {
+        val app = appContext ?: throw IllegalStateException("module context not attached")
+        if (isPathReady("reverse/events.json")) return NativeHttpQuery.get(path)
+        synchronized(lock) {
+            eventsDeferredTickets.add(id to path)
+            requestEventsLocked(app)
+            if (eventsInjected && isPathReadyLocked(app, "reverse/events.json")) {
+                eventsDeferredTickets.remove(id to path)
+                return NativeHttpQuery.get(path)
+            }
+        }
+        return null
+    }
+
+    /**
+     * 批任务完成后帧内回取 deferred 响应；events 直接登记已落盘文件，由 HTTP 轮询时
+     * 读取，避免 6MB 结果在游戏帧内拷贝/拼装；maps 单图响应较小，仍走 native query。
+     */
+    private fun completeDeferredTickets(context: Context, list: List<Pair<Long, String>>) {
+        for ((id, path) in list) {
+            try {
+                if (path == "/api/system/tables/story-events") {
+                    val file = File(cacheDir(context) ?: throw IllegalStateException("cache unavailable"), "reverse/events.json")
+                    if (!file.isFile) throw IllegalStateException("events cache unavailable")
+                    StaticDataTicketStore.completeFile(id, file)
+                } else {
+                    StaticDataTicketStore.complete(id, NativeHttpQuery.get(path))
+                }
+            } catch (t: Throwable) {
+                LogFile.warn(LogDomain.HTTP, "deferred static-data ticket $id failed: $path")
+                StaticDataTicketStore.fail(id, t.message?.takeIf { it.isNotEmpty() } ?: "batch result unavailable")
+            }
+        }
+    }
+
+    private fun failDeferredTickets(list: List<Pair<Long, String>>, message: String) {
+        for ((id, _) in list) StaticDataTicketStore.fail(id, message)
+    }
+
+    private fun requestMapsLocked(app: Context) {
+        if (mapsQueued || mapsInjected) return
+        val cache = cacheDir(app) ?: return
+        val tiles = File(cache, "maps/tiles.json")
+        val exits = File(cache, "maps/exits.json")
+        if (tiles.isFile && exits.isFile) {
+            val expected = RawStaticData.currentVariantId(app)
+            if (expected != null && readMarker(cache, MAPS_VARIANT) == expected) {
+                if (injectCachedMaps(tiles, exits)) {
+                    mapsInjected = true
+                    return
+                }
+            }
+            File(cache, "maps").deleteRecursively()
+        } else if (tiles.exists() || exits.exists()) {
+            // 只有半套产物时不能留下旧 ready 文件，否则 API 会跳过 pending。
+            File(cache, "maps").deleteRecursively()
+        }
+        mapsQueued = true
+        queue.addLast(MapTask(app))
     }
 
     /** API/读取方触发批量投影：事件数据集。进程重启/变体切换语义同 [requestMaps]。 */
     fun requestEvents() {
         val app = appContext ?: return
-        synchronized(lock) {
-            if (eventsQueued || eventsInjected) return
-            val cache = cacheDir(app) ?: return
-            val file = File(cache, "reverse/events.json")
-            if (file.isFile) {
-                val expected = RawStaticData.currentVariantId(app)
-                if (expected != null && readMarker(cache, EVENTS_VARIANT) == expected) {
-                    if (injectCachedEvents(file)) {
-                        eventsInjected = true
-                        return
-                    }
+        synchronized(lock) { requestEventsLocked(app) }
+        ensureDriver()
+    }
+
+    private fun requestEventsLocked(app: Context) {
+        if (eventsQueued || eventsInjected) return
+        val cache = cacheDir(app) ?: return
+        val file = File(cache, "reverse/events.json")
+        if (file.isFile) {
+            val expected = RawStaticData.currentVariantId(app)
+            if (expected != null && readMarker(cache, EVENTS_VARIANT) == expected) {
+                if (injectCachedEvents(file)) {
+                    eventsInjected = true
+                    return
                 }
-                File(cache, "reverse").deleteRecursively()
             }
-            eventsQueued = true
-            queue.addLast(EventTask(app))
+            File(cache, "reverse").deleteRecursively()
         }
+        eventsQueued = true
+        queue.addLast(EventTask(app))
+    }
+
+    /**
+     * 把票据 action 投递到现有帧队列（复用 [onGameFrame]/`infra::scheduler`，不新建
+     * 线程或定时器）。action 在游戏主线程执行，返回结果 JSON 则票据 done；返回 null
+     * 表示 deferred（票据由批任务收尾）；抛异常则票据 failed。
+     */
+    fun enqueueTicket(id: Long, action: () -> String) {
+        synchronized(lock) { queue.addLast(TicketTask(id, action)) }
         ensureDriver()
     }
 
@@ -192,6 +288,10 @@ object DynamicStaticData {
     /** 批量投影产物是否完整且属于当前变体，供 API 首请求返回 pending 而非旧数据。 */
     fun isPathReady(path: String): Boolean {
         val app = appContext ?: return false
+        return isPathReadyLocked(app, path)
+    }
+
+    private fun isPathReadyLocked(app: Context, path: String): Boolean {
         if (cacheFile(app, path) == null) return false
         if (path.startsWith("maps/")) {
             val cache = cacheDir(app) ?: return false
@@ -245,8 +345,17 @@ object DynamicStaticData {
                 LogFile.error(LogDomain.HTTP, "dynamic frame task ${task.javaClass.simpleName} failed", t)
                 synchronized(lock) {
                     when (task) {
-                        is MapTask -> mapsQueued = false
-                        is EventTask -> eventsQueued = false
+                        is MapTask -> {
+                            mapsQueued = false
+                            // 批任务失败：挂起的 deferred 票据转 failed，避免永久 pending。
+                            failDeferredTickets(mapsDeferredTickets.toList(), "maps projection failed")
+                            mapsDeferredTickets.clear()
+                        }
+                        is EventTask -> {
+                            eventsQueued = false
+                            failDeferredTickets(eventsDeferredTickets.toList(), "events projection failed")
+                            eventsDeferredTickets.clear()
+                        }
                     }
                 }
                 true
@@ -260,6 +369,8 @@ object DynamicStaticData {
             // （StaticData 消费方经 read → requestMaps 反向持锁），invalidate 在锁外执行。
             var completedMaps = false
             var completedEvents = false
+            var deferredMaps: List<Pair<Long, String>>? = null
+            var deferredEvents: List<Pair<Long, String>>? = null
             synchronized(lock) {
                 active = null
                 if (task is MapTask) {
@@ -267,12 +378,27 @@ object DynamicStaticData {
                     mapsQueued = false
                     mapsInjected = true
                     queue.addLast(ConsumerTask("map_names") { ModuleRuntimeBootstrap.refreshMapNames() })
+                    if (mapsDeferredTickets.isNotEmpty()) {
+                        deferredMaps = mapsDeferredTickets.toList()
+                        mapsDeferredTickets.clear()
+                    }
                 }
                 if (task is EventTask) {
                     completedEvents = true
                     eventsQueued = false
                     eventsInjected = true
+                    if (eventsDeferredTickets.isNotEmpty()) {
+                        deferredEvents = eventsDeferredTickets.toList()
+                        eventsDeferredTickets.clear()
+                    }
                 }
+            }
+            // deferred 票据回取放下一帧 ConsumerTask，不占用本帧预算（events 6MB 响应拷贝）。
+            deferredMaps?.let {
+                if (it.isNotEmpty()) queue.addLast(ConsumerTask("maps_tickets") { completeDeferredTickets(app, it) })
+            }
+            deferredEvents?.let {
+                if (it.isNotEmpty()) queue.addLast(ConsumerTask("events_tickets") { completeDeferredTickets(app, it) })
             }
             if (completedMaps || completedEvents) StaticData.invalidate()
         }
@@ -320,6 +446,28 @@ object DynamicStaticData {
             }
             val elapsed = SystemClock.uptimeMillis() - started
             if (elapsed > 30) LogFile.warn(LogDomain.HTTP, "dynamic consumer $label took ${elapsed}ms")
+            return true
+        }
+    }
+
+    /**
+     * HTTP 提交的票据任务：[id] 由 StaticDataTicketStore 分配，[action] 只在游戏主线程
+     * 帧内执行。返回结果 JSON → 票据 done；返回 null → deferred（批任务收尾）；
+     * 抛异常 → 票据 failed。无法拆分的 action 允许单步完成，仍受本帧 deadline 约束。
+     */
+    private class TicketTask(
+        private val id: Long,
+        private val action: () -> String?,
+    ) : StepTask {
+        override fun step(deadline: Long): Boolean {
+            val result = try {
+                action()
+            } catch (t: Throwable) {
+                LogFile.error(LogDomain.HTTP, "dynamic ticket $id action failed", t)
+                StaticDataTicketStore.fail(id, t.message?.takeIf { it.isNotEmpty() } ?: "ticket action failed")
+                return true
+            }
+            if (result != null) StaticDataTicketStore.complete(id, result)
             return true
         }
     }

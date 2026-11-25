@@ -1592,7 +1592,7 @@ UI 状态查询不再返回 `DialogContent` 对象；统一从 `GET /api/ui/stat
 
 > 静态知识库：游戏静态表 + 多语言文本（text）+ 剧情事件（story-events）统一作为 table 查询。
 >
-> 本节六条路由 owner 为 `core.data`。启动时 Kotlin 只读取并分批传输 `manifest.json`、`tables/*.json`、`reverse/events.json`、`text/*.json`、`maps/*.json` 原始资产字节；每文件上限 16 MiB、总量上限 32 MiB。native 插件负责解析、缓存、查询和 JSON 组装，资产尚未装载时返回 503 `not ready`，所需资产缺失或需要解析的 JSON 无效时返回 404 `not found`。成功响应体保持迁移前不变。
+> v0.8 起静态数据改为 raw 基线与按需投影：HTTP 读取端点（单表、text、maps/list、maps/{id}、tiles、exits、story-events）在 HTTP 线程只登记票据并立即返回 `{"ok":true,"ticket":N}`；生成、native 注入和结果回取由游戏主线程帧任务执行，客户端通过 `GET /api/system/tickets/{id}` 的 `result` 取得原响应 JSON。`GET /api/system/tables` 列表仍同步返回。票据指向的静态数据不按 16 KiB 截断。
 
 #### 静态表列表
 

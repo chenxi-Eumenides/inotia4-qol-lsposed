@@ -92,7 +92,16 @@ qol/static-data/raw/
 
 ## 读取语义
 
-### 单张表
+### 单张表（HTTP 票据）
+
+```
+GET /api/system/tables/NAME
+  -> {"ok":true,"ticket":N}（HTTP 线程只登记，不解析）
+  -> 游戏帧 TicketTask: RawStaticData.tableJson / 缓存 + native 注入
+  -> GET /api/system/tickets/N -> state=done, result=表 JSON
+```
+
+内部 Kotlin 读取（`StaticData.read`，游戏主线程）仍可直接生成：
 
 ```
 StaticData.read("tables/NAME.json")
@@ -154,7 +163,7 @@ exit_count * { u8 x, u8 y, u8 target_x, u8 target_y, u8 target_map_id }
 ## 组件边界
 
 - `RawStaticData`：raw manifest/blob/JSON 投影、直接表/文本读取、变体懒建。
-- `DynamicStaticData`：只保留帧驱动与批量任务（maps/events），不再处理单表。
+- `DynamicStaticData`：帧驱动、票据任务与批量任务（maps/events）；HTTP 单表通过 `StaticDataTicketStore` 投递到帧队列。
 - `StaticData`：读取入口，优先 `RawStaticData`，最后才回退内置 JSON。
 - `CoreDataAssets`：只初始化 native catalog（begin 0/0 + finish），导入 `manifest.json`；不再全量导入。
 - 运行时 `static-data/raw/.schema` 做一次性升级迁移；旧 maps/events 缓存带 `.variant` 标记，
@@ -163,7 +172,7 @@ exit_count * { u8 x, u8 y, u8 target_x, u8 target_y, u8 target_map_id }
   缓存 maps 且变体一致时 `restoreCachedMaps` 在 native catalog 初始化后恢复 tiles/exits，
   不等待 HTTP 首次请求。
 - `DataController`：表/文本直接读；maps/events 保留 pending。
-- `ModuleRuntimeBootstrap`：调用 `RawStaticData.start`，不再启动时解析表。
+- `ModuleRuntimeBootstrap`：调用 `RawStaticData.start`；启动期只尝试 MAPINFOBASE（map names 回退/重试），不解析全量表。
 
 ## 删除/迁移
 
@@ -176,8 +185,8 @@ exit_count * { u8 x, u8 y, u8 target_x, u8 target_y, u8 target_map_id }
 
 ## 验收
 
-- 冷启动无表解析；仅 native catalog 初始化。
-- 单表 API 首次直接返回完整 JSON，无 `pending`。
+- 冷启动不解析全量表；仅 native catalog 初始化 + MAPINFOBASE 例外（失败回退内置 JSON）。
+- 单表 HTTP 立即返回 ticket；票据 done 后 result 为完整 JSON，不再使用 HTTP pending 语义。
 - 变体相同表/地图/文本复用基线，不写新 blob。
 - 变体变化表只生成新 blob，不重写其他资源。
 - maps/events 仍可批量生成，首请求 pending。

@@ -1,6 +1,7 @@
 package com.inotia4.qol.api.controller
 
 import com.inotia4.qol.NativeBridge
+import com.inotia4.qol.StaticDataTicketStore
 import com.inotia4.qol.service.ApiServices
 import com.inotia4.qol.util.ControllerGuard
 import com.inotia4.qol.util.withNativeRouteLease
@@ -30,7 +31,12 @@ class SystemFeatureController {
 
     @GetMapping("/api/system/tickets/{id}")
     fun ticket(@PathVariable("id") id: Long, request: HttpRequest): String =
-        withNativeRouteLease(request) { ControllerGuard.guard { ApiServices.info.ticketStateJson(id) } }
+        withNativeRouteLease(request) {
+            ControllerGuard.guard {
+                // 静态数据票据（Kotlin 帧队列）优先；未命中回退 native 命令票据表。
+                StaticDataTicketStore.stateJson(id) ?: ApiServices.info.ticketStateJson(id)
+            }
+        }
 
     @GetMapping("/api/system/routes")
     fun routes(request: HttpRequest): String =
