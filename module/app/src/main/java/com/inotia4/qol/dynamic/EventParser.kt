@@ -1,5 +1,6 @@
 package com.inotia4.qol.dynamic
 
+import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -653,5 +654,215 @@ object EventParser {
             out.put(key, counts.getValue(key))
         }
         return out
+    }
+
+    /**
+     * 主线程分帧事件构建器。
+     *
+     * 每次 [step] 最多构建一个事件；表/flag/choice/npc/monster/eventdata 初始化各占一个
+     * 初始化阶段，避免单帧集中做大量工作。调用方用 deadline 控制预算。
+     */
+    class Session private constructor(
+        private val gameDat: ByteArray,
+        private val eventData: ByteArray,
+        private val textRecords: List<String>,
+    ) {
+        private enum class Stage {
+            SETUP_TABLES, SETUP_FLAGS, SETUP_CHOICE, SETUP_NPC, SETUP_MONSTER,
+            SETUP_EVENTDATA, EVENTS, FINAL, DONE,
+        }
+
+        private var stage = Stage.SETUP_TABLES
+        private var tables: Array<ByteArray> = emptyArray()
+        private var flagMap: Map<Int, Int> = emptyMap()
+        private var evtInfo: ParsedTable? = null
+        private var evtCond: ParsedTable? = null
+        private var choiceLookup: Map<Int, JSONObject> = emptyMap()
+        private var npcNameMap: Map<Int, JSONObject> = emptyMap()
+        private var monsterNameMap: Map<Int, JSONObject> = emptyMap()
+        private var dataCount = 0
+        private var dataSize = 0
+        private var dataBody = ByteArray(0)
+        private var eventRecords: List<Pair<Int, ByteArray>> = emptyList()
+        private var eventPos = 0
+        private val opcodeCounts = HashMap<Int, Int>()
+        private val verifiedKindCounts = HashMap<String, Int>()
+        private var eventsWithCommands = 0
+        private val eventsJson = StringBuilder(6 * 1024 * 1024)
+        private var finalJson: String? = null
+
+        fun step(deadline: Long): Boolean {
+            when (stage) {
+                Stage.SETUP_TABLES -> {
+                    tables = EventParser.parseExcelTables(gameDat)
+                    stage = Stage.SETUP_FLAGS
+                    return false
+                }
+                Stage.SETUP_FLAGS -> {
+                    flagMap = EventParser.buildEventCommandFlagMap(tables)
+                    stage = Stage.SETUP_CHOICE
+                    return false
+                }
+                Stage.SETUP_CHOICE -> {
+                    choiceLookup = EventParser.buildChoiceLookup(tables, textRecords)
+                    stage = Stage.SETUP_NPC
+                    return false
+                }
+                Stage.SETUP_NPC -> {
+                    npcNameMap = EventParser.buildNpcNameMap(tables, textRecords)
+                    stage = Stage.SETUP_MONSTER
+                    return false
+                }
+                Stage.SETUP_MONSTER -> {
+                    monsterNameMap = EventParser.buildMonsterNameMap(tables, textRecords)
+                    stage = Stage.SETUP_EVENTDATA
+                    return false
+                }
+                Stage.SETUP_EVENTDATA -> {
+                    evtInfo = EventParser.getGameTable(tables, 59, "EVTINFOBASE")
+                    evtCond = EventParser.getGameTable(tables, 60, "EVTCONDBASE")
+                    if (eventData.size < 6) {
+                        throw IllegalArgumentException("eventdata blob is too small")
+                    }
+                    dataCount = EventParser.readU32(eventData, 0)
+                        .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    dataSize = EventParser.readU16(eventData, 4)
+                    if (dataSize != 10) {
+                        throw IllegalArgumentException("unexpected eventdata record size: $dataSize")
+                    }
+                    dataBody = eventData.copyOfRange(6, eventData.size)
+                    eventRecords = EventParser.iterRecordSlices(
+                        evtInfo!!.recordCount, evtInfo!!.recordSize, evtInfo!!.body,
+                    )
+                    stage = Stage.EVENTS
+                    return false
+                }
+                Stage.EVENTS -> {
+                    while (eventPos < eventRecords.size &&
+                        SystemClock.uptimeMillis() < deadline
+                    ) {
+                        val (eventIndex, eventRecord) = eventRecords[eventPos++]
+                        val event = buildEventObject(eventIndex, eventRecord)
+                        if (eventsJson.isNotEmpty()) eventsJson.append(',')
+                        eventsJson.append(event.toString())
+                    }
+                    if (eventPos >= eventRecords.size) stage = Stage.FINAL else return false
+                }
+                Stage.FINAL -> {
+                    finalJson = buildPayload()
+                    stage = Stage.DONE
+                    return true
+                }
+                Stage.DONE -> return true
+            }
+            return false
+        }
+
+        fun result(): String = finalJson ?: throw IllegalStateException("event session not finished")
+
+        private fun buildEventObject(eventIndex: Int, eventRecord: ByteArray): JSONObject {
+            val conditionStart = EventParser.readU16(eventRecord, 0)
+            val conditionCountValue = EventParser.readU8(eventRecord, 2)
+            val dataStart = EventParser.readU16(eventRecord, 3)
+            val commandCount = EventParser.readU16(eventRecord, 5)
+            val flags = EventParser.readU8(eventRecord, 7)
+            val info = evtInfo!!
+            val cond = evtCond!!
+
+            val conditions = JSONArray()
+            val actualConditionCount =
+                minOf(conditionCountValue, maxOf(0, cond.recordCount - conditionStart))
+            for (localIndex in 0 until actualConditionCount) {
+                val conditionId = conditionStart + localIndex
+                val record = EventParser.getRecordSlice(cond.body, cond.recordSize, conditionId)
+                    ?: break
+                val condition = EventParser.decodeConditionRecord(conditionId, record)
+                condition.put("event_index", eventIndex)
+                condition.put("event_local_index", localIndex)
+                conditions.put(condition)
+            }
+
+            val commands = JSONArray()
+            val actualCommandCount = minOf(commandCount, maxOf(0, dataCount - dataStart))
+            for (sequence in 0 until actualCommandCount) {
+                val commandIndex = dataStart + sequence
+                val record = EventParser.getRecordSlice(dataBody, dataSize, commandIndex) ?: break
+                val opcode = EventParser.readU8(record, 0)
+                val arg0 = EventParser.readU8(record, 1)
+                val arg1 = EventParser.readU16(record, 2)
+                val param = EventParser.readU32(record, 4)
+                val textId = EventParser.readU16(record, 8)
+                val text = EventParser.getText(textRecords, textId)
+                val verifiedKind = EventParser.EVENT_OPCODE_KINDS[opcode]
+
+                val command = JSONObject()
+                command.put("sequence", sequence)
+                command.put("command_index", commandIndex)
+                command.put("opcode", opcode)
+                EventParser.putNullable(command, "cmd_flags", flagMap[opcode])
+                command.put("arg0", arg0)
+                command.put("arg1", arg1)
+                command.put("param", param)
+                command.put("text_id", textId)
+                command.put("text", text)
+                command.put("plain_text", if (text.isNotEmpty()) EventParser.stripTextMarkup(text) else "")
+                EventParser.putNullable(command, "verified_kind", verifiedKind)
+                if (opcode == 2) {
+                    command.put(
+                        "speaker",
+                        EventParser.resolveEventSpeaker(arg0, arg1, npcNameMap, monsterNameMap),
+                    )
+                }
+                if (opcode == 52) {
+                    command.put("choice_id", arg0)
+                    EventParser.putNullable(command, "choice", choiceLookup[arg0])
+                }
+                commands.put(command)
+                opcodeCounts.merge(opcode, 1, Int::plus)
+                if (verifiedKind != null) verifiedKindCounts.merge(verifiedKind, 1, Int::plus)
+            }
+            if (commands.length() > 0) eventsWithCommands++
+
+            return JSONObject()
+                .put("event_index", eventIndex)
+                .put("condition_start", conditionStart)
+                .put("condition_count", conditionCountValue)
+                .put("data_start", dataStart)
+                .put("command_count", commandCount)
+                .put("flags", flags)
+                .put("conditions", conditions)
+                .put("commands", commands)
+                .put("preview_text", EventParser.eventPreviewText(commands))
+        }
+
+        private fun buildPayload(): String {
+            val info = evtInfo!!
+            val cond = evtCond!!
+            val sb = StringBuilder(eventsJson.length + 512)
+            sb.append("{\"description\":\"Reverse-engineered event metadata, conditions, and command streams\",")
+            sb.append("\"language\":\"zh-Hans\",")
+            sb.append("\"source_files\":[\"game.dat.jpg\",\"eventdata.dat.jpg\",\"memorytext_zhhans.dat.jpg\"],")
+            sb.append("\"event_table_count\":").append(info.recordCount).append(',')
+            sb.append("\"event_record_size\":").append(info.recordSize).append(',')
+            sb.append("\"condition_record_count\":").append(cond.recordCount).append(',')
+            sb.append("\"condition_record_size\":").append(cond.recordSize).append(',')
+            sb.append("\"eventdata_record_count\":").append(dataCount).append(',')
+            sb.append("\"eventdata_record_size\":").append(dataSize).append(',')
+            sb.append("\"opcode_counts\":")
+                .append(EventParser.intCountsToJsonObject(opcodeCounts)).append(',')
+            sb.append("\"verified_kind_counts\":")
+                .append(EventParser.stringCountsToJsonObject(verifiedKindCounts)).append(',')
+            sb.append("\"events_with_commands\":").append(eventsWithCommands).append(',')
+            sb.append("\"events\":[").append(eventsJson).append("]}")
+            return sb.toString()
+        }
+
+        companion object {
+            fun create(
+                gameDat: ByteArray,
+                eventData: ByteArray,
+                textRecords: List<String>,
+            ): Session = Session(gameDat, eventData, textRecords)
+        }
     }
 }

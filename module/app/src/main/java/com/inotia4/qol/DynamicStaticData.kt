@@ -1,6 +1,7 @@
 package com.inotia4.qol
 
 import android.content.Context
+import android.os.SystemClock
 import com.inotia4.qol.dynamic.EventParser
 import com.inotia4.qol.dynamic.MapParser
 import org.json.JSONArray
@@ -9,59 +10,44 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * 运行时静态数据生成器：从游戏 APK 的 `assets/common/game_res/` 下 `*.dat.jpg` 解析
- * 表/文本，按现有 `static-data/` JSON 结构写入 qol 缓存目录。读取方（StaticData、
- * CoreDataAssets、native core.data）只换来源，不改变 schema。
+ * 运行时静态数据生成器。
  *
- * 解析失败时返回 false / null，调用方回退到 APK 内置 static-data。
+ * 调度：复用 host/infra 已有的帧调度器（`infra::scheduler` 的 logic-pre 点位），
+ * 由 native 每帧回调 [onGameFrame]；不创建线程、不使用 sleep/Handler/Executor。
+ *
+ * 解析：全部在游戏 logic 线程分帧分页执行，单帧预算 [FRAME_BUDGET_MS]；
+ * 表记录、文本记录、地图、事件都按块推进，避免一帧长时间占用。
+ *
+ * 读取方仍使用 `static-data/` JSON schema；生成完成一个文件后用
+ * `nativeCoreDataSetAsset` 单条注入 native core.data，不做全量重导入。
  */
 object DynamicStaticData {
     private const val ROOT = "static-data"
     private const val READY = ".ready"
+    private const val MAP_READY = ".ready-maps"
+    private const val EVENT_READY = ".ready-events"
     private const val GAME_RES = "common/game_res"
     private const val GAME_DAT = "game.dat.jpg"
     private const val TEXT_ZH = "memorytext_zhhans.dat.jpg"
     private const val TEXT_EN = "memorytext_en.dat.jpg"
-    private const val MAP_ASSET_DIR = "common/game_res"
-    private const val MAP_READY = ".ready-maps"
-    private const val EVENT_READY = ".ready-events"
     private const val EVENT_DATA = "eventdata.dat.jpg"
-    private const val MAX_BLOB = 64 * 1024 * 1024
+    private const val MAP_ASSET_DIR = "common/game_res"
+    private const val FRAME_BUDGET_MS = 25L
+    private const val TABLE_RECORDS_PER_STEP = 8
+    private const val TEXT_RECORDS_PER_STEP = 100
+    private const val MAPS_PER_STEP = 4
 
-    private val MAP_FILE = Regex("""^m\d+\.dat\.jpg$""")
-
-    // 与 scripts/data/package_assets.py 的 INCLUDE_TABLES 保持一致（QUESTS 由关系导出另行生成）。
     private val TABLE_INDEX = linkedMapOf(
-        "CHARCLASSBASE" to 0,
-        "ATTRINITBASE" to 4,
-        "MAXLEVELBASE" to 82,
-        "ITEMDATABASE" to 13,
-        "ITEMCLASSBASE" to 14,
-        "ITEMSTATICBASE" to 20,
-        "ITEMDESCBASE" to 88,
-        "ITEMRARITYGRADEBASE" to 17,
-        "ITEMGRADEBASE" to 18,
-        "ITEMENCHANTBASE" to 19,
-        "ITEMSTATICOPTBASE" to 24,
-        "SKILLDESCBASE" to 34,
-        "SKILLTRAINBASE" to 36,
-        "SKILLTRAINPOINTBASE" to 35,
-        "MERCENARYINFOBASE" to 91,
-        "MERCENARYSKILLBASE" to 92,
-        "MERCENARYGROUPSKILLBASE" to 93,
-        "MAPINFOBASE" to 58,
-        "MAPFEATUREINFOBASE" to 56,
-        "PORTALINFOBASE" to 87,
-        "MONDATABASE" to 47,
-        "MONSKILLBASE" to 46,
-        "MONSTERDROPBASE" to 75,
-        "MONAIINFOBASE" to 48,
-        "QUESTINFOBASE" to 65,
-        "QUESTGROUPBASE" to 64,
-        "QUESTREWARDBASE" to 70,
-        "NPCINFOBASE" to 51,
-        "NPCDESCBASE" to 53,
-        "ITEMOPTINFOBASE" to 23,
+        "CHARCLASSBASE" to 0, "ATTRINITBASE" to 4, "MAXLEVELBASE" to 82,
+        "ITEMDATABASE" to 13, "ITEMCLASSBASE" to 14, "ITEMSTATICBASE" to 20,
+        "ITEMDESCBASE" to 88, "ITEMRARITYGRADEBASE" to 17, "ITEMGRADEBASE" to 18,
+        "ITEMENCHANTBASE" to 19, "ITEMSTATICOPTBASE" to 24, "SKILLDESCBASE" to 34,
+        "SKILLTRAINBASE" to 36, "SKILLTRAINPOINTBASE" to 35, "MERCENARYINFOBASE" to 91,
+        "MERCENARYSKILLBASE" to 92, "MERCENARYGROUPSKILLBASE" to 93, "MAPINFOBASE" to 58,
+        "MAPFEATUREINFOBASE" to 56, "PORTALINFOBASE" to 87, "MONDATABASE" to 47,
+        "MONSKILLBASE" to 46, "MONSTERDROPBASE" to 75, "MONAIINFOBASE" to 48,
+        "QUESTINFOBASE" to 65, "QUESTGROUPBASE" to 64, "QUESTREWARDBASE" to 70,
+        "NPCINFOBASE" to 51, "NPCDESCBASE" to 53, "ITEMOPTINFOBASE" to 23,
     )
 
     private val TEXT_ID_FIELDS = mapOf(
@@ -77,23 +63,47 @@ object DynamicStaticData {
         "ITEMDESCBASE" to intArrayOf(2),
     )
 
+    private val MAP_FILE = Regex("""^m\d+\.dat\.jpg$""")
     private val hex = "0123456789abcdef".toCharArray()
+
+    /** 启动期必需表：物品/角色/等级/地图名。其余表按首访问懒解析。 */
+    private val HOT_TABLES = listOf(
+        "CHARCLASSBASE", "ATTRINITBASE", "MAXLEVELBASE",
+        "ITEMDATABASE", "ITEMCLASSBASE", "ITEMSTATICBASE", "ITEMRARITYGRADEBASE",
+        "ITEMGRADEBASE", "ITEMENCHANTBASE", "ITEMSTATICOPTBASE", "MAPINFOBASE",
+    )
+
+    private val LAZY_GROUPS = linkedMapOf(
+        "item_desc" to listOf("ITEMDESCBASE", "ITEMOPTINFOBASE"),
+        "skill" to listOf("SKILLDESCBASE", "SKILLTRAINBASE", "SKILLTRAINPOINTBASE"),
+        "merc" to listOf("MERCENARYINFOBASE", "MERCENARYSKILLBASE", "MERCENARYGROUPSKILLBASE"),
+        "quest" to listOf("QUESTINFOBASE", "QUESTGROUPBASE", "QUESTREWARDBASE"),
+        "npc" to listOf("NPCINFOBASE", "NPCDESCBASE"),
+        "monster" to listOf("MONDATABASE", "MONSKILLBASE", "MONSTERDROPBASE", "MONAIINFOBASE"),
+        "map_detail" to listOf("MAPFEATUREINFOBASE", "PORTALINFOBASE"),
+    )
+
+    private val TABLE_GROUP = HashMap<String, String>().apply {
+        for ((group, names) in LAZY_GROUPS) for (name in names) put(name, group)
+    }
+
+    @Volatile private var baseReady = false
+    @Volatile private var cachedGameBlob: ByteArray? = null
+    @Volatile private var cachedText: List<String>? = null
+    private val pendingLazyGroups = LinkedHashSet<String>()
+
+    @Volatile private var appContext: Context? = null
+    @Volatile private var driverActive = false
+    private val lock = Any()
+    private val queue = ArrayDeque<StepTask>()
+    private var active: StepTask? = null
+    private var mapsQueued = false
+    private var eventsQueued = false
 
     fun cacheDir(context: Context): File? {
         val root = QolPaths.root(context) ?: File(context.filesDir, "qol")
         val dir = File(root, ROOT)
         return if (dir.isDirectory || dir.mkdirs() || dir.isDirectory) dir else null
-    }
-
-    fun read(context: Context?, path: String): String? {
-        if (context == null) return null
-        val file = cacheDir(context)?.let { File(it, path) }
-        return try {
-            if (file != null && file.isFile) file.readText(Charsets.UTF_8) else null
-        } catch (t: Throwable) {
-            LogFile.warn(LogDomain.HTTP, "dynamic static-data read failed: $path")
-            null
-        }
     }
 
     fun cacheFile(context: Context, path: String): File? {
@@ -102,201 +112,600 @@ object DynamicStaticData {
         return if (file.isFile) file else null
     }
 
-    /** 启动期生成 tables + text；失败返回 false，调用方回退内置资产。 */
-    @Synchronized
-    fun ensureBase(context: Context): Boolean {        val cache = cacheDir(context)
-        if (cache == null) {
-            LogFile.warn(LogDomain.HTTP, "dynamic static-data: cache dir unavailable")
-            return false
+    fun read(context: Context?, path: String): String? {
+        if (context == null) return null
+        val file = cacheFile(context, path) ?: run {
+            requestForPath(context, path)
+            return null
         }
-        val gameDat = readAsset(context, "$GAME_RES/$GAME_DAT")
-        val zh = readAsset(context, "$GAME_RES/$TEXT_ZH")
-        val en = readAsset(context, "$GAME_RES/$TEXT_EN")
-        LogFile.info(
-            LogDomain.HTTP,
-            "dynamic static-data source: game=${gameDat?.size ?: -1} zh=${zh?.size ?: -1} en=${en?.size ?: -1}",
-        )
-        if (gameDat == null || zh == null) return false
-        val signature = signature(gameDat, zh, en)
-        if (cache.let { File(it, READY).takeIf { f -> f.isFile }?.readText() } == signature) {
+        return try {
+            file.readText(Charsets.UTF_8)
+        } catch (t: Throwable) {
+            LogFile.warn(LogDomain.HTTP, "dynamic static-data read failed: $path")
+            null
+        }
+    }
+
+    /** API/读取方触发懒解析：地图。 */
+    fun requestMaps() {
+        val app = appContext ?: return
+        synchronized(lock) { requestForPathLocked(app, "maps/tiles.json") }
+        ensureDriver()
+    }
+
+    /** API/读取方触发懒解析：事件数据集。 */
+    fun requestEvents() {
+        val app = appContext ?: return
+        synchronized(lock) { requestForPathLocked(app, "reverse/events.json") }
+        ensureDriver()
+    }
+
+    /** API/读取方触发懒解析：单张表所属分组。 */
+    fun requestTable(name: String) {
+        val app = appContext ?: return
+        synchronized(lock) { requestForPathLocked(app, "tables/${name.uppercase()}.json") }
+        ensureDriver()
+    }
+
+    /** 懒解析结果是否已落盘，供 API 首请求返回 pending 而非旧数据。 */
+    fun isPathReady(path: String): Boolean {
+        val app = appContext ?: return false
+        return cacheFile(app, path) != null
+    }
+
+    /** 启动帧驱动；只排队，不做任何解析。 */
+    fun start(context: Context) {
+        val app = context.applicationContext ?: context
+        synchronized(lock) {
+            appContext = app
+            if (queue.none { it is BaseTask } && active !is BaseTask) {
+                queue.addLast(BaseTask(app))
+            }
+        }
+        ensureDriver()
+    }
+
+    /** native 帧调度器回调；只在本帧预算内推进一个任务。 */
+    @JvmStatic
+    fun onGameFrame(frame: Long) {
+        val app = appContext ?: return
+        val deadline = SystemClock.uptimeMillis() + FRAME_BUDGET_MS
+        while (SystemClock.uptimeMillis() < deadline) {
+            val task = synchronized(lock) {
+                active ?: queue.removeFirstOrNull()?.also { active = it }
+            } ?: return
+            val started = SystemClock.uptimeMillis()
+            val done = try {
+                task.step(deadline)
+            } catch (t: Throwable) {
+                LogFile.error(LogDomain.HTTP, "dynamic frame task ${task.javaClass.simpleName} failed", t)
+                synchronized(lock) {
+                    when (task) {
+                        is MapTask -> mapsQueued = false
+                        is EventTask -> eventsQueued = false
+                    }
+                }
+                true
+            }
+            val elapsed = SystemClock.uptimeMillis() - started
+            if (elapsed > 30) {
+                LogFile.warn(LogDomain.HTTP, "dynamic frame task ${task.javaClass.simpleName} took ${elapsed}ms")
+            }
+            if (!done) return
+            synchronized(lock) {
+                active = null
+                if (task is BaseTask && task.ready) {
+                    LogFile.info(LogDomain.HTTP, "dynamic base ready")
+                    baseReady = true
+                    cachedGameBlob = task.gameBlob
+                    cachedText = task.zhText
+                    for (group in pendingLazyGroups.toList()) requestLazyGroupLocked(app, group)
+                    pendingLazyGroups.clear()
+                    queue.addLast(ConsumerTask("map_names") { ModuleRuntimeBootstrap.refreshMapNames() })
+                }
+                if (task is TableTask) {
+                    StaticData.invalidate()
+                }
+                if (task is MapTask) {
+                    queue.addLast(ConsumerTask("map_names") { ModuleRuntimeBootstrap.refreshMapNames() })
+                }
+            }
+        }
+        // No explicit wakeup: the native frame task stays registered and is cheap when idle.
+    }
+
+    private fun ensureDriver() {
+        if (driverActive) return
+        if (NativeBridge.nativeDynamicFrameStart()) driverActive = true
+    }
+
+    private fun requestForPath(context: Context, path: String) {
+        synchronized(lock) { requestForPathLocked(context, path) }
+    }
+
+    private fun requestForPathLocked(context: Context, path: String) {
+        when {
+            path.startsWith("maps/") -> {
+                if (mapsQueued || cacheFile(context, path) != null) return
+                mapsQueued = true
+                queue.addLast(MapTask(context))
+            }
+            path == "reverse/events.json" -> {
+                if (eventsQueued || cacheFile(context, path) != null) return
+                eventsQueued = true
+                queue.addLast(EventTask(context))
+            }
+            path.startsWith("tables/") -> {
+                val name = path.removePrefix("tables/").removeSuffix(".json")
+                val group = TABLE_GROUP[name] ?: return
+                if (cacheFile(context, path) != null) return
+                requestLazyGroupLocked(context, group)
+            }
+        }
+    }
+
+    private fun requestLazyGroupLocked(context: Context, group: String) {
+        if (!baseReady) {
+            pendingLazyGroups.add(group)
+            return
+        }
+        val names = LAZY_GROUPS[group] ?: return
+        if (names.none { cacheFile(context, "tables/$it.json") == null && it in TABLE_INDEX }) return
+        val cache = cacheDir(context) ?: return
+        val game = cachedGameBlob
+        val text = cachedText
+        if (game != null && text != null) {
+            queue.addLast(TableTask(context, cache, game, text, names, group))
+        } else {
+            queue.addLast(LazyTableTask(context, cache, names, group))
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // frame tasks
+    // ---------------------------------------------------------------------
+
+    private interface StepTask {
+        /** @return true = 完成；false = 本帧预算已用尽或需等待下一帧。 */
+        fun step(deadline: Long): Boolean
+    }
+
+    private class ConsumerTask(
+        private val label: String,
+        private val action: () -> Unit,
+    ) : StepTask {
+        override fun step(deadline: Long): Boolean {
+            val started = SystemClock.uptimeMillis()
+            try {
+                action()
+            } catch (t: Throwable) {
+                LogFile.error(LogDomain.HTTP, "dynamic consumer $label failed", t)
+            }
+            val elapsed = SystemClock.uptimeMillis() - started
+            if (elapsed > 30) LogFile.warn(LogDomain.HTTP, "dynamic consumer $label took ${elapsed}ms")
             return true
         }
-        return try {
-            val started = System.nanoTime()
-            val gameBlob = NativeBridge.nativeDecodeGameResource(gameDat)
-            if (gameBlob == null) {
-                LogFile.warn(LogDomain.HTTP, "dynamic static-data: game.dat decode failed")
-                return false
-            }
-            val zhBlob = NativeBridge.nativeDecodeGameResource(zh)
-            if (zhBlob == null) {
-                LogFile.warn(LogDomain.HTTP, "dynamic static-data: memorytext zh decode failed")
-                return false
-            }
-            val enBlob = en?.let { NativeBridge.nativeDecodeGameResource(it) }
-            if (en != null && enBlob == null) {
-                LogFile.warn(LogDomain.HTTP, "dynamic static-data: memorytext en decode failed")
-            }
-            val zhText = parseMemoryText(zhBlob)
-            val enText = enBlob?.let { parseMemoryText(it) }
-            generateTables(gameBlob, zhText, cache)
-            writeText("zh-Hans", zhText, cache)
-            if (enText != null) writeText("en", enText, cache)
-            File(cache, READY).writeText(signature, Charsets.UTF_8)
-            LogFile.info(
-                LogDomain.HTTP,
-                "dynamic static-data tables ready in ${(System.nanoTime() - started) / 1_000_000} ms",
-            )
-            true
-        } catch (t: Throwable) {
-            LogFile.error(LogDomain.HTTP, "dynamic static-data tables failed; using bundled data", t)
-            false
-        }
     }
 
-    /**
-     * LZMA 解码依赖游戏的 MEM_Malloc/LZMA 初始化；主 Activity 首次回调时可能尚未就绪。
-     * 失败后按退避重试，成功后重新导入 native core.data（读取方仍走同一 JSON schema）。
-     */
-    fun scheduleStartupRetry(context: Context) {
-        val app = context.applicationContext ?: context
-        Thread({
-            for (delay in longArrayOf(3000L, 7000L, 15000L)) {
-                try {
-                    Thread.sleep(delay)
-                } catch (_: InterruptedException) {
-                    return@Thread
-                }
-                if (!ensureBase(app)) continue
-                try {
-                    CoreDataAssets.load(app)
-                    ModuleRuntimeBootstrap.refreshStaticConsumers(app)
-                    LogFile.info(LogDomain.HTTP, "dynamic static-data reimported after retry")
-                } catch (t: Throwable) {
-                    LogFile.error(LogDomain.HTTP, "dynamic static-data reimport failed", t)
-                }
-                return@Thread
-            }
-            LogFile.warn(LogDomain.HTTP, "dynamic static-data unavailable; bundled data remains active")
-        }, "qol-dynamic-static").start()
-    }
+    private class BaseTask(private val context: Context) : StepTask {
+        private enum class Stage { SOURCE, DECODE_GAME, DECODE_ZH, DECODE_EN, TABLES, TEXT_ZH, TEXT_EN, DONE }
+        private var stage = Stage.SOURCE
+        private var gameDat: ByteArray? = null
+        private var zhDat: ByteArray? = null
+        private var enDat: ByteArray? = null
+        var gameBlob: ByteArray? = null
+            private set
+        var zhText: List<String>? = null
+            private set
+        private var enText: List<String>? = null
+        private var tableTask: TableTask? = null
+        private var textTask: TextTask? = null
+        private var signature = ""
+        var ready = false
+            private set
 
-    /** 后台生成 maps（懒加载/非阻塞）；成功后单条注入 native core.data。 */
-    fun scheduleLazy(context: Context) {
-        val app = context.applicationContext ?: context
-        Thread({
-            var mapsReady = false
-            for (delay in longArrayOf(4000L, 8000L, 16000L)) {
-                try {
-                    Thread.sleep(delay)
-                } catch (_: InterruptedException) {
-                    return@Thread
+        override fun step(deadline: Long): Boolean {
+            val cache = DynamicStaticData.cacheDir(context) ?: return true
+            when (stage) {
+                Stage.SOURCE -> {
+                    gameDat = DynamicStaticData.readAsset(context, "${DynamicStaticData.GAME_RES}/${DynamicStaticData.GAME_DAT}") ?: return true
+                    zhDat = DynamicStaticData.readAsset(context, "${DynamicStaticData.GAME_RES}/${DynamicStaticData.TEXT_ZH}") ?: return true
+                    enDat = DynamicStaticData.readAsset(context, "${DynamicStaticData.GAME_RES}/${DynamicStaticData.TEXT_EN}")
+                    signature = DynamicStaticData.signature(gameDat, zhDat, enDat)
+                    if (File(cache, DynamicStaticData.READY).takeIf { it.isFile }?.readText() == signature &&
+                        File(cache, "tables/ITEMDATABASE.json").isFile &&
+                        File(cache, "text/zh-Hans.json").isFile
+                    ) {
+                        StaticData.invalidate()
+                        ready = true
+                        stage = Stage.DONE
+                        return true
+                    }
+                    stage = Stage.DECODE_GAME
                 }
-                if (ensureMaps(app)) {
-                    mapsReady = true
-                    break
+                Stage.DECODE_GAME -> {
+                    gameBlob = NativeBridge.nativeDecodeGameResource(gameDat!!) ?: return false
+                    stage = Stage.DECODE_ZH
                 }
-            }
-            if (!mapsReady) {
-                LogFile.warn(LogDomain.HTTP, "dynamic maps unavailable; bundled maps remain active")
-            }
-            for (delay in longArrayOf(2000L, 5000L, 10000L)) {
-                try {
-                    Thread.sleep(delay)
-                } catch (_: InterruptedException) {
-                    return@Thread
+                Stage.DECODE_ZH -> {
+                    val blob = NativeBridge.nativeDecodeGameResource(zhDat!!) ?: return false
+                    zhText = DynamicStaticData.parseMemoryText(blob)
+                    stage = Stage.DECODE_EN
                 }
-                if (ensureEvents(app)) return@Thread
+                Stage.DECODE_EN -> {
+                    enText = enDat?.let {
+                        NativeBridge.nativeDecodeGameResource(it)?.let(::parseMemoryText)
+                    }
+                    stage = Stage.TABLES
+                }
+                Stage.TABLES -> {
+                    val task = tableTask ?: TableTask(context, cache, gameBlob!!, zhText!!, DynamicStaticData.HOT_TABLES, "").also { tableTask = it }
+                    if (task.step(deadline)) {
+                        tableTask = null
+                        stage = Stage.TEXT_ZH
+                    }
+                }
+                Stage.TEXT_ZH -> {
+                    val task = textTask ?: TextTask(cache, "zh-Hans", zhText!!).also { textTask = it }
+                    if (task.step(deadline)) {
+                        textTask = null
+                        stage = Stage.TEXT_EN
+                    }
+                }
+                Stage.TEXT_EN -> {
+                    val text = enText
+                    if (text == null) {
+                        File(cache, DynamicStaticData.READY).writeText(signature, Charsets.UTF_8)
+                        StaticData.invalidate()
+                        ready = true
+                        stage = Stage.DONE
+                        return true
+                    }
+                    val task = textTask ?: TextTask(cache, "en", text).also { textTask = it }
+                    if (task.step(deadline)) {
+                        textTask = null
+                        File(cache, DynamicStaticData.READY).writeText(signature, Charsets.UTF_8)
+                        StaticData.invalidate()
+                        ready = true
+                        stage = Stage.DONE
+                        return true
+                    }
+                }
+                Stage.DONE -> return true
             }
-            LogFile.warn(LogDomain.HTTP, "dynamic events unavailable; bundled events remain active")
-        }, "qol-dynamic-lazy").start()
-    }
-
-    @Synchronized
-    fun ensureMaps(context: Context): Boolean {
-        val cache = cacheDir(context) ?: return false
-        val names = try {
-            context.assets.list(MAP_ASSET_DIR)?.toList().orEmpty()
-        } catch (t: Throwable) {
-            LogFile.warn(LogDomain.HTTP, "dynamic maps: list assets failed")
             return false
         }
-        val mapNames = names.filter { MAP_FILE.matches(it) }.sorted()
-        if (mapNames.isEmpty()) {
-            LogFile.warn(LogDomain.HTTP, "dynamic maps: no m*.dat.jpg assets")
-            return false
-        }
-        val digest = MessageDigest.getInstance("SHA-256")
-        val files = LinkedHashMap<String, ByteArray>()
-        val started = System.nanoTime()
-        for (name in mapNames) {
-            val source = readAsset(context, "$MAP_ASSET_DIR/$name") ?: continue
-            digest.update(name.toByteArray(Charsets.UTF_8))
-            digest.update(source)
-            val decoded = NativeBridge.nativeDecodeGameResource(source) ?: continue
-            files[name.removeSuffix(".jpg")] = decoded
-        }
-        if (files.size != mapNames.size) {
-            LogFile.warn(
-                LogDomain.HTTP,
-                "dynamic maps: decoded ${files.size}/${mapNames.size}; keep bundled maps",
-            )
-            return false
-        }
-        val signature = digest.digest().joinToString("") { "%02x".format(it) }
-        if (File(cache, MAP_READY).takeIf { it.isFile }?.readText() == signature) return true
-        val output = MapParser.build(files)
-        val mapsDir = File(cache, "maps")
-        if (!mapsDir.isDirectory && !mapsDir.mkdirs() && !mapsDir.isDirectory) return false
-        for ((path, json) in output) {
-            File(cache, path).writeText(json, Charsets.UTF_8)
-            NativeBridge.nativeCoreDataSetAsset(path, json.toByteArray(Charsets.UTF_8))
-        }
-        File(cache, MAP_READY).writeText(signature, Charsets.UTF_8)
-        ModuleRuntimeBootstrap.refreshMapConsumers(context)
-        LogFile.info(
-            LogDomain.HTTP,
-            "dynamic maps ready: ${files.size} maps in ${(System.nanoTime() - started) / 1_000_000} ms",
-        )
-        return true
     }
 
-    @Synchronized
-    fun ensureEvents(context: Context): Boolean {
-        val cache = cacheDir(context) ?: return false
-        val game = readAsset(context, "$GAME_RES/$GAME_DAT") ?: return false
-        val event = readAsset(context, "$GAME_RES/$EVENT_DATA") ?: return false
-        val zh = readAsset(context, "$GAME_RES/$TEXT_ZH") ?: return false
-        val signature = signature(game, event, zh)
-        if (File(cache, EVENT_READY).takeIf { it.isFile }?.readText() == signature) return true
-        return try {
-            val started = System.nanoTime()
-            val gameBlob = NativeBridge.nativeDecodeGameResource(game)
-                ?: throw IllegalStateException("game.dat decode failed")
-            val eventBlob = NativeBridge.nativeDecodeGameResource(event)
-                ?: throw IllegalStateException("eventdata decode failed")
-            val zhBlob = NativeBridge.nativeDecodeGameResource(zh)
-                ?: throw IllegalStateException("memorytext zh decode failed")
-            val json = EventParser.build(gameBlob, eventBlob, parseMemoryText(zhBlob))
-            val dir = File(cache, "reverse")
-            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return false
-            File(dir, "events.json").writeText(json, Charsets.UTF_8)
-            NativeBridge.nativeCoreDataSetAsset(
-                "reverse/events.json",
-                json.toByteArray(Charsets.UTF_8),
-            )
-            File(cache, EVENT_READY).writeText(signature, Charsets.UTF_8)
-            StaticData.invalidate()
-            LogFile.info(
-                LogDomain.HTTP,
-                "dynamic events ready: ${json.length} bytes in ${(System.nanoTime() - started) / 1_000_000} ms",
-            )
-            true
-        } catch (t: Throwable) {
-            LogFile.warn(LogDomain.HTTP, "dynamic events failed: ${t.message}")
-            false
+    private class LazyTableTask(
+        private val context: Context,
+        private val cache: File,
+        private val names: List<String>,
+        private val group: String,
+    ) : StepTask {
+        private enum class Stage { SOURCE, DECODE_GAME, DECODE_ZH, TABLE, DONE }
+        private var stage = Stage.SOURCE
+        private var gameDat: ByteArray? = null
+        private var zhDat: ByteArray? = null
+        private var gameBlob: ByteArray? = null
+        private var text: List<String>? = null
+        private var tableTask: TableTask? = null
+
+        override fun step(deadline: Long): Boolean {
+            when (stage) {
+                Stage.SOURCE -> {
+                    gameDat = DynamicStaticData.readAsset(context, "${DynamicStaticData.GAME_RES}/${DynamicStaticData.GAME_DAT}") ?: return true
+                    zhDat = DynamicStaticData.readAsset(context, "${DynamicStaticData.GAME_RES}/${DynamicStaticData.TEXT_ZH}") ?: return true
+                    stage = Stage.DECODE_GAME
+                }
+                Stage.DECODE_GAME -> {
+                    gameBlob = NativeBridge.nativeDecodeGameResource(gameDat!!) ?: return false
+                    stage = Stage.DECODE_ZH
+                }
+                Stage.DECODE_ZH -> {
+                    text = DynamicStaticData.parseMemoryText(NativeBridge.nativeDecodeGameResource(zhDat!!) ?: return false)
+                    DynamicStaticData.cachedGameBlob = gameBlob
+                    DynamicStaticData.cachedText = text
+                    stage = Stage.TABLE
+                }
+                Stage.TABLE -> {
+                    val task = tableTask ?: TableTask(context, cache, gameBlob!!, text!!, names, group).also { tableTask = it }
+                    if (task.step(deadline)) {
+                        StaticData.invalidate()
+                        stage = Stage.DONE
+                        return true
+                    }
+                }
+                Stage.DONE -> return true
+            }
+            return false
         }
     }
+
+    private class TableTask(
+        private val context: Context,
+        private val cache: File,
+        private val gameBlob: ByteArray,
+        private val text: List<String>,
+        private val names: List<String>,
+        val group: String,
+    ) : StepTask {
+        private val tables = DynamicStaticData.parseExcelTables(gameBlob)
+        private var namePos = 0
+        private var tableName: String? = null
+        private var recordCount = 0
+        private var recordSize = 0
+        private var body = ByteArray(0)
+        private var recordPos = 0
+        private val json = StringBuilder()
+
+        override fun step(deadline: Long): Boolean {
+            while (SystemClock.uptimeMillis() < deadline) {
+                val name = tableName
+                if (name == null) {
+                    if (namePos >= names.size) return true
+                    if (!startTable(names[namePos])) {
+                        namePos++
+                        continue
+                    }
+                    continue
+                }
+                val end = minOf(recordCount, recordPos + DynamicStaticData.TABLE_RECORDS_PER_STEP)
+                val offsets = DynamicStaticData.TEXT_ID_FIELDS[name!!] ?: intArrayOf()
+                while (recordPos < end) {
+                    if (recordPos > 0) json.append(',')
+                    json.append('{').append("\"hex\":\"")
+                    json.append(DynamicStaticData.toHex(body, recordPos * recordSize, (recordPos + 1) * recordSize))
+                    json.append("\",\"u16\":[")
+                    var p = recordPos * recordSize
+                    var first = true
+                    while (p + 1 < (recordPos + 1) * recordSize) {
+                        if (!first) json.append(',')
+                        first = false
+                        json.append(DynamicStaticData.readU16(body, p))
+                        p += 2
+                    }
+                    json.append(']')
+                    val start = recordPos * recordSize
+                    for (field in offsets) {
+                        val pos = start + field
+                        if (pos + 1 >= start + recordSize) continue
+                        val textId = DynamicStaticData.readU16(body, pos)
+                        if (textId in text.indices && text[textId].isNotEmpty()) {
+                            json.append(",\"text_").append(field).append("\":")
+                            DynamicStaticData.appendQuoted(json, text[textId])
+                        }
+                    }
+                    json.append('}')
+                    recordPos++
+                }
+                if (recordPos >= recordCount) {
+                    json.append(']').append('}')
+                    val payload = json.toString()
+                    val dir = File(cache, "tables")
+                    if (dir.isDirectory || dir.mkdirs() || dir.isDirectory) {
+                        File(dir, "$name.json").writeText(payload, Charsets.UTF_8)
+                    }
+                    NativeBridge.nativeCoreDataSetAsset(
+                        "tables/$name.json",
+                        payload.toByteArray(Charsets.UTF_8),
+                    )
+                    namePos++
+                    tableName = null
+                }
+            }
+            return false
+        }
+
+        private fun startTable(name: String): Boolean {
+            val index = DynamicStaticData.TABLE_INDEX[name] ?: return false
+            if (index >= tables.size) return false
+            val parsed = DynamicStaticData.parseTableRecords(tables[index]) ?: return false
+            tableName = name
+            recordCount = parsed.first
+            recordSize = parsed.second
+            body = parsed.third
+            recordPos = 0
+            json.clear()
+            json.append("{\"table\":")
+            DynamicStaticData.appendQuoted(json, name)
+            json.append(",\"index\":").append(DynamicStaticData.TABLE_INDEX[name] ?: -1)
+            json.append(",\"record_count\":").append(recordCount)
+            json.append(",\"record_size\":").append(recordSize)
+            json.append(",\"records\":[")
+            return true
+        }
+    }
+
+    private class TextTask(
+        private val cache: File,
+        private val lang: String,
+        private val text: List<String>,
+    ) : StepTask {
+        private var pos = 0
+        private val json = StringBuilder()
+
+        override fun step(deadline: Long): Boolean {
+            if (json.isEmpty()) json.append('[')
+            while (SystemClock.uptimeMillis() < deadline && pos < text.size) {
+                val end = minOf(text.size, pos + DynamicStaticData.TEXT_RECORDS_PER_STEP)
+                while (pos < end) {
+                    if (pos > 0) json.append(',')
+                    DynamicStaticData.appendQuoted(json, text[pos])
+                    pos++
+                }
+            }
+            if (pos < text.size) return false
+            json.append(']')
+            val payload = json.toString()
+            val dir = File(cache, "text")
+            if (dir.isDirectory || dir.mkdirs() || dir.isDirectory) {
+                File(dir, "$lang.json").writeText(payload, Charsets.UTF_8)
+            }
+            NativeBridge.nativeCoreDataSetAsset("text/$lang.json", payload.toByteArray(Charsets.UTF_8))
+            return true
+        }
+    }
+
+    private class MapTask(private val context: Context) : StepTask {
+        private enum class Stage { LIST, HASH, DECODE, WRITE_TILES, WRITE_EXITS, DONE }
+        private var stage = Stage.LIST
+        private val sources = LinkedHashMap<String, ByteArray>()
+        private val names = ArrayList<String>()
+        private var listedNames: List<String> = emptyList()
+        private var hashPos = 0
+        private var digest: MessageDigest? = null
+        private var pos = 0
+        private val tiles = JSONObject()
+        private val exits = JSONObject()
+        private var signature = ""
+
+        override fun step(deadline: Long): Boolean {
+            val cache = DynamicStaticData.cacheDir(context) ?: return true
+            when (stage) {
+                Stage.LIST -> {
+                    val listed = try {
+                        context.assets.list(DynamicStaticData.MAP_ASSET_DIR)?.toList().orEmpty()
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                    listedNames = listed.filter { DynamicStaticData.MAP_FILE.matches(it) }.sorted()
+                    if (listedNames.isEmpty()) return true
+                    digest = MessageDigest.getInstance("SHA-256")
+                    hashPos = 0
+                    stage = Stage.HASH
+                    return false
+                }
+                Stage.HASH -> {
+                    var count = 0
+                    while (hashPos < listedNames.size && count < 64 &&
+                        SystemClock.uptimeMillis() < deadline
+                    ) {
+                        val name = listedNames[hashPos++]
+                        val source = DynamicStaticData.readAsset(
+                            context, "${DynamicStaticData.MAP_ASSET_DIR}/$name",
+                        ) ?: continue
+                        sources[name] = source
+                        names.add(name)
+                        digest!!.update(name.toByteArray(Charsets.UTF_8))
+                        digest!!.update(source)
+                        count++
+                    }
+                    if (hashPos < listedNames.size) return false
+                    signature = digest!!.digest().joinToString("") { "%02x".format(it) }
+                    if (File(cache, DynamicStaticData.MAP_READY).takeIf { it.isFile }?.readText() == signature &&
+                        File(cache, "maps/tiles.json").isFile && File(cache, "maps/exits.json").isFile
+                    ) return true
+                    stage = Stage.DECODE
+                }
+                Stage.DECODE -> {
+                    var parsed = 0
+                    while (pos < names.size && parsed < DynamicStaticData.MAPS_PER_STEP &&
+                        SystemClock.uptimeMillis() < deadline
+                    ) {
+                        val name = names[pos++]
+                        val blob = NativeBridge.nativeDecodeGameResource(sources[name]!!) ?: continue
+                        MapParser.appendOne(name.removeSuffix(".jpg"), blob, tiles, exits)
+                        parsed++
+                    }
+                    if (pos >= names.size) stage = Stage.WRITE_TILES
+                }
+                Stage.WRITE_TILES -> {
+                    val tilesJson = tiles.toString()
+                    val dir = File(cache, "maps")
+                    if (dir.isDirectory || dir.mkdirs() || dir.isDirectory) {
+                        File(dir, "tiles.json").writeText(tilesJson, Charsets.UTF_8)
+                        NativeBridge.nativeCoreDataSetAsset(
+                            "maps/tiles.json", tilesJson.toByteArray(Charsets.UTF_8),
+                        )
+                    }
+                    stage = Stage.WRITE_EXITS
+                    return false
+                }
+                Stage.WRITE_EXITS -> {
+                    val exitsJson = exits.toString()
+                    val dir = File(cache, "maps")
+                    if (dir.isDirectory || dir.mkdirs() || dir.isDirectory) {
+                        File(dir, "exits.json").writeText(exitsJson, Charsets.UTF_8)
+                        NativeBridge.nativeCoreDataSetAsset(
+                            "maps/exits.json", exitsJson.toByteArray(Charsets.UTF_8),
+                        )
+                    }
+                    File(cache, DynamicStaticData.MAP_READY).writeText(signature, Charsets.UTF_8)
+                    StaticData.invalidate()
+                    stage = Stage.DONE
+                    return true
+                }
+                Stage.DONE -> return true
+            }
+            return false
+        }
+    }
+
+    private class EventTask(private val context: Context) : StepTask {
+        private enum class Stage { SOURCE, DECODE_GAME, DECODE_EVENT, DECODE_ZH, PARSE, WRITE, DONE }
+        private var stage = Stage.SOURCE
+        private var game: ByteArray? = null
+        private var event: ByteArray? = null
+        private var zh: ByteArray? = null
+        private var gameBlob: ByteArray? = null
+        private var eventBlob: ByteArray? = null
+        private var text: List<String>? = null
+        private var session: EventParser.Session? = null
+        private var signature = ""
+
+        override fun step(deadline: Long): Boolean {
+            val cache = DynamicStaticData.cacheDir(context) ?: return true
+            when (stage) {
+                Stage.SOURCE -> {
+                    game = DynamicStaticData.readAsset(context, "${DynamicStaticData.GAME_RES}/${DynamicStaticData.GAME_DAT}") ?: return true
+                    event = DynamicStaticData.readAsset(context, "${DynamicStaticData.GAME_RES}/${DynamicStaticData.EVENT_DATA}") ?: return true
+                    zh = DynamicStaticData.readAsset(context, "${DynamicStaticData.GAME_RES}/${DynamicStaticData.TEXT_ZH}") ?: return true
+                    signature = DynamicStaticData.signature(game, event, zh)
+                    if (File(cache, DynamicStaticData.EVENT_READY).takeIf { it.isFile }?.readText() == signature &&
+                        File(cache, "reverse/events.json").isFile
+                    ) return true
+                    stage = Stage.DECODE_GAME
+                }
+                Stage.DECODE_GAME -> {
+                    gameBlob = NativeBridge.nativeDecodeGameResource(game!!) ?: return false
+                    stage = Stage.DECODE_EVENT
+                }
+                Stage.DECODE_EVENT -> {
+                    eventBlob = NativeBridge.nativeDecodeGameResource(event!!) ?: return false
+                    stage = Stage.DECODE_ZH
+                }
+                Stage.DECODE_ZH -> {
+                    val blob = NativeBridge.nativeDecodeGameResource(zh!!) ?: return false
+                    text = DynamicStaticData.parseMemoryText(blob)
+                    session = EventParser.Session.create(gameBlob!!, eventBlob!!, text!!)
+                    stage = Stage.PARSE
+                }
+                Stage.PARSE -> {
+                    val task = session ?: return true
+                    if (task.step(deadline)) stage = Stage.WRITE
+                }
+                Stage.WRITE -> {
+                    val json = session!!.result()
+                    val dir = File(cache, "reverse")
+                    if (dir.isDirectory || dir.mkdirs() || dir.isDirectory) {
+                        File(dir, "events.json").writeText(json, Charsets.UTF_8)
+                    }
+                    NativeBridge.nativeCoreDataSetAsset("reverse/events.json", json.toByteArray(Charsets.UTF_8))
+                    File(cache, DynamicStaticData.EVENT_READY).writeText(signature, Charsets.UTF_8)
+                    StaticData.invalidate()
+                    stage = Stage.DONE
+                    return true
+                }
+                Stage.DONE -> return true
+            }
+            return false
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // byte/JSON helpers
+    // ---------------------------------------------------------------------
 
     private fun readAsset(context: Context, path: String): ByteArray? {
         try {
@@ -308,12 +717,8 @@ object DynamicStaticData {
             context.applicationInfo.sourceDir?.let { add(File(it)) }
             context.applicationInfo.splitSourceDirs?.forEach { add(File(it)) }
         }
-        for (app in apps) {
-            readZipEntry(app, "assets/$path")?.let { return it }
-        }
-        for (app in apps) {
-            readNestedApkEntry(app, "assets/lspatch/origin.apk", "assets/$path")?.let { return it }
-        }
+        for (app in apps) readZipEntry(app, "assets/$path")?.let { return it }
+        for (app in apps) readNestedApkEntry(app, "assets/lspatch/origin.apk", "assets/$path")?.let { return it }
         LogFile.warn(LogDomain.HTTP, "dynamic static-data asset missing: $path")
         return null
     }
@@ -385,66 +790,43 @@ object DynamicStaticData {
         return out
     }
 
-    private fun generateTables(blob: ByteArray, text: List<String>, cache: File) {
+    private fun parseExcelTables(blob: ByteArray): Array<ByteArray> {
         require(blob.size >= 5) { "excel blob too small" }
         val tableCount = readU16(blob, 0)
         val headerSize = 2 + (tableCount + 1) * 3
         require(headerSize <= blob.size) { "excel header overflow" }
         val offsets = IntArray(tableCount + 1) { readU24(blob, 2 + it * 3) }
         require(offsets[0] == 0) { "excel offsets not zero-based" }
-        val tablesDir = File(cache, "tables")
-        require(tablesDir.isDirectory || tablesDir.mkdirs()) { "tables dir" }
-        for ((name, index) in TABLE_INDEX) {
-            if (index >= tableCount) continue
-            val start = headerSize + offsets[index]
-            val end = headerSize + offsets[index + 1]
-            if (start < headerSize || end > blob.size || end - start < 6) continue
-            val tableBlob = blob.copyOfRange(start, end)
-            val recordCount = readU32(tableBlob, 0)
-            val recordSize = readU16(tableBlob, 4)
-            if (recordCount == 0 || recordSize == 0) continue
-            val bodyStart = 6
-            val actual = minOf(recordCount, (tableBlob.size - bodyStart) / recordSize)
-            val offsetsForText = TEXT_ID_FIELDS[name] ?: intArrayOf()
-            val records = JSONArray()
-            for (r in 0 until actual) {
-                val recStart = bodyStart + r * recordSize
-                val recEnd = recStart + recordSize
-                val entry = JSONObject()
-                entry.put("hex", toHex(tableBlob, recStart, recEnd))
-                val u16 = JSONArray()
-                var p = recStart
-                while (p + 1 < recEnd) {
-                    u16.put(readU16(tableBlob, p))
-                    p += 2
-                }
-                entry.put("u16", u16)
-                for (field in offsetsForText) {
-                    val pos = recStart + field
-                    if (pos + 1 >= recEnd) continue
-                    val textId = readU16(tableBlob, pos)
-                    if (textId in text.indices && text[textId].isNotEmpty()) {
-                        entry.put("text_$field", text[textId])
-                    }
-                }
-                records.put(entry)
-            }
-            val payload = JSONObject()
-                .put("table", name)
-                .put("index", index)
-                .put("record_count", actual)
-                .put("record_size", recordSize)
-                .put("records", records)
-            File(tablesDir, "$name.json").writeText(payload.toString(), Charsets.UTF_8)
+        return Array(tableCount) { index ->
+            val from = headerSize + offsets[index]
+            val to = headerSize + offsets[index + 1]
+            blob.copyOfRange(from.coerceIn(0, blob.size), to.coerceIn(from, blob.size))
         }
     }
 
-    private fun writeText(lang: String, records: List<String>, cache: File) {
-        val dir = File(cache, "text")
-        require(dir.isDirectory || dir.mkdirs()) { "text dir" }
-        val array = JSONArray()
-        for (record in records) array.put(record)
-        File(dir, "$lang.json").writeText(array.toString(), Charsets.UTF_8)
+    private fun parseTableRecords(tableBlob: ByteArray): Triple<Int, Int, ByteArray>? {
+        if (tableBlob.size < 6) return null
+        val recordCount = readU32(tableBlob, 0)
+        val recordSize = readU16(tableBlob, 4)
+        if (recordCount == 0 || recordSize == 0) return null
+        val body = tableBlob.copyOfRange(6, tableBlob.size)
+        val actual = minOf(recordCount, body.size / recordSize)
+        return Triple(actual, recordSize, body)
+    }
+
+    private fun appendQuoted(out: StringBuilder, value: String) {
+        out.append('"')
+        for (ch in value) {
+            when (ch) {
+                '"' -> out.append("\\\"")
+                '\\' -> out.append("\\\\")
+                '\n' -> out.append("\\n")
+                '\r' -> out.append("\\r")
+                '\t' -> out.append("\\t")
+                else -> if (ch < ' ') out.append("\\u%04x".format(ch.code)) else out.append(ch)
+            }
+        }
+        out.append('"')
     }
 
     private fun toHex(blob: ByteArray, start: Int, end: Int): String {

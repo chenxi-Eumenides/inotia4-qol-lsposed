@@ -96,6 +96,8 @@ object NativeBridge {
     external fun nativeCoreDataCancel()
     external fun nativeCoreDataSetAsset(path: String, bytes: ByteArray): Boolean
     external fun nativeDecodeGameResource(container: ByteArray): ByteArray?
+    external fun nativeDynamicFrameStart(): Boolean
+    external fun nativeDynamicFrameStop(): Boolean
     external fun nativeGetMapJson(): String
     external fun nativeSetTilesData(json: String): Boolean
     external fun nativeGetUnitsJson(): String

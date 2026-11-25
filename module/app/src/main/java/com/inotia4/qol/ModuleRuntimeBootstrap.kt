@@ -20,25 +20,16 @@ object ModuleRuntimeBootstrap {
         StaticData.attach(context)
         injectModuleAssets(context, moduleApkPath)
         try {
-            val dynamic = DynamicStaticData.ensureBase(context)
-            LogFile.info(LogDomain.HTTP, "dynamic static-data tables/text ready=$dynamic")
-            if (!dynamic) DynamicStaticData.scheduleStartupRetry(context)
-        } catch (t: Throwable) {
-            LogFile.error(LogDomain.HTTP, "dynamic static-data tables/text failed", t)
-            DynamicStaticData.scheduleStartupRetry(context)
-        }
-        try {
             CoreDataAssets.load(context)
         } catch (t: Throwable) {
             LogFile.error(LogDomain.HTTP, "core.data static asset ingress failed", t)
         }
-        DynamicStaticData.scheduleLazy(context)
+        DynamicStaticData.start(context)
         ModuleSaveStore.initialize(context)
         NativeBridge.nativeSaveBackupInit(
             context.applicationInfo.dataDir,
             QolPaths.root(context)?.absolutePath ?: "",
         )
-        refreshStaticConsumers(context)
         try {
             val gameVersionName = try {
                 context.packageManager.getPackageInfo(TargetPackages.current(), 0).versionName ?: ""
@@ -68,27 +59,37 @@ object ModuleRuntimeBootstrap {
             LogFile.error(LogDomain.HTTP, "savebackup ui init failed", t)
         }
         ExtensionBagUiBridge.initialize(context)
-        com.inotia4.qol.service.ApiServices.config.applyTiles()
     }
 
-    /** 动态 tables/text 替换后重跑所有由 StaticData 投影到 native 的消费方。 */
-    fun refreshStaticConsumers(context: Context) {
-        StaticData.invalidate()
+    /** 基础表替换后刷新地图名。 */
+    fun refreshMapNames() {
         try {
             NativeBridge.nativeSaveBackupSetMapNames(StaticData.buildMapNamesJson())
         } catch (t: Throwable) {
             LogFile.error(LogDomain.HTTP, "savebackup set map names failed", t)
         }
+    }
+
+    /** 基础表替换后刷新世界地图出口。 */
+    fun refreshWorldMapExits() {
         try {
             NativeBridge.nativeSetWorldMapExits(StaticData.buildMapExitsJson())
         } catch (t: Throwable) {
             LogFile.error(LogDomain.HTTP, "world facts set map exits failed", t)
         }
+    }
+
+    /** 基础表替换后刷新物品静态数据。 */
+    fun refreshItemStatic() {
         try {
             NativeBridge.nativeSetItemStaticData(StaticData.buildItemStaticData())
         } catch (t: Throwable) {
             LogFile.error(LogDomain.HTTP, "item facts set static data failed", t)
         }
+    }
+
+    /** 基础表替换后刷新任务静态数据。 */
+    fun refreshQuestStatic() {
         try {
             NativeBridge.nativeSetQuestStaticData(StaticData.buildQuestStaticData())
         } catch (t: Throwable) {
@@ -96,19 +97,8 @@ object ModuleRuntimeBootstrap {
         }
     }
 
-    /** 动态 maps 替换后刷新地图名/出口与 core.data 瓦片。 */
-    fun refreshMapConsumers(context: Context) {
-        StaticData.invalidate()
-        try {
-            NativeBridge.nativeSaveBackupSetMapNames(StaticData.buildMapNamesJson())
-        } catch (t: Throwable) {
-            LogFile.error(LogDomain.HTTP, "savebackup set map names failed", t)
-        }
-        try {
-            NativeBridge.nativeSetWorldMapExits(StaticData.buildMapExitsJson())
-        } catch (t: Throwable) {
-            LogFile.error(LogDomain.HTTP, "world facts set map exits failed", t)
-        }
+    /** maps 替换后刷新 core.data 瓦片及地图消费方。 */
+    fun refreshTiles() {
         com.inotia4.qol.service.ApiServices.config.applyTiles()
     }
 

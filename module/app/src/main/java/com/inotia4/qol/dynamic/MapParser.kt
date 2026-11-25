@@ -29,6 +29,9 @@ import java.util.Base64
  *   org.json 的 JSONObject 本身不保序，JSON 对象语义无序，schema 与内容不受影响。
  * - Python 过滤 `m*.dat.bin` 且 stem 数字校验（isdigit）；本实现按接口约定只接受
  *   `m<数字>.dat` 文件名（[MAP_FILE] 全匹配），不匹配的条目忽略。
+ *
+ * 运行时主线程分帧解析可改用 [appendOne]：逐图解析并追加到调用方持有的 JSON 对象，
+ * 不需要一次性构建全部地图。
  */
 object MapParser {
     private const val MATRIX = 64
@@ -76,45 +79,61 @@ object MapParser {
         val exits = JSONObject()
 
         val entries = files.mapNotNull { (name, data) ->
-            MAP_FILE.matchEntire(name)?.let { it.groupValues[1].toInt() to data }
+            MAP_FILE.matchEntire(name)?.let { Triple(it.groupValues[1].toInt(), name, data) }
         }.sortedBy { it.first }
 
-        for ((mapId, data) in entries) {
-            val parsed = parseMapTiles(data)
-
-            val tileEntry = JSONObject()
-                .put("mapId", mapId)
-                .put("width", parsed.width)
-                .put("height", parsed.height)
-                .put("blockingCount", parsed.blockingCount)
-                .put("tiles", Base64.getEncoder().encodeToString(parsed.matrix))
-            tiles.put("m$mapId", tileEntry)
-
-            if (parsed.exits.isNotEmpty()) {
-                val exitArray = JSONArray()
-                for (exit in parsed.exits) {
-                    exitArray.put(
-                        JSONObject()
-                            .put("x", exit.x)
-                            .put("y", exit.y)
-                            .put("targetMapId", exit.targetMapId)
-                            .put("targetX", exit.targetX)
-                            .put("targetY", exit.targetY),
-                    )
-                }
-                val exitEntry = JSONObject()
-                    .put("mapId", mapId)
-                    .put("width", parsed.width)
-                    .put("height", parsed.height)
-                    .put("exits", exitArray)
-                exits.put("m$mapId", exitEntry)
-            }
+        for ((_, name, data) in entries) {
+            appendOne(name, data, tiles, exits)
         }
 
         return linkedMapOf(
             "maps/tiles.json" to tiles.toString(),
             "maps/exits.json" to exits.toString(),
         )
+    }
+
+    /**
+     * 解析一个地图，追加到调用方持有的 JSON 对象。
+     * @return true 表示文件名合法且已处理；false 表示文件名不符合 m<数字>.dat。
+     */
+    fun appendOne(
+        name: String,
+        data: ByteArray,
+        tiles: JSONObject,
+        exits: JSONObject,
+    ): Boolean {
+        val mapId = MAP_FILE.matchEntire(name)?.groupValues?.get(1)?.toInt() ?: return false
+        val parsed = parseMapTiles(data)
+
+        val tileEntry = JSONObject()
+            .put("mapId", mapId)
+            .put("width", parsed.width)
+            .put("height", parsed.height)
+            .put("blockingCount", parsed.blockingCount)
+            .put("tiles", Base64.getEncoder().encodeToString(parsed.matrix))
+        tiles.put("m$mapId", tileEntry)
+
+        if (parsed.exits.isNotEmpty()) {
+            val exitArray = JSONArray()
+            for (exit in parsed.exits) {
+                exitArray.put(
+                    JSONObject()
+                        .put("x", exit.x)
+                        .put("y", exit.y)
+                        .put("targetMapId", exit.targetMapId)
+                        .put("targetX", exit.targetX)
+                        .put("targetY", exit.targetY),
+                )
+            }
+            val exitEntry = JSONObject()
+                .put("mapId", mapId)
+                .put("width", parsed.width)
+                .put("height", parsed.height)
+                .put("exits", exitArray)
+            exits.put("m$mapId", exitEntry)
+        }
+
+        return true
     }
 
     /**

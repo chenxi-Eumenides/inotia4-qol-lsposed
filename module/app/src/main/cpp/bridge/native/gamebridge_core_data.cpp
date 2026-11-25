@@ -6,9 +6,35 @@
 #include "game/access/game_access.h"
 #include "game/access/symbols.h"
 #include "infra/log/qol_log.h"
+#include "infra/scheduler.h"
 #include "plugins/core.data/plugin.h"
 
+// gamebridge.cpp 定义（JNI_OnLoad 缓存）。
+JavaVM* g_jvm();
+
 namespace {
+
+jclass g_dynamic_frame_class = nullptr;
+jmethodID g_dynamic_on_frame = nullptr;
+uint64_t g_dynamic_frame_task = 0;
+
+bool dynamic_frame_trampoline(int64_t frame, void*) {
+    JavaVM* jvm = g_jvm();
+    if (jvm == nullptr || g_dynamic_frame_class == nullptr || g_dynamic_on_frame == nullptr) {
+        return true;
+    }
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (jvm->AttachCurrentThread(&env, nullptr) != JNI_OK) return true;
+        attached = true;
+    }
+    env->CallStaticVoidMethod(g_dynamic_frame_class, g_dynamic_on_frame,
+                              static_cast<jlong>(frame));
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (attached) jvm->DetachCurrentThread();
+    return true;
+}
 
 std::string read_asset_path(JNIEnv* env, jstring value, bool* valid) {
     if (value == nullptr) {
@@ -132,4 +158,48 @@ Java_com_inotia4_qol_NativeBridge_nativeDecodeGameResource(JNIEnv* env, jclass,
     }
     ::fn_mem_free(decoded_buffer);
     return bytes;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_inotia4_qol_NativeBridge_nativeDynamicFrameStart(JNIEnv* env, jclass) {
+    if (g_dynamic_frame_task != 0) return JNI_TRUE;
+    jclass local = env->FindClass("com/inotia4/qol/DynamicStaticData");
+    if (local == nullptr) {
+        env->ExceptionClear();
+        return JNI_FALSE;
+    }
+    jmethodID method = env->GetStaticMethodID(local, "onGameFrame", "(J)V");
+    if (method == nullptr) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(local);
+        return JNI_FALSE;
+    }
+    g_dynamic_frame_class = static_cast<jclass>(env->NewGlobalRef(local));
+    env->DeleteLocalRef(local);
+    g_dynamic_on_frame = method;
+    g_dynamic_frame_task = qol::infra::scheduler_add(qol::infra::FramePoint::kLogicPre,
+                                                     &dynamic_frame_trampoline, nullptr, 1, 0);
+    if (g_dynamic_frame_task == 0) {
+        env->DeleteGlobalRef(g_dynamic_frame_class);
+        g_dynamic_frame_class = nullptr;
+        g_dynamic_on_frame = nullptr;
+        QOL_LOG_WARN(QolDomain::kPlatform, "dynamic frame task registration failed");
+        return JNI_FALSE;
+    }
+    QOL_LOG_INFO(QolDomain::kPlatform, "dynamic frame task registered");
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_inotia4_qol_NativeBridge_nativeDynamicFrameStop(JNIEnv* env, jclass) {
+    if (g_dynamic_frame_task != 0) {
+        (void)qol::infra::scheduler_remove(g_dynamic_frame_task);
+        g_dynamic_frame_task = 0;
+    }
+    if (g_dynamic_frame_class != nullptr) {
+        env->DeleteGlobalRef(g_dynamic_frame_class);
+        g_dynamic_frame_class = nullptr;
+    }
+    g_dynamic_on_frame = nullptr;
+    return JNI_TRUE;
 }
