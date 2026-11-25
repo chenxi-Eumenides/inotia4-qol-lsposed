@@ -19,17 +19,36 @@ object ModuleRuntimeBootstrap {
 
         StaticData.attach(context)
         injectModuleAssets(context, moduleApkPath)
-        try {
-            CoreDataAssets.load(context)
-        } catch (t: Throwable) {
-            LogFile.error(LogDomain.HTTP, "core.data static asset ingress failed", t)
-        }
+        // raw 基线方案：启动期只挂载帧驱动 context 与 native catalog（manifest 注入），
+        // 不解析任何表/文本/地图；单表/文本由 RawStaticData 按需直接生成。
+        RawStaticData.start(context)
         DynamicStaticData.start(context)
+        try {
+            CoreDataAssets.initialize(context)
+        } catch (t: Throwable) {
+            LogFile.error(LogDomain.HTTP, "core.data catalog init failed", t)
+        }
+        // 缓存 maps 且变体标记一致时，进程重启后恢复 native 资产（不解析）；否则留给
+        // 首次 HTTP 请求按需生成。native world_teleport 等消费方不经过 DataController。
+        try {
+            DynamicStaticData.restoreCachedMaps(context)
+        } catch (t: Throwable) {
+            LogFile.warn(LogDomain.HTTP, "dynamic cached maps restore failed")
+        }
         ModuleSaveStore.initialize(context)
         NativeBridge.nativeSaveBackupInit(
             context.applicationInfo.dataDir,
             QolPaths.root(context)?.absolutePath ?: "",
         )
+        // save_backup 备份列表依赖 native map names（被动状态，仅 Kotlin set 时更新，
+        // 面板打开不触发拉取）；启动期只生成 MAPINFOBASE 一张表并刷新，不恢复全量热表。
+        // MAPINFOBASE 生成失败（解码冷却）时 refreshMapNames 经 StaticData 回退内置资产。
+        try {
+            RawStaticData.tableJson(context, "MAPINFOBASE")
+        } catch (t: Throwable) {
+            LogFile.error(LogDomain.HTTP, "startup MAPINFOBASE generation failed", t)
+        }
+        refreshMapNames()
         try {
             val gameVersionName = try {
                 context.packageManager.getPackageInfo(TargetPackages.current(), 0).versionName ?: ""

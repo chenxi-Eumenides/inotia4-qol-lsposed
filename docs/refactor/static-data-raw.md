@@ -21,8 +21,12 @@ module/app/src/main/assets/static-raw/base/
   text/zh-Hans.bin          # 解码后的 memorytext 原始 blob
   text/en.bin
   maps/m<id>.qmap           # QMAP1
+  maps/index.bin            # QMIX1：416 图偏移索引，主读取路径
   eventdata.bin             # 解码后的 eventdata 原始 blob
 ```
+
+`maps/index.bin`：`QMIX1` + u32 count + count×{u32 map_id,u32 offset,u32 size} + QMAP1 拼接；
+manifest 的每个地图条目带 `index_offset/index_size`，并新增 `maps_index` hash 条目。
 
 `manifest.json`：
 
@@ -111,6 +115,8 @@ StaticData.read("tables/NAME.json")
 - `text/<lang>.bin` 是原始 memorytext blob（u32 count + count*3 offsets + UTF-8）。
 - `textJson(lang)` 直接按需生成 `text/<lang>.json`，缓存到 `json/<hash>/text/<lang>.json`。
 - 文本 hash 与基线相同则直接读基线 blob。
+- 启动期仅 `MAPINFOBASE` 一张表用于 map names 回退；`static-fallback/` 只保留
+  `tables/MAPINFOBASE.json` 与 `tables/QUESTS.json`，其余旧 JSON 已删除。
 
 ### 地图
 
@@ -149,6 +155,11 @@ exit_count * { u8 x, u8 y, u8 target_x, u8 target_y, u8 target_map_id }
 - `DynamicStaticData`：只保留帧驱动与批量任务（maps/events），不再处理单表。
 - `StaticData`：读取入口，优先 `RawStaticData`，最后才回退内置 JSON。
 - `CoreDataAssets`：只初始化 native catalog（begin 0/0 + finish），导入 `manifest.json`；不再全量导入。
+- 运行时 `static-data/raw/.schema` 做一次性升级迁移；旧 maps/events 缓存带 `.variant` 标记，
+  进程重启/变体切换时只重新注入 native 或重新生成，不把旧文件误判 ready。
+- `DynamicStaticData.start` 启动帧驱动，MAPINFOBASE 失败后每 120 帧重试（最多 8 次）；
+  缓存 maps 且变体一致时 `restoreCachedMaps` 在 native catalog 初始化后恢复 tiles/exits，
+  不等待 HTTP 首次请求。
 - `DataController`：表/文本直接读；maps/events 保留 pending。
 - `ModuleRuntimeBootstrap`：调用 `RawStaticData.start`，不再启动时解析表。
 

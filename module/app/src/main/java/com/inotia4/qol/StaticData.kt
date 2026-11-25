@@ -46,12 +46,23 @@ object StaticData {
     fun read(path: String): String? {
         cache[path]?.let { return it }
         val ctx = appContext ?: return null
+        // raw 基线方案：单表/文本在调用线程直接生成（json/<hash> 缓存 + set_asset）。
+        RawStaticData.readJson(ctx, path)?.let {
+            if (cache.size < 64) cache[path] = it
+            return it
+        }
+        // 批量投影（maps/events）：帧任务产物，缺失时触发排队并返回 null。
         DynamicStaticData.read(ctx, path)?.let {
             if (cache.size < 64) cache[path] = it
             return it
         }
+        // 内置资产回退仅保留两个文件（独立 static-fallback，避免旧 static-data 缓存目录）：
+        // - tables/MAPINFOBASE.json：启动 map names 回退（f=0 时 LZMA 未就绪，raw 生成失败）；
+        // - tables/QUESTS.json：派生任务富化数据，raw 无对应切表。
+        // 其余路径 raw 失败即返回 null（旧全量内置 JSON 已随 raw 基线方案删除）。
+        if (path != "tables/MAPINFOBASE.json" && path != "tables/QUESTS.json") return null
         val content = try {
-            ctx.assets.open("static-data/$path").bufferedReader().use { it.readText() }
+            ctx.assets.open("static-fallback/$path").bufferedReader().use { it.readText() }
         } catch (e: Exception) {
             return null
         }

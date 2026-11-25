@@ -18,6 +18,13 @@ QMAP1 布局：
   u16 LE exit_count
   exit_count * { u8 x, u8 y, u8 target_x, u8 target_y, u8 target_map_id }
 
+maps/index.bin 布局（QMIX1，供宿主一次读取后按 offset 切片）：
+  magic "QMIX1"（5 字节）
+  u32 LE count
+  count * { u32 LE map_id, u32 LE data_offset（从 index 文件起始）, u32 LE data_size }
+  拼接全部 QMAP1 原始字节（按 map_id 升序）
+  单文件 maps/m<id>.qmap 仍保留，作为单地图回退路径。
+
 运行：uv run python scripts/data/build_raw_base.py
 """
 from __future__ import annotations
@@ -116,12 +123,14 @@ def build_texts() -> tuple[dict, int]:
 
 def build_maps() -> tuple[dict, int, int]:
     files = sorted(
-        f for f in RAW_DIR.glob("m*.dat.bin") if f.stem[1:].split(".")[0].isdigit()
+        (f for f in RAW_DIR.glob("m*.dat.bin") if f.stem[1:].split(".")[0].isdigit()),
+        key=lambda p: int(p.stem[1:].split(".")[0]),
     )
     if len(files) != 416:
         raise ValueError(f"expected 416 map files, found {len(files)}")
     assets: dict = {}
     exit_total = 0
+    encoded: list[tuple[int, bytes]] = []  # (map_id, qmap bytes)，index 拼接用
     for f in files:
         map_id = int(f.stem[1:].split(".")[0])
         source = f.read_bytes()
@@ -165,7 +174,56 @@ def build_maps() -> tuple[dict, int, int]:
             "blocking_count": blocking_count,
             "exit_count": len(exits),
         }
+        encoded.append((map_id, qmap))
         exit_total += len(exits)
+
+    # QMIX1 单文件索引：header + 按 map_id 升序拼接的 QMAP1 原始字节
+    header = bytearray()
+    header += b"QMIX1"
+    header += len(encoded).to_bytes(4, "little")
+    blob = bytearray()
+    offset = 9 + len(encoded) * 12
+    for map_id, qmap in encoded:
+        header += map_id.to_bytes(4, "little")
+        header += offset.to_bytes(4, "little")
+        header += len(qmap).to_bytes(4, "little")
+        entry = assets[f"maps/m{map_id}"]
+        entry["index_offset"] = offset
+        entry["index_size"] = len(qmap)
+        blob += qmap
+        offset += len(qmap)
+    index_bytes = bytes(header + blob)
+    expected_index_len = 9 + len(encoded) * 12 + sum(len(q) for _, q in encoded)
+    if len(index_bytes) != expected_index_len:
+        raise ValueError(f"maps/index.bin: length {len(index_bytes)} != {expected_index_len}")
+    # 逐条目切片校验：切片字节与单文件一致、SHA-256 与 manifest hash 一致、反解 header 一致
+    for i, (map_id, qmap) in enumerate(encoded):
+        base = 9 + len(encoded) * 12
+        entry_base = 9 + i * 12
+        rmap_id = int.from_bytes(index_bytes[entry_base:entry_base + 4], "little")
+        roffset = int.from_bytes(index_bytes[entry_base + 4:entry_base + 8], "little")
+        rsize = int.from_bytes(index_bytes[entry_base + 8:entry_base + 12], "little")
+        if rmap_id != map_id:
+            raise ValueError(f"maps/index.bin entry {i}: map_id {rmap_id} != {map_id}")
+        slc = index_bytes[roffset:roffset + rsize]
+        if slc != qmap:
+            raise ValueError(f"maps/index.bin m{map_id}: slice differs from qmap bytes")
+        if sha256(slc) != assets[f"maps/m{map_id}"]["hash"]:
+            raise ValueError(f"maps/index.bin m{map_id}: slice hash != manifest hash")
+        if slc[:5] != b"QMAP1":
+            raise ValueError(f"maps/index.bin m{map_id}: bad magic")
+        entry = assets[f"maps/m{map_id}"]
+        rw, rh = slc[5], slc[6]
+        rblocking = int.from_bytes(slc[7:9], "little")
+        rexit_count = int.from_bytes(slc[9 + MATRIX_BYTES: 11 + MATRIX_BYTES], "little")
+        if (rw, rh, rblocking, rexit_count) != (
+            entry["width"], entry["height"], entry["blocking_count"], entry["exit_count"]
+        ):
+            raise ValueError(f"maps/index.bin m{map_id}: header mismatch vs manifest")
+    write_blob("maps/index.bin", index_bytes)
+    if (OUT_DIR / "maps/index.bin").read_bytes() != index_bytes:
+        raise ValueError("maps/index.bin: written file differs from encoded bytes")
+    assets["maps_index"] = {"hash": sha256(index_bytes), "count": len(encoded)}
     return assets, exit_total, len(files)
 
 
@@ -217,6 +275,8 @@ def main() -> None:
             path = OUT_DIR / f"{key}.bin"
         elif key.startswith("maps/"):
             path = OUT_DIR / f"{key}.qmap"
+        elif key == "maps_index":
+            path = OUT_DIR / "maps" / "index.bin"
         else:
             path = OUT_DIR / f"{key}.bin"
         actual = sha256(path.read_bytes())

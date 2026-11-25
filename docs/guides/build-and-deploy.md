@@ -331,7 +331,7 @@ ART 的 `FATAL EXCEPTION` 看 `java-crash.log` 与 logcat。
 | `scripts/data/export_snasys.py` | 解码 `i_tile` / `i_mapfeature` / `i_worldmap` → `apk/static-data/json/snasys/*.json` | 地图与地形原始数据更新后 |
 | `scripts/data/export_map_tiles.py` | 解析 416 个 map 文件 → 通行矩阵与出口目标 JSON | 地图原始数据更新后 |
 | `scripts/maintenance/build_game_variant_table.py` | 可单独运行 `uv run python scripts/maintenance/build_game_variant_table.py [--all]`；读取 `apk/game-apk/*.apk`、`history/*.apk`、`history/*.xapk` 的 arm64 `libgame.so`，按 md5 生成游戏变体/能力对照表 `module/app/src/main/cpp/game/variants/game_variant_table.inc`；无 arm64 库的 APK 告警跳过，md5 重复则拒绝生成，输出确定性（无时间戳，可重复运行）。它也是 `check_arch.py` 默认预检的首步；使用 `--only` 选择其他步骤时不会运行 | 新增或更新游戏 APK 后可单独运行；默认静态预检会刷新该表，生成的 `.inc` 与模块代码一并提交 |
-| `scripts/data/package_assets.py` | 静态数据重打包进模块 assets（28 表 + zh-Hans/en 语言） | 静态数据 JSON 更新后、构建模块前 |
+| `scripts/data/package_assets.py` | 生成原版 raw 基线（表/文本/地图/eventdata）到 `static-raw/base`，并只保留 MAPINFOBASE/QUESTS 两个回退 JSON | 原版 raw 源更新后、构建模块前 |
 
 #### 3.4.4 设备与分析辅助
 

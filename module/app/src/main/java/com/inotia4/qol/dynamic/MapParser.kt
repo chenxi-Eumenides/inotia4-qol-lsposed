@@ -1,7 +1,5 @@
 package com.inotia4.qol.dynamic
 
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.Base64
 
 /**
@@ -25,19 +23,16 @@ import java.util.Base64
  * - exits.json: {"m20":{"mapId":20,"width":..,"height":..,"exits":[{"x":..,"y":..,"targetMapId":..,"targetX":..,"targetY":..}, ...]}, ...}
  *
  * 与 Python 脚本的已知差异：
- * - Python 按文件名字符串序（sorted）遍历并写 dict；本实现按 mapId 数值序遍历以保确定性。
- *   org.json 的 JSONObject 本身不保序，JSON 对象语义无序，schema 与内容不受影响。
- * - Python 过滤 `m*.dat.bin` 且 stem 数字校验（isdigit）；本实现按接口约定只接受
- *   `m<数字>.dat` 文件名（[MAP_FILE] 全匹配），不匹配的条目忽略。
+ * - Python 按文件名字符串序（sorted）遍历并写 dict；运行时 MapTask 按 mapId 数值序遍历并
+ *   以流式 StringBuilder 追加（appendParsed），条目顺序确定。JSON 对象语义无序，schema 与内容不受影响。
+ * - Python 过滤 `m*.dat.bin` 且 stem 数字校验（isdigit）；运行时由 MapTask 按
+ *   `m<数字>.dat.jpg` 资产名提取 mapId 后传入 [appendParsed]，不匹配的条目不进入列表。
  *
- * 运行时主线程分帧解析可改用 [appendOne]：逐图解析并追加到调用方持有的 JSON 对象，
- * 不需要一次性构建全部地图。
+ * 运行时主线程分帧解析改用 [appendParsed]：把 [parseMapData]/[decodeQmap] 的结果
+ * 追加到调用方持有的 JSON 对象，不需要一次性构建全部地图。
  */
 object MapParser {
     private const val MATRIX = 64
-
-    /** 仅接受 `m<数字>.dat`，捕获 mapId。 */
-    private val MAP_FILE = Regex("""^m(\d+)\.dat$""")
 
     // 0x11210c-0x11225c cmp 指令提取的阻挡 tile ID（精确匹配）
     private val BLOCKING_TILES_EXACT = intArrayOf(
@@ -58,6 +53,23 @@ object MapParser {
         val targetY: Int,
     )
 
+    /** 单图解析结果（raw QMAP1 编解码与 JSON 投影共用的中间表示）。 */
+    class ParsedMapData(
+        val width: Int,
+        val height: Int,
+        val matrix: ByteArray,
+        val blockingCount: Int,
+        val exits: List<ExitData>,
+    )
+
+    class ExitData(
+        val x: Int,
+        val y: Int,
+        val targetMapId: Int,
+        val targetX: Int,
+        val targetY: Int,
+    )
+
     private class ParsedMap(
         val width: Int,
         val height: Int,
@@ -66,74 +78,116 @@ object MapParser {
         val exits: List<Exit>,
     )
 
+    private fun Exit.toData() = ExitData(x, y, targetMapId, targetX, targetY)
+
     /**
-     * files: 文件名（如 "m0.dat"）→ 解码后的字节。返回 path→JSON 字符串，
-     * key 固定为 "maps/tiles.json" 与 "maps/exits.json"。
-     *
-     * 跳过逻辑与 Python 一致：len<5 的坏文件仍写入 tiles.json（width/height/blockingCount
-     * 为 0、tiles 为全零矩阵），只是没有 exits，因而不出现在 exits.json；
-     * exits 为空的地图同样只写 tiles.json。
+     * 解析单个 map 文件字节（算法与 [parseMapTiles] 同源），供 QMAP1 编码使用。
      */
-    fun build(files: Map<String, ByteArray>): Map<String, String> {
-        val tiles = JSONObject()
-        val exits = JSONObject()
-
-        val entries = files.mapNotNull { (name, data) ->
-            MAP_FILE.matchEntire(name)?.let { Triple(it.groupValues[1].toInt(), name, data) }
-        }.sortedBy { it.first }
-
-        for ((_, name, data) in entries) {
-            appendOne(name, data, tiles, exits)
-        }
-
-        return linkedMapOf(
-            "maps/tiles.json" to tiles.toString(),
-            "maps/exits.json" to exits.toString(),
-        )
+    fun parseMapData(data: ByteArray): ParsedMapData {
+        val parsed = parseMapTiles(data)
+        return ParsedMapData(parsed.width, parsed.height, parsed.matrix, parsed.blockingCount, parsed.exits.map { it.toData() })
     }
 
     /**
-     * 解析一个地图，追加到调用方持有的 JSON 对象。
-     * @return true 表示文件名合法且已处理；false 表示文件名不符合 m<数字>.dat。
+     * 把解析结果追加到调用方持有的 tiles/exits 流式 JSON（StringBuilder），输出的
+     * 条目 schema 与旧 JSONObject 版一致：tiles 为对象成员 `m<id>":{...}`（逗号由
+     * 本方法按流内已有内容管理），exits 仅在存在出口时追加。
      */
-    fun appendOne(
-        name: String,
-        data: ByteArray,
-        tiles: JSONObject,
-        exits: JSONObject,
-    ): Boolean {
-        val mapId = MAP_FILE.matchEntire(name)?.groupValues?.get(1)?.toInt() ?: return false
-        val parsed = parseMapTiles(data)
-
-        val tileEntry = JSONObject()
-            .put("mapId", mapId)
-            .put("width", parsed.width)
-            .put("height", parsed.height)
-            .put("blockingCount", parsed.blockingCount)
-            .put("tiles", Base64.getEncoder().encodeToString(parsed.matrix))
-        tiles.put("m$mapId", tileEntry)
-
-        if (parsed.exits.isNotEmpty()) {
-            val exitArray = JSONArray()
-            for (exit in parsed.exits) {
-                exitArray.put(
-                    JSONObject()
-                        .put("x", exit.x)
-                        .put("y", exit.y)
-                        .put("targetMapId", exit.targetMapId)
-                        .put("targetX", exit.targetX)
-                        .put("targetY", exit.targetY),
-                )
-            }
-            val exitEntry = JSONObject()
-                .put("mapId", mapId)
-                .put("width", parsed.width)
-                .put("height", parsed.height)
-                .put("exits", exitArray)
-            exits.put("m$mapId", exitEntry)
+    fun appendParsed(mapId: Int, parsed: ParsedMapData, tiles: StringBuilder, exits: StringBuilder) {
+        if (tiles.isNotEmpty()) tiles.append(',')
+        tiles.append('"').append('m').append(mapId).append('"').append(':').append('{')
+            .append("\"mapId\":").append(mapId)
+            .append(",\"width\":").append(parsed.width)
+            .append(",\"height\":").append(parsed.height)
+            .append(",\"blockingCount\":").append(parsed.blockingCount)
+            .append(",\"tiles\":\"")
+            .append(Base64.getEncoder().encodeToString(parsed.matrix))
+            .append("\"}")
+        if (parsed.exits.isEmpty()) return
+        if (exits.isNotEmpty()) exits.append(',')
+        exits.append('"').append('m').append(mapId).append('"').append(':').append('{')
+            .append("\"mapId\":").append(mapId)
+            .append(",\"width\":").append(parsed.width)
+            .append(",\"height\":").append(parsed.height)
+            .append(",\"exits\":[")
+        for ((index, exit) in parsed.exits.withIndex()) {
+            if (index > 0) exits.append(',')
+            exits.append('{')
+                .append("\"x\":").append(exit.x)
+                .append(",\"y\":").append(exit.y)
+                .append(",\"targetMapId\":").append(exit.targetMapId)
+                .append(",\"targetX\":").append(exit.targetX)
+                .append(",\"targetY\":").append(exit.targetY)
+                .append('}')
         }
+        exits.append("]}")
+    }
 
-        return true
+    /**
+     * 编码 raw 单图 blob（QMAP1）：
+     * magic(5) + width(1) + height(1) + blocking_count(u16 LE) + matrix[4096] +
+     * exit_count(u16 LE) + exits*(x,y,targetX,targetY,targetMapId 各 1 字节)。
+     * 与 scripts/data/build_raw_base.py 的 QMAP1 编码逐字节一致。
+     */
+    fun encodeQmap(parsed: ParsedMapData): ByteArray {
+        require(parsed.matrix.size == 64 * 64) { "matrix must be 4096 bytes" }
+        val out = ByteArray(11 + parsed.matrix.size + parsed.exits.size * 5)
+        out[0] = 'Q'.code.toByte(); out[1] = 'M'.code.toByte()
+        out[2] = 'A'.code.toByte(); out[3] = 'P'.code.toByte()
+        out[4] = '1'.code.toByte()
+        out[5] = parsed.width.toByte()
+        out[6] = parsed.height.toByte()
+        out[7] = (parsed.blockingCount and 0xFF).toByte()
+        out[8] = ((parsed.blockingCount shr 8) and 0xFF).toByte()
+        parsed.matrix.copyInto(out, 9)
+        val exitPos = 9 + parsed.matrix.size
+        out[exitPos] = (parsed.exits.size and 0xFF).toByte()
+        out[exitPos + 1] = ((parsed.exits.size shr 8) and 0xFF).toByte()
+        var pos = exitPos + 2
+        for (exit in parsed.exits) {
+            out[pos] = exit.x.toByte()
+            out[pos + 1] = exit.y.toByte()
+            out[pos + 2] = exit.targetX.toByte()
+            out[pos + 3] = exit.targetY.toByte()
+            out[pos + 4] = exit.targetMapId.toByte()
+            pos += 5
+        }
+        return out
+    }
+
+    /**
+     * 解码 raw 单图 blob（[encodeQmap] 的逆运算）；格式不符时返回 null。
+     */
+    fun decodeQmap(blob: ByteArray): ParsedMapData? {
+        if (blob.size < 11 + 64 * 64) return null
+        if (blob[0] != 'Q'.code.toByte() || blob[1] != 'M'.code.toByte() ||
+            blob[2] != 'A'.code.toByte() || blob[3] != 'P'.code.toByte() ||
+            blob[4] != '1'.code.toByte()
+        ) {
+            return null
+        }
+        val width = blob[5].toInt() and 0xFF
+        val height = blob[6].toInt() and 0xFF
+        val blockingCount = (blob[7].toInt() and 0xFF) or ((blob[8].toInt() and 0xFF) shl 8)
+        val matrix = blob.copyOfRange(9, 9 + 64 * 64)
+        val exitPos = 9 + 64 * 64
+        val exitCount = (blob[exitPos].toInt() and 0xFF) or ((blob[exitPos + 1].toInt() and 0xFF) shl 8)
+        if (blob.size < exitPos + 2 + exitCount * 5) return null
+        val exits = ArrayList<ExitData>(exitCount)
+        var pos = exitPos + 2
+        for (e in 0 until exitCount) {
+            exits.add(
+                ExitData(
+                    blob[pos].toInt() and 0xFF,
+                    blob[pos + 1].toInt() and 0xFF,
+                    blob[pos + 4].toInt() and 0xFF,
+                    blob[pos + 2].toInt() and 0xFF,
+                    blob[pos + 3].toInt() and 0xFF,
+                ),
+            )
+            pos += 5
+        }
+        return ParsedMapData(width, height, matrix, blockingCount, exits)
     }
 
     /**
