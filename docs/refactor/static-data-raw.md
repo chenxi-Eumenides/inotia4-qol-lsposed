@@ -6,7 +6,7 @@
 
 - 不引入 SQLite。
 - 原版预解析为 raw 基线；变体按内容哈希复用，变化资源才解析。
-- 单张表按需直接读取，不进帧队列、不返回 pending。
+- 内部游戏主线程领取表时直接读取；HTTP 单表只返回 ticket，解析由游戏帧票据任务执行。
 - 帧队列只服务批量任务：全量 maps、events、可选全量文本。
 - 旧 JSON 仍是读取方兼容层，按需生成，不再全量导入 native。
 
@@ -116,7 +116,7 @@ StaticData.read("tables/NAME.json")
   -> 返回 payload
 ```
 
-- 不排队、不 pending。
+- 内部调用线程直接读取；HTTP 路径使用票据，不在此同步执行。
 - 表 JSON schema 与现有 `static-data/tables/<NAME>.json` 完全一致。
 - JSON 生成时按既有 `TEXT_ID_FIELDS` 注入 `text_<offset>`。
 
@@ -149,7 +149,7 @@ exit_count * { u8 x, u8 y, u8 target_x, u8 target_y, u8 target_map_id }
 ### 事件
 
 - `eventdata.bin` 原始 blob；事件 JSON 仍由 `EventParser` 生成。
-- `reverse/events.json` 属于批量投影，帧任务生成；首请求 pending。
+- `reverse/events.json` 属于批量投影，帧任务生成；HTTP 首请求返回 ticket，完成经 tickets 回取。
 - 事件 raw 的 hash 与基线相同则复用基线 blob，不重复解码。
 
 ## 变体复用
@@ -171,7 +171,7 @@ exit_count * { u8 x, u8 y, u8 target_x, u8 target_y, u8 target_map_id }
 - `DynamicStaticData.start` 启动帧驱动，MAPINFOBASE 失败后每 120 帧重试（最多 8 次）；
   缓存 maps 且变体一致时 `restoreCachedMaps` 在 native catalog 初始化后恢复 tiles/exits，
   不等待 HTTP 首次请求。
-- `DataController`：表/文本直接读；maps/events 保留 pending。
+- `DataController`：所有静态数据读请求立即返回 ticket；生成/注入由帧票据任务或批任务完成。
 - `ModuleRuntimeBootstrap`：调用 `RawStaticData.start`；启动期只尝试 MAPINFOBASE（map names 回退/重试），不解析全量表。
 
 ## 删除/迁移
@@ -189,5 +189,5 @@ exit_count * { u8 x, u8 y, u8 target_x, u8 target_y, u8 target_map_id }
 - 单表 HTTP 立即返回 ticket；票据 done 后 result 为完整 JSON，不再使用 HTTP pending 语义。
 - 变体相同表/地图/文本复用基线，不写新 blob。
 - 变体变化表只生成新 blob，不重写其他资源。
-- maps/events 仍可批量生成，首请求 pending。
+- maps/events 批量生成，首请求返回 ticket，完成经 tickets 回取。
 - `static-data` 运行时缓存不再需要 16MB 全量 JSON 导入。
