@@ -75,6 +75,7 @@ CURATION = {
     # 支持 block3 内嵌 WH96v002；两版同源，按内嵌能力登记。
     "艾诺迪亚4_狂暴_v1.4.3.apk": CAP_WAREHOUSE_INLINE,
     "艾诺迪亚4_狂暴_v1.4.4.apk": CAP_WAREHOUSE_INLINE,
+    "艾诺迪亚4_狂暴_v1.4.5.apk": CAP_WAREHOUSE_INLINE,
 }
 
 # v28 and v29 ship the same libgame.so; retain the existing v29 runtime label.

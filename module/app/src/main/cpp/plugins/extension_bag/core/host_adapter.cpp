@@ -430,6 +430,16 @@ bool extension_handle_backpack_equip() {
     // are irrelevant here; a backpack item cannot be placed in an item slot.
     // When all native bag slots are occupied, fall through to the extension
     // bag slots. C18 variant space 1 has no backpack-item path.
+    if (!module_source && ::qol::extension_bag::access::host().inventory_extras != nullptr &&
+        ::qol::extension_bag::access::host().inventory_extras->read.empty_bag_slot != nullptr) {
+        int32_t native_empty = -1;
+        const QolResult empty_result = ::qol::extension_bag::access::host()
+                                           .inventory_extras->read.empty_bag_slot(&native_empty);
+        QOL_LOG_INFO(QolDomain::kExtensionBag,
+                     "backpack equip probe native_empty=%d ok=%d src=%d/%d",
+                     native_empty, qol::contracts::succeeded(empty_result) ? 1 : 0, source_bag,
+                     source_slot);
+    }
     if (!module_source && native_bag_slot_available()) return false;
     if (module_source && native_bag_slot_available()) {
         const auto* extras = ::qol::extension_bag::access::host().inventory_extras;
