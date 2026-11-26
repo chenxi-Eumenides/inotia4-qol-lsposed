@@ -1,3 +1,9 @@
+#!/usr/bin/env python3
+"""离线网页工具生成器：从静态地图数据生成 tools/web/map-arranger.html。
+
+离线兼容/网页工具，不是运行时数据源：输入为 apk/static-data/json 离线样本
+（MAPINFOBASE/tiles/exits），运行时不读取也不依赖本脚本与产物。
+"""
 import base64
 import json
 from io import BytesIO

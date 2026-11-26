@@ -4,7 +4,8 @@
 raw 基线方案（docs/refactor/static-data-raw.md）：
 - 表/文本/地图/eventdata 全部由 build_raw_base.py 从 apk/static-data/raw 生成到
   module/app/src/main/assets/static-raw/base/。
-- 仅保留两个启动/派生回退 JSON：tables/MAPINFOBASE.json、tables/QUESTS.json。
+- 仅保留一个派生回退 JSON：tables/QUESTS.json（QUESTS 仅 Kotlin 派生消费，不在
+  100 表 catalog）；MAPINFOBASE 回退已删除，raw 未准备时读取方拿 null，HTTP 返回 503。
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ JSON_DIR = ROOT / "apk" / "static-data" / "json"
 ASSET_DIR = ROOT / "module" / "app" / "src" / "main" / "assets"
 LEGACY_DIR = ASSET_DIR / "static-data"
 FALLBACK_DIR = ASSET_DIR / "static-fallback"
-FALLBACK_TABLES = ["MAPINFOBASE", "QUESTS"]
+FALLBACK_TABLES = ["QUESTS"]
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_raw_base import main as build_raw_base  # noqa: E402

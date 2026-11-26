@@ -299,7 +299,7 @@ UI 状态查询不再返回 `DialogContent` 对象；统一从 `GET /api/ui/stat
 
 ### 静态数据表
 
-每条记录结构见 `apk/static-data/json/tables/<表名>.json`，已验证主要表：
+每条记录结构见 `apk/static-data/json/tables/<表名>.json`（离线样本，非运行时依赖；运行时由 raw 基线直读生成同 schema JSON），已验证主要表：
 - **ITEMDATABASE**（物品，1,018 条）：记录 = `{ "hex", "u16", "text_0" }`，+0 名称 text_id
 - **MONDATABASE**（怪物，553 条）：+0 名称、+0x0f~0x14 六项成长属性、+0x22 技能起点、+0x23 技能数
 - **QUESTINFOBASE**（任务，507 条）：+0 u16[0] **任务链/组 ID**（非 quest_id！如 13=导入战斗链[19/20/21/22/381]、21=突破军用仓库链[61/62]）、+2 标题、+6 高字节 bit5=任务菜单隐藏（战斗/教学任务）、+12 职业需求、+14 详情、+16 接取后对话、+18 交付对话、+26/+28 奖励起止；**任务真实标识 = 记录下标（0-506），运行时 QUESTSYSTEM 槽数组 questId 即按下标索引**（2026-08-16 定案）；**主线/支线判定见 QUESTGROUPBASE**

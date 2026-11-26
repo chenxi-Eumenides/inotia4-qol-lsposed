@@ -4,7 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 事件数据集导出器：在 Android 运行时生成与 `reverse/events.json` 相同 schema 的数据集。
+ * 事件数据集导出器：在 Android 运行时生成与旧 `reverse/events.json` 相同 schema 的
+ * HTTP/内存投影（story-events 端点直读），不落全局文件。
  *
  * 来源与算法依据：
  * - 控制流自 `scripts/data/vendor/export_reverse_datasets.py` 移植：

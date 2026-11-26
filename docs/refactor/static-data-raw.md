@@ -8,9 +8,10 @@ HTTP/JSON 仅输出；无票据、无全局 maps/events JSON；旧 JSON 注入 J
 
 - 不引入 SQLite。
 - 原版预解析为 raw 基线；变体按内容哈希复用，变化资源才解析。
-- 内部游戏主线程领取表时直接读取；HTTP 单表在 HTTP 线程从已准备 raw 直读。
-- 帧队列只服务批量任务：全量 maps、events、可选全量文本。
-- 旧 JSON 不再是运行时输入（仅 `apk/static-data/json` 离线参考）。
+- 内部游戏主线程领取表时直接读取；HTTP 单表/文本/事件/单图在 HTTP 线程从已准备
+  raw 直读（无票据，无全局 maps/events JSON）。
+- 游戏帧队列只服务帧准备状态机：game/text/event LZMA 原子解码、切表/地图游标
+  分片、native root materialize 与激活；无全量投影任务。
 
 ## 存储布局
 
@@ -63,8 +64,11 @@ qol/static-data/raw/
   variants/<variant>.json   # 变体 manifest
   blobs/<sha256>            # 变体独有 raw blob
   decoded/<source-sha>      # 解码后的 game/text/event/map 源缓存
-  json/<blob-sha>/...       # JSON 投影缓存
+  native/                   # native static_raw root（materialize 产物，见下）
 ```
+
+无 `json/` 投影缓存目录：JSON 投影一律由调用线程按需生成，只存内存
+（`StaticData.cache` 上限 64 条），不落盘。
 
 `active.json` / `variants/*.json`：
 
@@ -94,7 +98,7 @@ qol/static-data/raw/
 
 ## 读取语义
 
-### 单张表（Phase 2B 起 HTTP 线程直读）
+### 单张表（HTTP 线程直读）
 
 ```
 GET /api/system/tables/NAME
@@ -103,21 +107,15 @@ GET /api/system/tables/NAME
   -> 未准备 503 `static data not ready`；未知表 404
 ```
 
-内部 Kotlin 读取（`StaticData.read`，游戏主线程）仍可直接生成：
+内部 Kotlin 读取（`StaticData.read`，调用线程直接生成，不落盘）：
 
 ```
 StaticData.read("tables/NAME.json")
-  -> json/<hash>/tables/NAME.json 命中：返回
-  -> active manifest 查 NAME
-  -> 缺失：解码 game.dat，切出 table blob，算 hash
-       hash 在 base manifest：source=base，不复制
-       否则：写 blobs/<hash>，source=variant
-  -> 只生成这一张表的 JSON
-  -> 写 json/<hash>/tables/NAME.json
-  -> 返回 payload
+  -> 内存缓存命中（ConcurrentHashMap，上限 64 条）：返回
+  -> RawStaticData.readJson：active/基线 manifest 查 NAME，blob 直读生成 JSON
+  -> 只生成这一张表的 JSON；QUESTS 之外无 asset 回退，raw 未准备返回 null
 ```
 
-- 内部调用线程直接读取；HTTP 路径同步直读，不登记票据。
 - 表 JSON schema 与现有 `static-data/tables/<NAME>.json` 完全一致。
 - JSON 生成时按 `TEXT_ID_FIELDS`（18 张表，映射与 `scripts/data/export_tables.py`
   逐项一致，由 `scripts/data/check_text_fields.py` 对拍）注入 `text_<offset>`。
@@ -125,10 +123,12 @@ StaticData.read("tables/NAME.json")
 ### 文本
 
 - `text/<lang>.bin` 是原始 memorytext blob（u32 count + count*3 offsets + UTF-8）。
-- `textJson(lang)` 直接按需生成 `text/<lang>.json`，缓存到 `json/<hash>/text/<lang>.json`。
+- `textJson(lang)` 直接按需生成 `text/<lang>.json`，只在调用线程内存中构建，
+  不写任何磁盘缓存。
 - 文本 hash 与基线相同则直接读基线 blob。
-- 启动期仅 `MAPINFOBASE` 一张表用于 map names 回退；`static-fallback/` 只保留
-  `tables/MAPINFOBASE.json` 与 `tables/QUESTS.json`，其余旧 JSON 已删除。
+- 无启动期表回退：`static-fallback/` 仅保留 `tables/QUESTS.json`（QUESTS 是
+  Kotlin 派生消费的富化数据，不在 100 表 catalog，raw 无对应切表）；其余路径
+  raw 未准备时读取方拿 null，HTTP 端点返回 503 not-ready。
 
 ### 地图
 
@@ -158,7 +158,7 @@ exit_count * { u8 x, u8 y, u8 target_x, u8 target_y, u8 target_map_id }
 
 ### native raw root（Phase 2B）
 
-帧准备完成后 materialize 到 `qol/static-data/raw/native/` 并激活：
+帧准备流程 materialize 到 `qol/static-data/raw/native/` 并激活：
 
 ```
 qol/static-data/raw/native/
@@ -168,13 +168,20 @@ qol/static-data/raw/native/
   maps/m<id>.qmap           # 416 图
 ```
 
+- 数据文件共 517 个：100 表 + text/zh-Hans.bin + 416 图；`.files.json` 为清单
+  marker。
+- materialize 分两遍（`RawStaticDataFrames.nativePass`，日志 `pass=0/1`）：
+  pass 0 基线兜底遍在启动早期即落盘并激活，全部走基线 blob，不依赖任何游戏
+  LZMA 解码（native world_teleport 等消费方立即就绪）；pass 1 变体就绪遍在
+  变体解码推进后按清单增量重写差异文件并重新激活（set_root 幂等清缓存）。
 - 由 `RawStaticDataFrames` 的 NATIVE_FILES/NATIVE_ACTIVATE 阶段在游戏帧内落盘
   （25ms 软预算跨帧）并调用 `nativeSetStaticRawRoot` 激活 native `static.data`；
   失败按帧重试。
 - 快路径：`.files.json` 与当前 manifest 哈希一致且文件齐全时零重写；
   激活调用每次进程启动仍执行（native 侧 set_root 清缓存）。
 - native 消费方（world_teleport 的 map_info/tiles、save_backup map names）经
-  static_raw root 读取，不再依赖 catalog 注入的全局 maps JSON。
+  static_raw root 读取；无任何 JSON 注入面（core.data catalog、tiles/exits
+  注入缓存均已删除）。
 
 ### 事件
 
@@ -199,8 +206,9 @@ qol/static-data/raw/native/
   原子阶段）、TABLES/MAPS 游标分片、native root materialize 与激活；里程碑
   （PROGRESS_TABLES/PROGRESS_ALL）由 `StaticDataFrames` 消费。
 - `StaticDataFrames`：native `infra::scheduler` logic-pre 帧驱动入口（JNI 绑定
-  `com/inotia4/qol/StaticDataFrames#onGameFrame(J)V`）；表准备里程碑帧内排队
-  map names / item / quest 派生刷新，每帧至多推进一个派生任务。
+  `com/inotia4/qol/StaticDataFrames#onGameFrame(J)V`）；onGameFrame 只推进 raw
+  准备状态机；表准备里程碑（PROGRESS_TABLES）触发的 map names / item / quest
+  派生刷新在后台单线程（`qol-static-derived`）串行执行，不占游戏帧。
 - `RawStaticDataJson`/`RawMapJson`：HTTP 线程 JSON 直读投影（tables/text/events/maps），
   只读已准备 raw，不解码、不落盘、不注入 native、不走票据；events 构建有
   single-flight 锁。
@@ -268,8 +276,10 @@ qol/static-data/raw/native/
 - 变体相同表/地图/文本复用基线，不写新 blob；同变体重启走免解码快路径，
   native root materialize 零重写。
 - 变体变化表只生成新 blob，不重写其他资源。
-- 帧准备完成后 native root（tables/100 + text/zh-Hans + maps/416）materialize 并
-  调用 `nativeSetStaticRawRoot` 激活；日志可见 `static raw root activated`。
+- 帧准备完成后 native root（tables/100 + text/zh-Hans + maps/416，共 517 个数据
+  文件）materialize 并调用 `nativeSetStaticRawRoot` 激活；日志可见
+  `static raw root activated`（pass=0 基线兜底、pass=1 变体就绪各一次）。
+- `static-fallback/` 仅含 `tables/QUESTS.json`；无 MAPINFOBASE 等启动期表回退。
 - 不再生成/读取 `maps/tiles.json`、`maps/exits.json`、`reverse/events.json` 文件；
   `static-data` 运行时缓存不再需要 16MB 全量 JSON 导入。
 - 无旧 JSON 注入面：`NativeBridge.kt` 无 `nativeSetTilesData`/`nativeSetWorldMapExits`

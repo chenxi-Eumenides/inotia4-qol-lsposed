@@ -6,7 +6,8 @@ import java.util.Base64
  * 地图瓦片矩阵与出口数据解析器（运行时动态静态数据）。
  *
  * 移植自 scripts/data/export_map_tiles.py（离线导出脚本），供运行时从 LZMA 解码后的
- * map 文件字节生成与 `static-data/maps/tiles.json`、`maps/exits.json` 完全一致的 JSON。
+ * map 文件字节生成与旧 `static-data/maps/tiles.json`、`maps/exits.json` 相同 schema 的
+ * HTTP/内存投影（单图 tiles/exits 端点直读），不落全局文件。
  *
  * 算法依据（见 Python 脚本 docstring 及 docs 反汇编记录）：
  * - MAP_LoadBase (0x112060)：11-bit tile ID = (byte1 & 0x7) << 8 | byte2；
@@ -23,13 +24,13 @@ import java.util.Base64
  * - exits.json: {"m20":{"mapId":20,"width":..,"height":..,"exits":[{"x":..,"y":..,"targetMapId":..,"targetX":..,"targetY":..}, ...]}, ...}
  *
  * 与 Python 脚本的已知差异：
- * - Python 按文件名字符串序（sorted）遍历并写 dict；运行时 MapTask 按 mapId 数值序遍历并
- *   以流式 StringBuilder 追加（appendParsed），条目顺序确定。JSON 对象语义无序，schema 与内容不受影响。
- * - Python 过滤 `m*.dat.bin` 且 stem 数字校验（isdigit）；运行时由 MapTask 按
- *   `m<数字>.dat.jpg` 资产名提取 mapId 后传入 [appendParsed]，不匹配的条目不进入列表。
+ * - Python 按文件名字符串序（sorted）遍历并写 dict；运行时由调用方按 mapId 数值序
+ *   逐图解析（RawStaticData/RawMapJson）。JSON 对象语义无序，schema 与内容不受影响。
+ * - Python 过滤 `m*.dat.bin` 且 stem 数字校验（isdigit）；运行时按
+ *   `m<数字>.dat.jpg` 资产名提取 mapId，不匹配的条目不进入列表。
  *
- * 运行时主线程分帧解析改用 [appendParsed]：把 [parseMapData]/[decodeQmap] 的结果
- * 追加到调用方持有的 JSON 对象，不需要一次性构建全部地图。
+ * 运行时投影只消费 [parseMapData]/[decodeQmap]/[encodeQmap]；[appendParsed] 是
+ * 旧 maps 批投影的流式追加入口，该路径已随 Phase 2B 删除，当前无调用方。
  */
 object MapParser {
     private const val MATRIX = 64

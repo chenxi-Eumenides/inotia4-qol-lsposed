@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """离线解析 416 个 map 文件，输出通行矩阵 JSON + 出口目标 JSON。
 
+离线兼容工具（历史导出物 + schema 对拍样本），不是运行时数据源：运行时地图
+数据唯一来源是 raw 基线（docs/refactor/static-data-raw.md），运行时投影由
+MapParser 按 QMAP1 解码，不读取本脚本输出。
+
 按 MAP_LoadBase (0x112060) 反汇编逻辑：
 - 11-bit tile ID 编码：(byte1 & 0x7) << 8 | byte2
 - matrix 字节：(byte1 >> 4) | (0x40 if blocking)
@@ -22,7 +26,7 @@
 tiles.json: {"m0": {"mapId":0,"width":..,"height":..,"blockingCount":..,"tiles":"<base64 of 4096 bytes>"}, ...}
 exits.json: {"m20": {"mapId":20,"width":..,"height":..,"exits":[{"x":..,"y":..,"targetMapId":..,"targetX":..,"targetY":..}, ...]}, ...}
 
-运行：uv run python scripts/parse/export_map_tiles.py
+运行：uv run python scripts/data/export_map_tiles.py
 """
 from __future__ import annotations
 import base64
