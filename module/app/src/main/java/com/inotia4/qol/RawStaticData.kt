@@ -301,7 +301,7 @@ object RawStaticData {
     internal fun nativeRootBlob(context: Context, relPath: String): ByteArray? {
         val key = when {
             relPath.startsWith("tables/") && relPath.endsWith(".bin") ->
-                relPath.removePrefix("tables/").removeSuffix(".bin")
+                relPath.removeSuffix(".bin")
             relPath == "text/zh-Hans.bin" -> "text/zh-Hans"
             relPath.startsWith("maps/m") && relPath.endsWith(".qmap") ->
                 relPath.removePrefix("maps/m").removeSuffix(".qmap").toIntOrNull()
@@ -318,6 +318,11 @@ object RawStaticData {
             val baseHash = baseManifest()?.optJSONObject("assets")?.optJSONObject(key)?.optString("hash")
             if (!baseHash.isNullOrEmpty()) {
                 blobFor(context, key, baseHash, suffix)?.let { return it }
+                // base manifest 只证明期望 hash；这里直接读模块资产再校验，避免把
+                // 可读的基础 blob 误判为缺失（native root materialize 只允许基线兜底）。
+                val bytes = RawStaticDataIo.readAsset(context, "$BASE/$key$suffix")
+                if (bytes != null && RawStaticDataIo.sha256Hex(bytes) == baseHash) return bytes
+                LogFile.warn(LogDomain.HTTP, "raw native base blob unreadable: $key")
             }
         }
         return null

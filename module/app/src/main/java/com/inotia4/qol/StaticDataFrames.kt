@@ -45,6 +45,15 @@ object StaticDataFrames {
     @JvmStatic
     fun onGameFrame(frame: Long) {
         val app = appContext ?: return
+        try {
+            runFrame(app, frame)
+        } catch (t: Throwable) {
+            // native trampoline 会清掉 JNI 异常；不在这里记录会导致帧驱动静默停摆。
+            LogFile.error(LogDomain.HTTP, "static frame task failed frame=$frame", t)
+        }
+    }
+
+    private fun runFrame(app: android.content.Context, frame: Long) {
         val progress = RawStaticDataFrames.onFrame(app, frame)
         if (progress and RawStaticDataFrames.PROGRESS_TABLES != 0) {
             if (!derivedQueuedLogged) {

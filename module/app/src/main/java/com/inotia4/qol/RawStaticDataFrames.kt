@@ -247,6 +247,7 @@ internal object RawStaticDataFrames {
             nativePaths = nativeEntries!!.keys.toList()
             nativeMarker = readNativeMarker(context)
             nativePos = 0
+            LogFile.info(LogDomain.HTTP, "static raw root files=${nativePaths!!.size}")
         }
         val entries = nativeEntries ?: return true
         val paths = nativePaths ?: return true
@@ -274,6 +275,9 @@ internal object RawStaticDataFrames {
             if (marker[relPath] != expected || !File(root, relPath).isFile) {
                 val blob = RawStaticData.nativeRootBlob(context, relPath)
                 if (blob == null || !RawStaticDataIo.atomicWrite(File(root, relPath), blob)) {
+                    if (blob == null) {
+                        LogFile.warn(LogDomain.HTTP, "raw native blob missing: $relPath")
+                    }
                     val attempts = (nativeAttempts[relPath] ?: 0) + 1
                     nativeAttempts[relPath] = attempts
                     if (attempts >= MAX_STEP_ATTEMPTS) {
