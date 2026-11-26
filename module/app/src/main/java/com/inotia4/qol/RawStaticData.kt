@@ -36,6 +36,8 @@ object RawStaticData {
 
     /** 游戏 assets 内地图/容器资源目录（RawStaticDataFrames MAPS 阶段列表地图 id 用）。 */
     internal const val GAME_RES = "common/game_res"
+    /** 游戏 assets 内地图容器文件名（m<id>.dat.jpg）→ id 提取；CHECK fastPath 与 MAPS 共用。 */
+    internal val MAP_ID_FILE = Regex("""^m(\d+)\.dat\.jpg$""")
     private const val GAME_DAT = "game.dat.jpg"
     private const val TEXT_ZH = "memorytext_zhhans.dat.jpg"
     private const val TEXT_EN = "memorytext_en.dat.jpg"
@@ -242,7 +244,13 @@ object RawStaticData {
                 ?: return null
             val hash = entry.optString("hash")
             if (hash.isEmpty()) return null
-            val blob = blobFor(context, key, hash, baseSuffix = ".qmap") ?: return null
+            val blob = if (baseManifest()?.optJSONObject("assets")?.optJSONObject(key)
+                    ?.optString("hash") == hash
+            ) {
+                readBaseMapBlob(context, mapId, hash)
+            } else {
+                blobFor(context, key, hash, baseSuffix = ".qmap")
+            } ?: return null
             return RawMap(
                 mapId, hash, entry.optString("source_hash"), blob,
                 entry.optInt("width"), entry.optInt("height"),
@@ -327,9 +335,30 @@ object RawStaticData {
                 ?.optJSONObject(key)?.optString("hash")
             if (!activeHash.isNullOrEmpty()) {
                 blobFor(context, key, activeHash, suffix)?.let { return it }
+                if (key.startsWith("maps/")) {
+                    val mapId = key.removePrefix("maps/m").toIntOrNull()
+                    if (mapId != null &&
+                        baseManifest()?.optJSONObject("assets")?.optJSONObject(key)
+                            ?.optString("hash") == activeHash
+                    ) {
+                        readBaseMapBlob(context, mapId, activeHash)?.let { return it }
+                    }
+                }
+                // active 条目明确引用一个非基线 hash 但 blob 不可读：不得静默回退
+                // 基线地图，这会让变体 native static.data 错用基础 qmap。
+                val baseHash = baseManifest()?.optJSONObject("assets")?.optJSONObject(key)
+                    ?.optString("hash")
+                if (activeHash != baseHash) {
+                    LogFile.warn(LogDomain.HTTP, "raw native active blob unavailable: $key")
+                    return null
+                }
             }
             val baseHash = baseManifest()?.optJSONObject("assets")?.optJSONObject(key)?.optString("hash")
             if (!baseHash.isNullOrEmpty()) {
+                if (key.startsWith("maps/")) {
+                    val mapId = key.removePrefix("maps/m").toIntOrNull()
+                    if (mapId != null) readBaseMapBlob(context, mapId, baseHash)?.let { return it }
+                }
                 blobFor(context, key, baseHash, suffix)?.let { return it }
                 // base manifest 只证明期望 hash；这里直接读模块资产再校验，避免把
                 // 可读的基础 blob 误判为缺失（native root materialize 只允许基线兜底）。
@@ -359,33 +388,141 @@ object RawStaticData {
     }
 
     /**
-     * 免解码快路径判定（轻量）：变体 manifest 已登记全部表/文本/eventdata 且对应 blob
-     * 文件存在（stat，不读内容、不做 hash、不整读变体源）。内容 hash 校验由帧驱动
-     * VERIFY 阶段分帧执行（RawStaticDataFrames）；重复安装/重启同一变体的常态路径据此
-     * 跳过解码阶段。只读（peekActiveManifest），绝不创建 manifest。在游戏帧内调用。
+     * 免解码快路径判定（轻量、只读、当帧完成，CHECK 判定用）：active.json 已登记全部
+     * 表/文本/eventdata 且 maps 条目覆盖全部游戏地图资产，对应 blob 文件存在（stat，
+     * 不读内容、不整读变体源、不创建 manifest）。变体归属不在本步校验（指纹分帧在
+     * VARIANT），由帧驱动在指纹完成后经 [confirmFastPathVariant] 确认，不符转完整
+     * 解码重准备；内容 hash 校验由 VERIFY 阶段分帧执行、blobFor 读取时兜底。
+     * 在游戏帧内调用。
      */
     internal fun preparedFastPath(context: Context): Boolean {
         synchronized(lock) {
-            val assets = peekActiveManifest(context)?.optJSONObject("assets") ?: return false
-            fun registered(key: String): Boolean {
-                val entry = assets.optJSONObject(key) ?: return false
-                val hash = entry.optString("hash")
-                if (hash.isEmpty()) return false
-                val dir = rawDir(context) ?: return false
-                if (File(File(dir, "blobs"), hash).isFile) return true
-                // 基线命中：blobFor 可从 assets 读取（读取时校验 hash）。
-                return baseManifest()?.optJSONObject("assets")?.optJSONObject(key)
-                    ?.optString("hash") == hash
-            }
-            for (name in TABLE_INDEX.keys) {
-                if (!registered("tables/$name")) return false
-            }
-            for (lang in TEXT_LANG_SOURCES.keys) {
-                if (!registered("text/$lang")) return false
-            }
-            return registered("eventdata")
+            val dir = rawDir(context) ?: return false
+            val assets = readJsonObject(File(dir, "active.json"))
+                ?.optJSONObject("assets") ?: return false
+            return isManifestFastPathReady(context, assets, dir)
         }
     }
+
+    /** 表/文本/eventdata 快路径子集，用于 CHECK 立即触发派生刷新，即使 maps 仍待补齐。 */
+    internal fun preparedTablesFastPath(context: Context): Boolean {
+        synchronized(lock) {
+            val dir = rawDir(context) ?: return false
+            val assets = readJsonObject(File(dir, "active.json"))
+                ?.optJSONObject("assets") ?: return false
+            return isTablesFastPathReady(assets, dir)
+        }
+    }
+
+    /** 指纹完成后确认表/文本/eventdata 仍属于当前变体。 */
+    internal fun preparedTablesFastPathConfirmed(context: Context): Boolean {
+        synchronized(lock) {
+            val assets = peekActiveManifest(context)?.optJSONObject("assets") ?: return false
+            val dir = rawDir(context) ?: return false
+            return isTablesFastPathReady(assets, dir)
+        }
+    }
+
+    private fun isTablesFastPathReady(assets: JSONObject, dir: File): Boolean {
+        fun registered(key: String): Boolean {
+            val hash = assets.optJSONObject(key)?.optString("hash").orEmpty()
+            if (hash.isEmpty()) {
+                LogFile.info(LogDomain.HTTP, "raw table fast path manifest missing: $key")
+                return false
+            }
+            if (File(File(dir, "blobs"), hash).isFile) return true
+            val baseHash = baseManifest()?.optJSONObject("assets")?.optJSONObject(key)
+                ?.optString("hash")
+            if (baseHash != hash) {
+                LogFile.info(LogDomain.HTTP, "raw table fast path blob missing: $key")
+                return false
+            }
+            return true
+        }
+        return TABLE_INDEX.keys.all { registered("tables/$it") } &&
+            TEXT_LANG_SOURCES.keys.all { registered("text/$it") } &&
+            registered("eventdata")
+    }
+
+    /**
+     * FAST_PATH 补判（指纹完成后）：按 peek 严格归属的 active manifest
+     * （active.json 优先、variants/<id>.json 兜底）做同一套完整性判定，覆盖
+     * active.json 缺失但变体 manifest 文件完整的重装场景。
+     */
+    internal fun preparedFastPathConfirmed(context: Context): Boolean {
+        synchronized(lock) {
+            val assets = peekActiveManifest(context)?.optJSONObject("assets") ?: return false
+            val dir = rawDir(context) ?: return false
+            return isManifestFastPathReady(context, assets, dir)
+        }
+    }
+
+    /** fastPath 完整性判定：全部表/文本/eventdata + maps 条目登记且 blob 可定位（stat 级）。 */
+    private fun isManifestFastPathReady(context: Context, assets: JSONObject, dir: File): Boolean {
+        fun registered(key: String): Boolean {
+            val entry = assets.optJSONObject(key) ?: return false
+            val hash = entry.optString("hash")
+            if (hash.isEmpty()) return false
+            if (File(File(dir, "blobs"), hash).isFile) return true
+            // 基线命中：blobFor 可从 assets 读取（读取时校验 hash）。
+            return baseManifest()?.optJSONObject("assets")?.optJSONObject(key)
+                ?.optString("hash") == hash
+        }
+        for (name in TABLE_INDEX.keys) {
+            if (!registered("tables/$name")) return false
+        }
+        for (lang in TEXT_LANG_SOURCES.keys) {
+            if (!registered("text/$lang")) return false
+        }
+        if (!registered("eventdata")) return false
+        return activeMapsRegistered(context, assets, dir)
+    }
+
+    /**
+     * active manifest 的 maps/m<id> 条目是否覆盖全部游戏地图资产且 blob 可定位
+     * （stat 级校验）：缺失任一地图即 false——fastPath 不接受缺失 maps 的 manifest。
+     * 无地图资产按 MAPS 空集语义视为完整。
+     */
+    private fun activeMapsRegistered(context: Context, assets: JSONObject, dir: File): Boolean {
+        val listed = try {
+            context.assets.list(GAME_RES)?.toList().orEmpty()
+        } catch (_: Throwable) {
+            LogFile.info(LogDomain.HTTP, "raw map fast path asset list unavailable")
+            return false
+        }
+        var checked = 0
+        for (name in listed) {
+            val id = MAP_ID_FILE.matchEntire(name)?.groupValues?.get(1)?.toIntOrNull() ?: continue
+            checked++
+            val entry = assets.optJSONObject("maps/m$id") ?: run {
+                LogFile.info(LogDomain.HTTP, "raw map fast path manifest missing: m$id")
+                return false
+            }
+            val hash = entry.optString("hash")
+            if (hash.isEmpty()) {
+                LogFile.info(LogDomain.HTTP, "raw map fast path hash missing: m$id")
+                return false
+            }
+            val baseSource = entry.optString("source") == "base"
+            if (!File(File(dir, "blobs"), hash).isFile && !baseSource &&
+                baseManifest()?.optJSONObject("assets")?.optJSONObject("maps/m$id")
+                    ?.optString("hash") != hash
+            ) {
+                LogFile.info(LogDomain.HTTP, "raw map fast path blob missing: m$id")
+                return false
+            }
+        }
+        if (checked == 0) LogFile.info(LogDomain.HTTP, "raw map fast path found no map assets")
+        return true
+    }
+
+    /**
+     * fastPath 归属确认（指纹完成后调用）：校验 CHECK 判定所依据的 active manifest
+     * 是否属于当前变体指纹。variantId 已知后 peek 严格校验归属，null 即不符
+     * （游戏数据已更新，manifest 为旧变体）——帧驱动据此转完整解码重准备。
+     */
+    internal fun confirmFastPathVariant(context: Context): Boolean =
+        peekActiveManifest(context) != null
 
     /**
      * 游戏帧内解码 game.dat 容器（LZMA 原子步骤，约 90ms），decoded/<source-sha> 缓存
@@ -813,27 +950,34 @@ object RawStaticData {
 
     /**
      * 只读 active manifest（HTTP prepared-only 路径专用）：绝不创建、绝不落盘
-     * manifest，与 [activeManifest] 的懒建语义相反。变体指纹未算出（帧驱动尚未
-     * VARIANT 完成）或 active.json/variants/<id>.json 缺失、变体不匹配时返回 null，
-     * HTTP 层按未准备（503）处理。只做小文件读取，无变体源整读。
+     * manifest，与 [activeManifest] 的懒建语义相反。
+     *
+     * 归属校验分两个窗口：
+     * - 变体指纹未算出（帧驱动 CHECK fastPath 判定后、VARIANT 完成前）：按 active.json
+     *   原样服务——fastPath 已做完整性 + blob 存在校验，派生任务与 HTTP 据此当帧可用；
+     *   若指纹完成后确认归属其它变体，帧驱动会转完整重准备并重写 active.json。
+     * - 变体指纹已算出：严格匹配 variant，不符（含 active.json 缺失时 variants/<id>.json
+     *   缺失）返回 null，HTTP 按 503 处理。
      */
     private fun peekActiveManifest(context: Context): JSONObject? {
         synchronized(lock) {
-            val id = variantId ?: return null
-            active?.let { if (it.optString("variant") == id) return it }
+            val id = variantId
+            active?.let { if (id == null || it.optString("variant") == id) return it }
             val dir = rawDir(context) ?: return null
             val loaded = readJsonObject(File(dir, "active.json"))
-            if (loaded != null && loaded.optString("variant") == id) {
+            if (loaded != null && (id == null || loaded.optString("variant") == id)) {
                 active = loaded
                 return loaded
             }
-            // active.json 缺失/变体不匹配：只读变体 manifest 文件兜底，不回写 active。
-            val variantFile = File(File(dir, "variants"), "$id.json")
-            if (variantFile.isFile) {
-                val fromVariants = readJsonObject(variantFile)
-                if (fromVariants != null && fromVariants.optString("variant") == id) {
-                    active = fromVariants
-                    return fromVariants
+            if (id != null) {
+                // active.json 缺失/变体不匹配：只读变体 manifest 文件兜底，不回写 active.json。
+                val variantFile = File(File(dir, "variants"), "$id.json")
+                if (variantFile.isFile) {
+                    val fromVariants = readJsonObject(variantFile)
+                    if (fromVariants != null && fromVariants.optString("variant") == id) {
+                        active = fromVariants
+                        return fromVariants
+                    }
                 }
             }
             return null

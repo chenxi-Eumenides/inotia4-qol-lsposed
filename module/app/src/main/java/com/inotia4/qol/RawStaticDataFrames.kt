@@ -15,17 +15,22 @@ import org.json.JSONObject
  * 可跨帧。变体指纹与 blob 校验按源/按表分帧，不整帧读取。
  *
  * 阶段：
- * - CHECK：轻量推进，不读 blob 内容、不整读变体源。
- * - NATIVE_FILES（第一遍，pass0）：只 materialize 不激活。清单按 active manifest
- *   （只读 peek）优先、基线 manifest 回退：原版/无 active.json 时全部走基线 blob。
- *   变体地图未就绪前不 set_root——native world_teleport 等消费方在此期间读到的
- *   static.data 保持 NotReady，不得回落基线 qmap 冒充变体地图。
+ * - CHECK：轻量判定免解码快路径（active.json 登记全部表/文本/eventdata、maps 条目
+ *   覆盖全部地图资产、blob 文件存在——stat 级，不读内容、不整读变体源）。命中即当帧
+ *   返回 [PROGRESS_TABLES]：派生后台任务与 HTTP 端点立即就绪（peek 在指纹完成前按
+ *   active.json 服务），并跳过 GAME/TEXT/TABLES。
+ * - NATIVE_FILES（第一遍，pass0）：materialize 到 `raw/native/`。fastPath 时清单来自
+ *   active manifest（当前变体已准备数据，非基线回退），完成即激活（pass0 直通，
+ *   inventory 等 native 消费方立即就绪）；非 fastPath 只 materialize 不激活——变体
+ *   地图就绪前 native static.data 保持 NotReady，不回落基线 qmap。
  * - VARIANT：变体指纹分帧计算，每帧最多读取一个源（RawStaticData.VARIANT_SOURCES），
- *   不在单帧整读 4 个源；完成后 RawStaticData.storeVariantId 缓存，HTTP 只读路径
- *   （peekActiveManifest）复用同一 id。
- * - FAST_PATH：轻量判定（manifest 登记齐全 + blob 文件存在 stat），不读内容。
+ *   不在单帧整读 4 个源；完成后 RawStaticData.storeVariantId 缓存。
+ * - FAST_PATH：归属确认。CHECK fastPath 经 [confirmFastPathVariant] 校验 active.json
+ *   归属当前变体，不符（游戏数据已更新）转完整解码重准备，pass1 用新变体数据重写
+ *   并重新激活纠正；active.json 缺失但 variants/<id>.json 完整的场景在此补判 fastPath。
  * - VERIFY：快路径分帧校验——逐表/文本/eventdata 读取 blob 并校验 hash；发现损坏
- *   转入解码路径重新准备。非快路径刚写完即校验过，不需要该阶段。
+ *   转入解码路径重新准备（native root 旧拷贝标记整遍重写）。非快路径刚写完即校验过，
+ *   不需要该阶段。
  * - GAME / TEXT_ZH / TEXT_EN / EVENT：变体解码并登记。每帧最多执行一个 LZMA
  *   原子阶段：原子解码成功即返回，下一帧再进入下一阶段。快路径跳过。连续失败
  *   超过 [MAX_STEP_ATTEMPTS] 次记终态错误并跳过该阶段（不再无界重试）。
@@ -33,19 +38,19 @@ import org.json.JSONObject
  *   GAME 阶段产物在帧驱动侧持有，阶段结束释放，不设进程级常驻。GAME 终态失败时
  *   跳过（无容器可切，表端点保持 503）。
  * - MAPS：逐帧准备全部地图 raw qmap（manifest 条目 container_hash 命中直接复用，
- *   基线命中不解码，变体变化才解码一次），结束统一 persistActive 一次；变体首装时
- *   单帧多次小图解码受 [FRAME_BUDGET_MS] 预算约束（单图约 2-10ms，预算内 3-8 张）。
- * - NATIVE_FILES / NATIVE_ACTIVATE（第二遍，pass1）：变体条目就绪后按清单增量重写
- *   差异文件，才调用 `nativeSetStaticRawRoot` 激活（set_root 幂等清缓存）。
+ *   基线命中不解码，变体变化才解码一次——地图资产可独立于变体身份更新），结束统一
+ *   persistActive 一次；单帧多次小图解码受 [FRAME_BUDGET_MS] 预算约束。
+ * - NATIVE_FILES / NATIVE_ACTIVATE（第二遍，pass1）：按最终 manifest 增量重写差异
+ *   文件并再次激活（set_root 幂等清缓存）；PROGRESS_ALL 在 pass1 激活后发出。
  *
  * 单步失败按 [RETRY_FRAMES] 帧重试（decodedSource 另有 5s 解码冷却窗口）；单表/
  * 单文件/原子阶段连续失败超过 [MAX_STEP_ATTEMPTS] 次跳过（其余继续，该条 HTTP
- * 返回 not ready）。native root 激活只在 pass1（变体地图批量就绪后）发生一次；
- * materialize/激活失败不阻塞 HTTP（HTTP 只读已准备 raw，与 native root 无关）。
+ * 返回 not ready）。materialize/激活失败不阻塞 HTTP（HTTP 只读已准备 raw，与
+ * native root 无关）。
  *
- * 返回值是里程碑位（每次各触发一次）：[PROGRESS_TABLES] 表/文本准备刚完成（快路径
- * 在 VERIFY 校验完成后发出），派生刷新在后台线程执行；[PROGRESS_ALL] 全部就绪且
- * native root 已激活（pass1）。
+ * 返回值是里程碑位（每次各触发一次）：[PROGRESS_TABLES] 表/文本准备刚完成（fastPath
+ * 在 CHECK 当帧发出，派生刷新立即开始；损坏/变体不符回退解码路径时在 TABLES 完成
+ * 帧重发以重跑派生）；[PROGRESS_ALL] 全部就绪且 native root 已最终激活（pass1）。
  */
 internal object RawStaticDataFrames {
     private const val FRAME_BUDGET_MS = 25L
@@ -54,7 +59,6 @@ internal object RawStaticDataFrames {
 
     /** native root 落盘清单 marker（schema 2：hashes + sizes，快路径据此校验文件长度）。 */
     private const val NATIVE_MARKER = ".files.json"
-    private val MAP_ID_FILE = Regex("""^m(\d+)\.dat\.jpg$""")
 
     internal const val PROGRESS_NONE = 0
     /** 表/文本准备刚完成：派生数据（map names/item/quest）须在该帧刷新。 */
@@ -76,8 +80,14 @@ internal object RawStaticDataFrames {
     @Volatile private var stage = Stage.CHECK
     /** FAST_PATH 判定的免解码快路径（登记齐全且 VERIFY 分帧校验通过）。 */
     private var fastPath = false
+    /** CHECK 判定表/文本/eventdata 已准备；maps 未完整时仍可立即发派生里程碑。 */
+    private var tablesFastPath = false
+    /** 表快路径成立但 maps 不完整：pass0 后只跑 MAPS，不重解码/切表。 */
+    private var tablesOnlyFastPath = false
     /** GAME 阶段终态失败：跳过 TABLES（无容器可切），表端点保持 503。 */
     private var gameFailed = false
+    /** VERIFY 发现损坏数据：忽略磁盘 marker 整遍重写（损坏内容 hash/长度可能吻合）。 */
+    private var nativeFullRewrite = false
     /** 已完成的 materialize 遍数：0=基线兜底遍（不激活），1=变体就绪遍（激活）。 */
     private var nativePass = 0
     /** GAME/TEXT/EVENT/VARIANT 原子阶段连续失败计数（达到上限转终态跳过）。 */
@@ -87,6 +97,8 @@ internal object RawStaticDataFrames {
     private var variantSourcePos = 0
     /** VERIFY 阶段游标（快路径 blob 逐表 hash 校验）。 */
     private var verifyPos = 0
+    private var verifyMapPos = 0
+    private var verifyMapIds: List<Int>? = null
     private val tables get() = RawStaticData.TABLE_INDEX.keys.toList()
     private var tablePos = 0
     private val tableAttempts = HashMap<String, Int>()
@@ -112,16 +124,41 @@ internal object RawStaticDataFrames {
         while (true) {
             when (stage) {
                 Stage.CHECK -> {
-                    // 首帧轻量推进：不读 blob 内容、不整读变体源（指纹在 VARIANT 分帧）。
+                    // 轻量判定快路径（manifest 完整 + maps 覆盖 + blob 文件存在，stat 级）。
+                    tablesFastPath = RawStaticData.preparedTablesFastPath(context)
+                    fastPath = RawStaticData.preparedFastPath(context)
+                    LogFile.info(
+                        LogDomain.HTTP,
+                        "raw CHECK fastPath tables=$tablesFastPath maps=$fastPath",
+                    )
+                    if (tablesFastPath) {
+                        // 里程碑当帧发出：派生后台任务立即开始，HTTP 端点立即可读
+                        // active manifest；maps 完整性由 fastPath 单独判定，缺图时后续
+                        // 只跑 MAPS，不重解码/切表；完整时 VERIFY 后 pass0 直接激活。
+                        if (fastPath) RawStaticData.mapsPrepared = true
+                        stage = Stage.VARIANT
+                        return PROGRESS_TABLES
+                    }
                     stage = Stage.NATIVE_FILES
                 }
                 Stage.NATIVE_FILES -> {
                     if (!stepNativeFiles(context, frame, deadline)) return PROGRESS_NONE
                     stage = if (nativePass == 0) {
-                        // pass0 只 materialize 不激活：变体地图就绪前 native static.data
-                        // 保持 NotReady（world_teleport 不回落基线 qmap）；pass1 才激活。
-                        resetNativeMaterialize()
-                        Stage.VARIANT
+                        if (fastPath) {
+                            // fastPath：pass0 清单来自 active manifest（当前变体已准备
+                            // 数据，非基线回退），materialize 完成即激活——inventory 等
+                            // native 消费方立即就绪，不等 pass1。
+                            Stage.NATIVE_ACTIVATE
+                        } else if (tablesOnlyFastPath) {
+                            // 表与文本已由 CHECK 证明当前变体就绪；pass0 materialize
+                            // 后仅补地图，不重跑 GAME/TEXT/TABLES。
+                            Stage.MAPS_LIST
+                        } else {
+                            // 非 fastPath：pass0 只 materialize 不激活，变体地图就绪前
+                            // native root 保持 NotReady；pass1（MAPS 完成后）才激活。
+                            resetNativeMaterialize()
+                            Stage.VARIANT
+                        }
                     } else {
                         Stage.NATIVE_ACTIVATE
                     }
@@ -131,22 +168,55 @@ internal object RawStaticDataFrames {
                     stage = Stage.FAST_PATH
                 }
                 Stage.FAST_PATH -> {
-                    // 轻量判定（manifest 登记 + blob 文件存在）；内容校验在 VERIFY 分帧。
-                    fastPath = RawStaticData.preparedFastPath(context)
+                    if (fastPath) {
+                        // 指纹完成：确认 CHECK 判定依据的 active manifest 归属当前变体。
+                        // 不符（游戏数据已更新）丢弃快路径转完整解码重准备；pass0 已激活
+                        // 的旧变体 native 数据由 pass1 按新 manifest 重写并重新激活纠正。
+                        if (!RawStaticData.confirmFastPathVariant(context)) {
+                            LogFile.warn(LogDomain.HTTP, "raw fast path variant mismatch, full reprepare")
+                            fastPath = false
+                            RawStaticData.mapsPrepared = false
+                        }
+                    } else {
+                        // 指纹完成后补判：peek 严格归属 manifest 的完整性（覆盖
+                        // active.json 缺失但 variants/<id>.json 完整的重装场景）。
+                        fastPath = RawStaticData.preparedFastPathConfirmed(context)
+                        if (fastPath) {
+                            RawStaticData.mapsPrepared = true
+                            stage = Stage.VERIFY
+                            return PROGRESS_TABLES
+                        }
+                        // active maps 不完整但当前变体的表/文本/eventdata 已完整：跳过
+                        // GAME/TEXT/TABLES，只准备 maps。若 active 变体不匹配则回完整路径。
+                        if (tablesFastPath &&
+                            RawStaticData.preparedTablesFastPathConfirmed(context)
+                        ) {
+                            tablesOnlyFastPath = true
+                            stage = Stage.NATIVE_FILES
+                            return PROGRESS_NONE
+                        }
+                    }
                     stage = if (fastPath) Stage.VERIFY else Stage.GAME
                 }
                 Stage.VERIFY -> {
                     if (!stepVerifyPrepared(context, deadline)) {
                         if (!fastPath) {
-                            // 校验发现损坏 blob（已删除）：回退解码路径重新准备。
+                            // 校验发现损坏 blob（已删除）：转解码路径重新准备；native root
+                            // 旧拷贝的 hash/长度可能与损坏内容吻合，标记整遍重写。
                             verifyPos = 0
+                            verifyMapPos = 0
+                            verifyMapIds = null
+                            nativeFullRewrite = true
                             stage = Stage.GAME
                         }
                         return PROGRESS_NONE
                     }
                     verifyPos = 0
-                    stage = Stage.MAPS_LIST
-                    return PROGRESS_TABLES
+                    verifyMapPos = 0
+                    verifyMapIds = null
+                    // fastPath 的所有 active blobs（包括地图）已逐项 hash 校验；
+                    // 直接 materialize pass0，完成后立即激活并结束，不再扫描/重做 416 图。
+                    stage = Stage.NATIVE_FILES
                 }
                 Stage.GAME -> {
                     val container = RawStaticData.decodeGameContainer(context)
@@ -227,7 +297,8 @@ internal object RawStaticDataFrames {
                         emptyList()
                     }
                     for (name in listed) {
-                        MAP_ID_FILE.matchEntire(name)?.let { mapIds.add(it.groupValues[1].toInt()) }
+                        RawStaticData.MAP_ID_FILE.matchEntire(name)
+                            ?.let { mapIds.add(it.groupValues[1].toInt()) }
                     }
                     mapIds.sort()
                     if (mapIds.isEmpty()) {
@@ -273,6 +344,18 @@ internal object RawStaticDataFrames {
                         LogDomain.HTTP,
                         "static raw root activated pass=$nativePass: ${root.absolutePath}",
                     )
+                    val firstPass = nativePass == 0
+                    nativePass++
+                    if (firstPass) {
+                        if (fastPath) {
+                            stage = Stage.DONE
+                            return PROGRESS_ALL
+                        }
+                        // pass0 直通激活（仅 fastPath 走到）：继续指纹校验与快路径收尾；
+                        // PROGRESS_ALL 待 pass1 重激活后发出。
+                        stage = Stage.VARIANT
+                        return PROGRESS_NONE
+                    }
                     stage = Stage.DONE
                     return PROGRESS_ALL
                 }
@@ -360,6 +443,26 @@ internal object RawStaticDataFrames {
             fastPath = false
             return false
         }
+        val ids = verifyMapIds ?: run {
+            val listed = try {
+                context.assets.list(RawStaticData.GAME_RES)?.toList().orEmpty()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            listed.mapNotNull { name ->
+                RawStaticData.MAP_ID_FILE.matchEntire(name)?.groupValues?.get(1)?.toIntOrNull()
+            }.sorted().also { verifyMapIds = it }
+        }
+        while (verifyMapPos < ids.size && SystemClock.uptimeMillis() < deadline) {
+            val mapId = ids[verifyMapPos]
+            if (RawStaticData.preparedMapLocked(context, mapId) == null) {
+                LogFile.warn(LogDomain.HTTP, "raw fast path verify failed: maps/m$mapId")
+                fastPath = false
+                return false
+            }
+            verifyMapPos++
+        }
+        if (verifyMapPos < ids.size) return false
         return true
     }
 
@@ -372,7 +475,14 @@ internal object RawStaticDataFrames {
         if (nativeEntries == null) {
             nativeEntries = RawStaticData.nativeRootEntries(context)
             nativePaths = nativeEntries!!.keys.toList()
-            nativeMarker = readNativeMarker(context)
+            nativeMarker = if (nativeFullRewrite) {
+                // 损坏重写标记：忽略磁盘 marker（其 hash/长度可能与损坏内容吻合），
+                // 整遍重写后恢复 marker 机制。
+                nativeFullRewrite = false
+                NativeMarker()
+            } else {
+                readNativeMarker(context)
+            }
             nativePos = 0
             LogFile.info(LogDomain.HTTP, "static raw root files=${nativePaths!!.size} pass=$nativePass")
         }
