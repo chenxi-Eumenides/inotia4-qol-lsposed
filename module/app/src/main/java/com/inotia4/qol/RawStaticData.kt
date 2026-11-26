@@ -23,6 +23,9 @@ import java.io.File
  *   直接返回，不落盘缓存、不注入 native core.data；未准备时返回 null（HTTP 层转 503）。
  * - raw 失败时返回 null 并记 warn。内置 `assets/static-fallback` 仅保留
  *   tables/QUESTS.json（派生任务数据，raw 无对应切表）；其余路径 raw 失败即 null。
+ * - start() 每次启动无条件幂等清理旧 JSON 派生缓存（static-data/ 下 maps/reverse/
+ *   tables/text、.ready*、.schema 与 raw/json）；不做 .schema 门控（旧安装可能在
+ *   marker 后又产生了缓存），这些路径已无运行时读取方，删除安全。
  */
 object RawStaticData {
     private const val BASE = "static-raw/base"
@@ -131,9 +134,41 @@ object RawStaticData {
 
     class RawText(val lang: String, val hash: String, val blob: ByteArray)
 
-    /** 挂载 application context（基线 manifest 懒加载用）；不做迁移与解码。 */
+    /** 挂载 application context（基线 manifest 懒加载用），并幂等清理旧派生缓存。 */
     fun start(context: Context) {
-        appContext = context.applicationContext ?: context
+        val app = context.applicationContext ?: context
+        appContext = app
+        cleanupDerivedCaches(app)
+    }
+
+    /**
+     * 旧 JSON 派生缓存无条件幂等清理：`static-data/` 下的 maps/reverse/tables/text、
+     * `.ready*` 标记、`.schema`（Phase 1 的一次性迁移标记）与 `raw/json`。这些路径
+     * 已无任何运行时读取方，删除是安全幂等操作；不做 `.schema` 门控——旧安装可能
+     * 在 marker 写入后产生了新缓存（或更早版本清理列表不全）。清理失败只 warn，
+     * 不影响启动；raw/ 的 active/variants/blobs/decoded/native 不动。
+     */
+    private fun cleanupDerivedCaches(context: Context) {
+        val dir = rawDir(context) ?: return
+        val root = dir.parentFile ?: return
+        val legacy = listOf(
+            "maps", "reverse", "tables", "text", ".ready", ".ready-maps", ".ready-events", ".schema",
+        )
+        var removed = 0
+        try {
+            for (name in legacy) {
+                val target = File(root, name)
+                if (target.exists() && (if (target.isDirectory) target.deleteRecursively() else target.delete())) {
+                    removed++
+                }
+            }
+            val rawJson = File(dir, "json")
+            if (rawJson.exists() && rawJson.deleteRecursively()) removed++
+        } catch (t: Throwable) {
+            LogFile.warn(LogDomain.HTTP, "legacy derived cache cleanup failed: ${t.message}")
+            return
+        }
+        if (removed > 0) LogFile.info(LogDomain.HTTP, "legacy derived cache cleanup: removed=$removed")
     }
 
     // -----------------------------------------------------------------
@@ -213,35 +248,56 @@ object RawStaticData {
         return baseManifest()?.optJSONObject("assets")?.optJSONObject(key) != null
     }
 
-    /** native static_raw root 目录（`raw/native/`）；不可用时 null。 */
-    internal fun nativeRootDir(context: Context): File? = rawDir(context)?.let { File(it, "native") }
+    /**
+     * native static_raw root 目录（`raw/native/`）；不可用时 null。
+     * 目录随返回值创建：materialize 写文件前 root 必须存在。
+     */
+    internal fun nativeRootDir(context: Context): File? {
+        val dir = rawDir(context)?.let { File(it, "native") } ?: return null
+        return if (dir.isDirectory || dir.mkdirs() || dir.isDirectory) dir else null
+    }
 
     /**
-     * native root materialize 清单：relPath → 期望 blob hash（仅已准备条目）。
-     * 覆盖 catalog 表（tables/<NAME>.bin）、zh-Hans 文本与全部已准备地图，与
-     * static_raw.h 的 root 布局一致；帧驱动 materialize 与快路径校验共用。
+     * native root materialize 清单：relPath → 期望 blob hash，与 static_raw.h 的
+     * root 布局一致；帧驱动 materialize 与快路径校验共用。
+     *
+     * 条目按 active manifest 优先、基线 manifest 回退：active 缺失（原版 fresh
+     * install、变体解码尚未推进）时全部走基线，materialize/激活不依赖游戏 LZMA
+     * 解码；变体条目就绪后 NATIVE_FILES 增量重写差异文件并重新激活。
      */
     internal fun nativeRootEntries(context: Context): LinkedHashMap<String, String> {
         synchronized(lock) {
             val out = LinkedHashMap<String, String>()
-            val assets = activeManifest(context)?.optJSONObject("assets") ?: return out
-            for (name in TABLE_INDEX.keys) {
-                val hash = assets.optJSONObject("tables/$name")?.optString("hash")
-                if (!hash.isNullOrEmpty()) out["tables/$name.bin"] = hash
+            val activeAssets = activeManifest(context)?.optJSONObject("assets")
+            val baseAssets = baseManifest()?.optJSONObject("assets")
+            fun hashFor(key: String): String? {
+                activeAssets?.optJSONObject(key)?.optString("hash")?.takeIf { it.isNotEmpty() }
+                    ?.let { return it }
+                return baseAssets?.optJSONObject(key)?.optString("hash")?.takeIf { it.isNotEmpty() }
             }
-            val zh = assets.optJSONObject("text/zh-Hans")?.optString("hash")
-            if (!zh.isNullOrEmpty()) out["text/zh-Hans.bin"] = zh
-            for (key in assets.keys()) {
-                if (!key.startsWith("maps/m")) continue
-                val mapId = key.removePrefix("maps/m").toIntOrNull() ?: continue
-                val hash = assets.optJSONObject(key)?.optString("hash")
-                if (!hash.isNullOrEmpty()) out["maps/m$mapId.qmap"] = hash
+            for (name in TABLE_INDEX.keys) {
+                hashFor("tables/$name")?.let { out["tables/$name.bin"] = it }
+            }
+            hashFor("text/zh-Hans")?.let { out["text/zh-Hans.bin"] = it }
+            for (assets in listOf(baseAssets, activeAssets)) {
+                if (assets == null) continue
+                for (key in assets.keys()) {
+                    if (!key.startsWith("maps/m")) continue
+                    val mapId = key.removePrefix("maps/m").toIntOrNull() ?: continue
+                    val hash = assets.optJSONObject(key)?.optString("hash")
+                    if (!hash.isNullOrEmpty()) out["maps/m$mapId.qmap"] = hash
+                }
             }
             return out
         }
     }
 
-    /** native root 单个 relPath 的已准备 blob；relPath 不在布局内或未准备返回 null。 */
+    /**
+     * native root 单个 relPath 的 blob：active 条目优先，缺失/不可读时回退基线 blob
+     * （materialize 允许基线兜底；变体 blob 就绪后清单 hash 变化会触发重写）。
+     * 不影响 HTTP prepared-only 语义（preparedTable 等仍只读 active）。
+     * relPath 不在布局内返回 null。
+     */
     internal fun nativeRootBlob(context: Context, relPath: String): ByteArray? {
         val key = when {
             relPath.startsWith("tables/") && relPath.endsWith(".bin") ->
@@ -252,7 +308,19 @@ object RawStaticData {
                     ?.let { "maps/m$it" } ?: return null
             else -> return null
         }
-        return manifestBlob(context, key, if (key.startsWith("maps/")) ".qmap" else ".bin")?.second
+        val suffix = if (key.startsWith("maps/")) ".qmap" else ".bin"
+        synchronized(lock) {
+            val activeHash = activeManifest(context)?.optJSONObject("assets")
+                ?.optJSONObject(key)?.optString("hash")
+            if (!activeHash.isNullOrEmpty()) {
+                blobFor(context, key, activeHash, suffix)?.let { return it }
+            }
+            val baseHash = baseManifest()?.optJSONObject("assets")?.optJSONObject(key)?.optString("hash")
+            if (!baseHash.isNullOrEmpty()) {
+                blobFor(context, key, baseHash, suffix)?.let { return it }
+            }
+        }
+        return null
     }
 
     /**

@@ -14,26 +14,29 @@ import org.json.JSONObject
  * 可跨帧。
  *
  * 阶段：
- * - CHECK：变体 manifest 已登记全部表/文本/eventdata 时跳过解码阶段直达 MAPS
- *   （同变体重启的常态，LZMA 只发生在变体首次准备）。
- * - GAME / TEXT_ZH / TEXT_EN / EVENT：解码 game.dat、memorytext、eventdata 并登记。
- *   每帧最多执行一个 LZMA 原子阶段：原子解码成功即返回，下一帧再进入下一阶段。
+ * - CHECK：判定变体 manifest 是否已登记全部表/文本/eventdata（免解码快路径）。
+ * - NATIVE_FILES / NATIVE_ACTIVATE（第一遍）：把 raw materialize 到 `raw/native/`
+ *   （tables/<NAME>.bin、text/zh-Hans.bin、maps/m<id>.qmap，`.files.json` 记录
+ *   relPath→hash）并调用 `nativeSetStaticRawRoot` 激活。清单按 active manifest
+ *   优先、基线 manifest 回退：原版/无 active.json 时全部走基线 blob，materialize
+ *   与激活不依赖任何游戏 LZMA 解码（native world_teleport 等消费方立即就绪）。
+ *   marker 与文件都命中时零重写。
+ * - GAME / TEXT_ZH / TEXT_EN / EVENT：变体解码并登记。每帧最多执行一个 LZMA
+ *   原子阶段：原子解码成功即返回，下一帧再进入下一阶段。快路径跳过。
  * - TABLES：逐帧切表（游标推进，只写 raw blob + manifest，不解析 JSON），容器由
  *   GAME 阶段产物在帧驱动侧持有，阶段结束释放，不设进程级常驻。
  * - MAPS：逐帧准备全部地图 raw qmap（manifest 条目 container_hash 命中直接复用，
  *   基线命中不解码，变体变化才解码一次），结束统一 persistActive 一次；变体首装时
  *   单帧多次小图解码受 [FRAME_BUDGET_MS] 预算约束（单图约 2-10ms，预算内 3-8 张）。
- * - NATIVE_FILES：把已准备 raw materialize 到 `raw/native/`（tables/<NAME>.bin、
- *   text/zh-Hans.bin、maps/m<id>.qmap），`.files.json` 记录 relPath→hash；marker 与
- *   文件都命中时零重写（同变体重启快路径）。
- * - NATIVE_ACTIVATE：调用 `NativeBridge.nativeSetStaticRawRoot` 激活 native static.data；
- *   失败记日志并按帧重试。
+ * - NATIVE_FILES / NATIVE_ACTIVATE（第二遍）：变体条目就绪后按清单增量重写差异
+ *   文件并重新激活（set_root 幂等清缓存）。
  *
  * 单步失败按 [RETRY_FRAMES] 帧重试（decodedSource 另有 5s 解码冷却窗口）；
  * 单表/单文件连续失败超过 [MAX_STEP_ATTEMPTS] 次跳过（其余继续，该条 HTTP 返回 not ready）。
  *
- * 返回值是里程碑位（每次各触发一次）：[PROGRESS_TABLES] 表/文本准备刚完成，调用方须在该
- * 帧刷新 map names / item / quest 派生数据；[PROGRESS_ALL] 全部就绪且 native root 已激活。
+ * 返回值是里程碑位（每次各触发一次）：[PROGRESS_TABLES] 表/文本准备刚完成（快路径
+ * 在 CHECK 判定帧发出），派生刷新在后台线程执行；[PROGRESS_ALL] 全部就绪且 native
+ * root 已重新激活。
  */
 internal object RawStaticDataFrames {
     private const val FRAME_BUDGET_MS = 25L
@@ -51,11 +54,15 @@ internal object RawStaticDataFrames {
     internal const val PROGRESS_ALL = 2
 
     private enum class Stage {
-        CHECK, GAME, TEXT_ZH, TEXT_EN, EVENT, TABLES, MAPS_LIST, MAPS,
-        NATIVE_FILES, NATIVE_ACTIVATE, DONE,
+        CHECK, NATIVE_FILES, NATIVE_ACTIVATE, GAME, TEXT_ZH, TEXT_EN, EVENT, TABLES,
+        MAPS_LIST, MAPS, DONE,
     }
 
     @Volatile private var stage = Stage.CHECK
+    /** CHECK 判定的免解码快路径（表/文本/eventdata 已全部登记）。 */
+    private var fastPath = false
+    /** 已完成的 materialize+激活遍数：0=基线兜底遍，1=变体就绪遍。 */
+    private var nativePass = 0
     private val tables get() = RawStaticData.TABLE_INDEX.keys.toList()
     private var tablePos = 0
     private val tableAttempts = HashMap<String, Int>()
@@ -81,13 +88,47 @@ internal object RawStaticDataFrames {
         while (true) {
             when (stage) {
                 Stage.CHECK -> {
-                    if (RawStaticData.preparedFastPath(context)) {
-                        // 免解码快路径：表/文本/eventdata 已就绪，直接进入地图复验
-                        // （MAPS 对未变地图只做 manifest/container hash 校验，不解码）。
-                        stage = Stage.MAPS_LIST
+                    fastPath = RawStaticData.preparedFastPath(context)
+                    // materialize/激活先行：清单基线兜底，不依赖变体解码是否推进。
+                    if (fastPath) {
+                        // 快路径：表已就绪，派生刷新立即发出（后台线程执行）。
+                        stage = Stage.NATIVE_FILES
                         return PROGRESS_TABLES
                     }
-                    stage = Stage.GAME
+                    stage = Stage.NATIVE_FILES
+                }
+                Stage.NATIVE_FILES -> {
+                    if (!stepNativeFiles(context, frame, deadline)) return PROGRESS_NONE
+                    stage = Stage.NATIVE_ACTIVATE
+                }
+                Stage.NATIVE_ACTIVATE -> {
+                    val root = RawStaticData.nativeRootDir(context)
+                    if (root == null) {
+                        deferRetry(frame)
+                        return PROGRESS_NONE
+                    }
+                    if (!NativeBridge.nativeSetStaticRawRoot(root.absolutePath)) {
+                        LogFile.warn(LogDomain.HTTP, "static raw root activate failed, retry")
+                        deferRetry(frame)
+                        return PROGRESS_NONE
+                    }
+                    LogFile.info(
+                        LogDomain.HTTP,
+                        "static raw root activated pass=$nativePass: ${root.absolutePath}",
+                    )
+                    nativePass++
+                    if (nativePass > 1) {
+                        stage = Stage.DONE
+                        return PROGRESS_ALL
+                    }
+                    // 第一遍（基线兜底）激活完成：重置 materialize 状态，进入变体准备；
+                    // 变体条目就绪后第二遍增量重写差异文件并重新激活。
+                    nativeEntries = null
+                    nativePaths = null
+                    nativeMarker = null
+                    nativePos = 0
+                    nativeAttempts.clear()
+                    stage = if (fastPath) Stage.MAPS_LIST else Stage.GAME
                 }
                 Stage.GAME -> {
                     val container = RawStaticData.decodeGameContainer(context)
@@ -169,6 +210,7 @@ internal object RawStaticDataFrames {
                         RawStaticData.mapsPrepared = true
                         stage = Stage.NATIVE_FILES
                     } else {
+                        mapPos = 0
                         stage = Stage.MAPS
                     }
                 }
@@ -189,25 +231,6 @@ internal object RawStaticDataFrames {
                     } else {
                         return PROGRESS_NONE
                     }
-                }
-                Stage.NATIVE_FILES -> {
-                    if (!stepNativeFiles(context, frame, deadline)) return PROGRESS_NONE
-                    stage = Stage.NATIVE_ACTIVATE
-                }
-                Stage.NATIVE_ACTIVATE -> {
-                    val root = RawStaticData.nativeRootDir(context)
-                    if (root == null) {
-                        deferRetry(frame)
-                        return PROGRESS_NONE
-                    }
-                    if (NativeBridge.nativeSetStaticRawRoot(root.absolutePath)) {
-                        LogFile.info(LogDomain.HTTP, "static raw root activated: ${root.absolutePath}")
-                        stage = Stage.DONE
-                        return PROGRESS_ALL
-                    }
-                    LogFile.warn(LogDomain.HTTP, "static raw root activate failed, retry")
-                    deferRetry(frame)
-                    return PROGRESS_NONE
                 }
                 Stage.DONE -> return PROGRESS_NONE
             }
@@ -230,6 +253,12 @@ internal object RawStaticDataFrames {
         val root = RawStaticData.nativeRootDir(context) ?: run {
             deferRetry(frame)
             return false
+        }
+        if (paths.isEmpty()) {
+            // base 与 active 清单全空（基线 assets 缺失的异常环境）：无文件可 materialize，
+            // 激活空目录由消费方按 not-ready 回退。
+            LogFile.warn(LogDomain.HTTP, "raw native entries empty, skip materialize")
+            return true
         }
         val marker = nativeMarker ?: HashMap<String, String>().also { nativeMarker = it }
 
@@ -271,6 +300,7 @@ internal object RawStaticDataFrames {
         ) {
             LogFile.warn(LogDomain.HTTP, "raw native marker write failed")
         }
+        LogFile.info(LogDomain.HTTP, "static raw root materialized files=${paths.size} pass=$nativePass")
         return true
     }
 
