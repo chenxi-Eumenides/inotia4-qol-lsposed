@@ -28,9 +28,6 @@ import org.json.JSONObject
  * - FAST_PATH：归属确认。CHECK fastPath 经 [confirmFastPathVariant] 校验 active.json
  *   归属当前变体，不符（游戏数据已更新）转完整解码重准备，pass1 用新变体数据重写
  *   并重新激活纠正；active.json 缺失但 variants/<id>.json 完整的场景在此补判 fastPath。
- * - VERIFY：快路径分帧校验——逐表/文本/eventdata 读取 blob 并校验 hash；发现损坏
- *   转入解码路径重新准备（native root 旧拷贝标记整遍重写）。非快路径刚写完即校验过，
- *   不需要该阶段。
  * - GAME / TEXT_ZH / TEXT_EN / EVENT：变体解码并登记。每帧最多执行一个 LZMA
  *   原子阶段：原子解码成功即返回，下一帧再进入下一阶段。快路径跳过。连续失败
  *   超过 [MAX_STEP_ATTEMPTS] 次记终态错误并跳过该阶段（不再无界重试）。
@@ -67,7 +64,7 @@ internal object RawStaticDataFrames {
     internal const val PROGRESS_ALL = 2
 
     private enum class Stage {
-        CHECK, NATIVE_FILES, VARIANT, FAST_PATH, VERIFY, GAME, TEXT_ZH, TEXT_EN, EVENT,
+        CHECK, NATIVE_FILES, VARIANT, FAST_PATH, GAME, TEXT_ZH, TEXT_EN, EVENT,
         TABLES, MAPS_LIST, MAPS, NATIVE_ACTIVATE, DONE,
     }
 
@@ -78,7 +75,7 @@ internal object RawStaticDataFrames {
     }
 
     @Volatile private var stage = Stage.CHECK
-    /** FAST_PATH 判定的免解码快路径（登记齐全且 VERIFY 分帧校验通过）。 */
+    /** FAST_PATH 判定的免解码快路径（登记齐全，blob 内容按需校验）。 */
     private var fastPath = false
     /** CHECK 判定表/文本/eventdata 已准备；maps 未完整时仍可立即发派生里程碑。 */
     private var tablesFastPath = false
@@ -86,8 +83,7 @@ internal object RawStaticDataFrames {
     private var tablesOnlyFastPath = false
     /** GAME 阶段终态失败：跳过 TABLES（无容器可切），表端点保持 503。 */
     private var gameFailed = false
-    /** VERIFY 发现损坏数据：忽略磁盘 marker 整遍重写（损坏内容 hash/长度可能吻合）。 */
-    private var nativeFullRewrite = false
+
     /** 已完成的 materialize 遍数：0=基线兜底遍（不激活），1=变体就绪遍（激活）。 */
     private var nativePass = 0
     /** GAME/TEXT/EVENT/VARIANT 原子阶段连续失败计数（达到上限转终态跳过）。 */
@@ -95,10 +91,6 @@ internal object RawStaticDataFrames {
     /** 变体指纹分帧状态：每帧最多读取一个源。 */
     private var variantDigest: MessageDigest? = null
     private var variantSourcePos = 0
-    /** VERIFY 阶段游标（快路径 blob 逐表 hash 校验）。 */
-    private var verifyPos = 0
-    private var verifyMapPos = 0
-    private var verifyMapIds: List<Int>? = null
     private val tables get() = RawStaticData.TABLE_INDEX.keys.toList()
     private var tablePos = 0
     private val tableAttempts = HashMap<String, Int>()
@@ -134,7 +126,7 @@ internal object RawStaticDataFrames {
                     if (tablesFastPath) {
                         // 里程碑当帧发出：派生后台任务立即开始，HTTP 端点立即可读
                         // active manifest；maps 完整性由 fastPath 单独判定，缺图时后续
-                        // 只跑 MAPS，不重解码/切表；完整时 VERIFY 后 pass0 直接激活。
+                        // 只跑 MAPS，不重解码/切表；完整时 pass0 直接激活。
                         if (fastPath) RawStaticData.mapsPrepared = true
                         stage = Stage.VARIANT
                         return PROGRESS_TABLES
@@ -183,7 +175,7 @@ internal object RawStaticDataFrames {
                         fastPath = RawStaticData.preparedFastPathConfirmed(context)
                         if (fastPath) {
                             RawStaticData.mapsPrepared = true
-                            stage = Stage.VERIFY
+                            stage = Stage.NATIVE_FILES
                             return PROGRESS_TABLES
                         }
                         // active maps 不完整但当前变体的表/文本/eventdata 已完整：跳过
@@ -196,26 +188,8 @@ internal object RawStaticDataFrames {
                             return PROGRESS_NONE
                         }
                     }
-                    stage = if (fastPath) Stage.VERIFY else Stage.GAME
-                }
-                Stage.VERIFY -> {
-                    if (!stepVerifyPrepared(context, deadline)) {
-                        if (!fastPath) {
-                            // 校验发现损坏 blob（已删除）：转解码路径重新准备；native root
-                            // 旧拷贝的 hash/长度可能与损坏内容吻合，标记整遍重写。
-                            verifyPos = 0
-                            verifyMapPos = 0
-                            verifyMapIds = null
-                            nativeFullRewrite = true
-                            stage = Stage.GAME
-                        }
-                        return PROGRESS_NONE
-                    }
-                    verifyPos = 0
-                    verifyMapPos = 0
-                    verifyMapIds = null
-                    // fastPath 的所有 active blobs（包括地图）已逐项 hash 校验；
-                    // 直接 materialize pass0，完成后立即激活并结束，不再扫描/重做 416 图。
+                    // 快路径的 blob 完整性由 HTTP preparedTable/preparedMap 读取时校验；
+                    // 非快路径刚写完并校验过，native 激活不阻塞在这些 517 文件校验上。
                     stage = Stage.NATIVE_FILES
                 }
                 Stage.GAME -> {
@@ -416,57 +390,6 @@ internal object RawStaticDataFrames {
     }
 
     /**
-     * 快路径分帧校验：逐表/文本/eventdata 读取 blob 并校验 hash（preparedTable 等内部
-     * 经 blobFor 校验，损坏文件即删除）。发现损坏置 fastPath=false 由调用方转解码路径；
-     * 预算用尽返回 false 留在本阶段下一帧继续。
-     */
-    private fun stepVerifyPrepared(context: Context, deadline: Long): Boolean {
-        val names = tables
-        while (verifyPos < names.size && SystemClock.uptimeMillis() < deadline) {
-            if (RawStaticData.preparedTable(context, names[verifyPos]) == null) {
-                LogFile.warn(LogDomain.HTTP, "raw fast path verify failed: ${names[verifyPos]}")
-                fastPath = false
-                return false
-            }
-            verifyPos++
-        }
-        if (verifyPos < names.size) return false
-        for (lang in RawStaticData.TEXT_LANG_SOURCES.keys) {
-            if (RawStaticData.preparedTextBlob(context, lang) == null) {
-                LogFile.warn(LogDomain.HTTP, "raw fast path verify failed: text/$lang")
-                fastPath = false
-                return false
-            }
-        }
-        if (RawStaticData.preparedEventData(context) == null) {
-            LogFile.warn(LogDomain.HTTP, "raw fast path verify failed: eventdata")
-            fastPath = false
-            return false
-        }
-        val ids = verifyMapIds ?: run {
-            val listed = try {
-                context.assets.list(RawStaticData.GAME_RES)?.toList().orEmpty()
-            } catch (_: Throwable) {
-                emptyList()
-            }
-            listed.mapNotNull { name ->
-                RawStaticData.MAP_ID_FILE.matchEntire(name)?.groupValues?.get(1)?.toIntOrNull()
-            }.sorted().also { verifyMapIds = it }
-        }
-        while (verifyMapPos < ids.size && SystemClock.uptimeMillis() < deadline) {
-            val mapId = ids[verifyMapPos]
-            if (RawStaticData.preparedMapLocked(context, mapId) == null) {
-                LogFile.warn(LogDomain.HTTP, "raw fast path verify failed: maps/m$mapId")
-                fastPath = false
-                return false
-            }
-            verifyMapPos++
-        }
-        if (verifyMapPos < ids.size) return false
-        return true
-    }
-
-    /**
      * 帧内推进 native root 文件落盘。返回 true=清单全部就绪（含 marker 更新）；
      * false=预算用尽或需按帧重试。快路径：marker 哈希与清单一致、文件存在且长度与
      * marker 记录一致时零写盘（长度校验拦截截断/损坏文件，避免 marker 匹配永久跳过）。
@@ -475,14 +398,7 @@ internal object RawStaticDataFrames {
         if (nativeEntries == null) {
             nativeEntries = RawStaticData.nativeRootEntries(context)
             nativePaths = nativeEntries!!.keys.toList()
-            nativeMarker = if (nativeFullRewrite) {
-                // 损坏重写标记：忽略磁盘 marker（其 hash/长度可能与损坏内容吻合），
-                // 整遍重写后恢复 marker 机制。
-                nativeFullRewrite = false
-                NativeMarker()
-            } else {
-                readNativeMarker(context)
-            }
+            nativeMarker = readNativeMarker(context)
             nativePos = 0
             LogFile.info(LogDomain.HTTP, "static raw root files=${nativePaths!!.size} pass=$nativePass")
         }
