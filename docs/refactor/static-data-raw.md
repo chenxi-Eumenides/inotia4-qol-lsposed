@@ -1,14 +1,15 @@
 # 静态数据 raw 基线方案（实施契约）
 
-状态：实施中。替代 `dynamic/` 的整表 JSON 懒解析。
+状态：Phase 2C 完成（HTTP 全部直读，native core.data 仅剩 static.data capability）。
+替代 `dynamic/` 的整表 JSON 懒解析。
 
 ## 目标
 
 - 不引入 SQLite。
 - 原版预解析为 raw 基线；变体按内容哈希复用，变化资源才解析。
-- 内部游戏主线程领取表时直接读取；HTTP 单表只返回 ticket，解析由游戏帧票据任务执行。
+- 内部游戏主线程领取表时直接读取；HTTP 单表在 HTTP 线程从已准备 raw 直读。
 - 帧队列只服务批量任务：全量 maps、events、可选全量文本。
-- 旧 JSON 仍是读取方兼容层，按需生成，不再全量导入 native。
+- 旧 JSON 不再是运行时输入（仅 `apk/static-data/json` 离线参考）。
 
 ## 存储布局
 
@@ -92,13 +93,13 @@ qol/static-data/raw/
 
 ## 读取语义
 
-### 单张表（HTTP 票据）
+### 单张表（Phase 2B 起 HTTP 线程直读）
 
 ```
 GET /api/system/tables/NAME
-  -> {"ok":true,"ticket":N}（HTTP 线程只登记，不解析）
-  -> 游戏帧 TicketTask: RawStaticData.tableJson / 缓存 + native 注入
-  -> GET /api/system/tickets/N -> state=done, result=表 JSON
+  -> DataController.table：RawStaticData.preparedTable（manifest 条目 + blob 直读）
+  -> RawStaticDataJson.tableJson 生成表 JSON，同步返回
+  -> 未准备 503 `static data not ready`；未知表 404
 ```
 
 内部 Kotlin 读取（`StaticData.read`，游戏主线程）仍可直接生成：
@@ -112,7 +113,6 @@ StaticData.read("tables/NAME.json")
        否则：写 blobs/<hash>，source=variant
   -> 只生成这一张表的 JSON
   -> 写 json/<hash>/tables/NAME.json
-  -> nativeCoreDataSetAsset("tables/NAME.json", payload)
   -> 返回 payload
 ```
 
@@ -177,7 +177,8 @@ qol/static-data/raw/native/
 ### 事件
 
 - `eventdata.bin` 原始 blob；事件 JSON 仍由 `EventParser` 生成。
-- `reverse/events.json` 属于批量投影，帧任务生成；HTTP 首请求返回 ticket，完成经 tickets 回取。
+- Phase 2B 起 story-events 同样 HTTP 线程直读（`RawStaticData.eventsJson`，
+  single-flight 构建一次后复用内存缓存）；不写 `reverse/events.json`，不走票据。
 - 事件 raw 的 hash 与基线相同则复用基线 blob，不重复解码。
 
 ## 变体复用
@@ -205,8 +206,6 @@ qol/static-data/raw/native/
   容器单表切片读取，不做全量切表。
 - `StaticData`：读取入口，读 `tables/<NAME>.json`、`text/<lang>.json` 与
   QUESTS 派生回退（`static-fallback`）；maps 全局投影读取路径已删除。
-- `CoreDataAssets`：只初始化 native catalog（begin 0/0 + finish），导入
-  `manifest.json`；不再全量导入。
 - `DataController`：全部静态数据读端点 HTTP 线程直接返回；raw 未准备 503
   `static data not ready`，未知表/语言/地图 404。
 - `ModuleRuntimeBootstrap`：调用 `RawStaticData.start` 与 `StaticDataFrames.start`；
@@ -221,17 +220,33 @@ qol/static-data/raw/native/
   （无运行时读取方，旧缓存残留无害）。
 - 删除 `ConfigApiService.applyTiles`/`ModuleRuntimeBootstrap.refreshTiles`/
   `refreshWorldMapExits`（全局 tiles/exits JSON 依赖）；`nativeSetTilesData`、
-  `nativeSetWorldMapExits` JNI 面保留（native 侧 Phase 2C 迁移时一并处理）。
+  `nativeSetWorldMapExits` JNI 面仍保留（Kotlin 调用方已删，native 注入面待后续
+  收缩，见「剩余」）。
 - 保留 QUESTS 派生（`static-fallback/tables/QUESTS.json` + buildQuestStaticData）；
   QUESTS 不在公开 catalog（Phase 2B 起 catalog 为基线 manifest 全部 100 张 raw 表）。
 - 保留 `MapParser`、`EventParser` 作为 JSON 投影器。
 - 旧 `apk/static-data/json` 仅作为离线参考，不再作为运行时必需输入。
 
-## 剩余（Phase 2C）
+## 删除/迁移（Phase 2C 完成）
 
-- native `plugins/core.data/plugin.cpp` 的 HTTP 路由（maps/table/text/events
-  catalog JSON 依赖与 maps/tiles.json 兼容回退）迁移到 raw 直读；
-  `gamebridge_data.cpp` 的 `nativeSetTilesData` 入口与 catalog JSON 注入面收缩。
+- 删除 native `plugins/core.data/plugin.cpp` 的全部 HTTP endpoints（12 条）、JSON
+  asset catalog（`g_assets`、begin/finish/cancel/set_asset 导入 API）、
+  `maps/tiles.json` 兼容回退与 map cache；插件只剩 `static.data` capability，
+  数据源唯一为 raw root。
+- 删除 `nativeCoreDataBegin/Asset/Finish/Cancel/SetAsset` JNI 与 Kotlin external
+  声明、`CoreDataAssets.kt`、`RawStaticData.ensureCatalog`（raw 不再依赖 native
+  catalog manifest 注入）；`json.cpp` 退出生产编译（仅 static_raw_tests 旧 JSON
+  对拍使用）。
+- 从 native 冻结路由集合删除 core.data 的 12 条路由事实（`core.data/routes.inc`
+  删除、同步脚本 counts 更新）；`DataController` 的 help/download/download 占位
+  改为 Kotlin 直返 501。
+
+## 剩余
+
+- `gamebridge_data.cpp` 的 `nativeSetTilesData` 与 `gamebridge_operations.cpp` 的
+  `nativeSetWorldMapExits` JNI 面（含 `NativeBridge.kt` external 声明）：Kotlin
+  调用方已无，native 侧 `set_static_tiles` 等旧 JSON 注入缓存仍在，待后续批次
+  与 game_tiles 旧读取链一并收缩。
 
 ## 验收
 

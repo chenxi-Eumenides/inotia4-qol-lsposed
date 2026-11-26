@@ -2097,14 +2097,11 @@ set_target_properties(core_feature_crit_fx_tests PROPERTIES CXX_STANDARD 17 CXX_
 target_link_libraries(core_feature_crit_fx_tests PRIVATE Threads::Threads)
 add_test(NAME core_feature_crit_fx_tests COMMAND core_feature_crit_fx_tests)
 
-# D1 批 1：静态资产 ingress、12 route owner responses 和动态大响应缓冲。
+# Phase 2C：core.data 插件（static.data capability + raw 读取；无 HTTP endpoints）。
 add_executable(core_data_plugin_tests
     test_core_data_plugin.cpp
     ${CPP_DIR}/plugins/core.data/plugin.cpp
-    ${CPP_DIR}/plugins/core.data/json.cpp
     ${CPP_DIR}/plugins/core.data/static_raw.cpp
-    ${CPP_DIR}/host/http_registry.cpp
-    ${CPP_DIR}/host/http_dispatch.cpp
 )
 target_include_directories(core_data_plugin_tests PRIVATE ${CPP_DIR})
 target_compile_features(core_data_plugin_tests PRIVATE cxx_std_17)
@@ -2113,6 +2110,7 @@ target_link_libraries(core_data_plugin_tests PRIVATE Threads::Threads)
 add_test(NAME core_data_plugin_tests COMMAND core_data_plugin_tests)
 
 # Phase 2A：static_raw 宿主读取器（blob/qmap 边界 + root 切换清缓存 + 基线资产与旧 JSON 对拍）。
+# json.cpp 仅此处编译：旧 JSON 对拍是测试专用解析，生产插件不再包含 JSON（Phase 2C 起）。
 add_executable(static_raw_tests
     test_static_raw.cpp
     ${CPP_DIR}/plugins/core.data/static_raw.cpp

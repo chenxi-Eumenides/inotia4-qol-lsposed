@@ -1,6 +1,7 @@
 # HTTP 路由三源映射表
 
-> 这是人工可读的当前路由库存，不是生成器输出。每行对应 147 条聚合路由之一。
+> 这是人工可读的当前路由库存，不是生成器输出。每行对应一条有 native 路由事实的路由
+> （Phase 2C 起 native 冻结集合 125 条；Kotlin 直连的静态数据端点见汇总说明）。
 > 路由事实分散在 `plugins/core.api/owned_routes.inc`、各 owner 的 `plugins/*/routes.inc`
 > 与 `host/http_resident_routes.inc`；`plugins/core.api/routes.inc` 是由 maintenance 同步工具
 > 生成的聚合表，不是事实源。owner、`op_gated`、`lease` 以这些 owner/resident 事实为准；Controller、Service 与
@@ -36,18 +37,6 @@
 | GET | `/api/world/map/interactives` | core.world | 0 | 1 | CurrentMapController.interactives | `InfoApiServiceCore.currentMapInteractives` → `InfoMapQueries.interactives` → `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.world/plugin.cpp` | — |
 | GET | `/api/world/map/drops` | core.world | 0 | 1 | CurrentMapController.drops | `InfoApiServiceCore.currentMapDrops` → `InfoMapQueries.drops` → `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.world/plugin.cpp` | — |
 | GET | `/api/world/map/distance` | core.world | 0 | 1 | CurrentMapController.distance | `InfoApiServiceCore.currentMapDistance` → `InfoMapQueries.distance` → `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.world/plugin.cpp` | — |
-| GET | `/api/world/maps/list` | core.data | 0 | 1 | DataController.mapList | `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.data/plugin.cpp`（MAPINFOBASE 投影） | — |
-| GET | `/api/world/maps/{map_id}` | core.data | 0 | 1 | DataController.mapDetail | `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.data/plugin.cpp`（MAPINFOBASE 查询） | — |
-| GET | `/api/world/maps/{map_id}/tiles` | core.data | 0 | 1 | DataController.mapTiles | `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.data/plugin.cpp`（tiles 解码与投影） | — |
-| GET | `/api/world/maps/{map_id}/exits` | core.data | 0 | 1 | DataController.mapExits | `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.data/plugin.cpp`（exits 投影） | — |
-| GET | `/api/system/tables` | core.data | 0 | 1 | DataController.list | `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.data/plugin.cpp`（manifest 查询） | — |
-| GET | `/api/system/tables/{table}` | core.data | 0 | 1 | DataController.table | `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.data/plugin.cpp`（静态表原文） | — |
-| GET | `/api/system/tables/{table}/search` | core.data | 0 | 1 | DataController.search | `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.data/plugin.cpp`（静态表搜索） | — |
-| GET | `/api/system/tables/{table}/download` | core.data | 0 | 1 | DataController.download | `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.data/plugin.cpp`（501 占位） | — |
-| GET | `/api/system/tables/story-events` | core.data | 0 | 1 | DataController.events | `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.data/plugin.cpp`（原始 events JSON） | — |
-| GET | `/api/system/tables/text` | core.data | 0 | 1 | DataController.text | `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.data/plugin.cpp`（原始 text JSON） | — |
-| GET | `/api/system/help` | core.data | 0 | 1 | DataController.help | `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.data/plugin.cpp`（501 占位） | — |
-| GET | `/api/system/download` | core.data | 0 | 1 | DataController.downloadAll | `NativeHttpQuery.get` | `nativeHttpDispatch` | `plugins/core.data/plugin.cpp`（501 占位） | — |
 | GET | `/api/debug/ui` | legacy.debug | 0 | 1 | DebugController.ui | `InfoApiServiceCore.debugUi` → `InfoSystemQueries.debugUi` | `nativeGetDebugUiJson` | `host/legacy_json_builders.h`（host 内联） | — |
 | GET | `/api/debug/path` | legacy.debug | 0 | 1 | DebugController.path | `InfoApiServiceCore.debugPath` → `InfoSystemQueries.debugPath` | `nativeDebugPathJson` | `game/access/world_read.cpp` | — |
 | GET | `/api/debug/item/raw` | legacy.debug | 0 | 1 | DebugController.itemRaw | `InfoApiServiceCore.debugItemRaw` → `InfoSystemQueries.debugItemRaw` | `nativeDebugItemRawJson` | `game/read/item_class.cpp`（bridge kernel 门） | — |
@@ -162,14 +151,15 @@
 
 ## 汇总
 
-- 冻结路由总数：**145**（66 GET、79 POST、21 条 `op_gated`；旧 UI GET 删 4 条、新 UI GET 加 2 条）。插件 owner 源事实 138 条，Host resident 源事实 7 条；typed native endpoints 83 条，metadata-only 路由 12 条。metadata-only 只登记既有路由事实，不添加 handler 或改变响应。
-- 当前 owner 分布：`core.api=6`、`core.character=41`、`core.craft=1`、`core.custom_ui=3`、`core.data=12`、`core.feature=1`、`core.item=21`、`core.quest=8`、`core.save=3`、`core.system=5`、`core.ui_state=7`、`core.world=12`、`autosell=2`、`extension_bag=8`、`save_backup=4`、`settings=8`、`legacy.debug=3`。
+- DataController 的 12 条静态数据端点（maps list/detail/tiles/exits、tables 列表/单表/search/download、story-events、text、help、download）自 Phase 2C 起为 Kotlin 直连：HTTP 线程由 `RawStaticData` raw 直读投影（help/download 为 Kotlin 501 占位），没有 native 路由事实，不在本表与 native 冻结集合中；native 侧数据能力由 `core.data` 的 `static.data` capability（raw root 直读）提供，消费方是 `world_teleport`/`custom_map`。见 `docs/reference/plugins/core.data.md` 与 [API 参考 §7.4–§7.5](../reference/api-reference.md)。
+- 冻结路由总数：**125**（53 GET、72 POST、21 条 `op_gated`；Phase 2C 删 core.data 的 12 条 GET，静态数据端点转 Kotlin 直连）。插件 owner 源事实 118 条，Host resident 源事实 7 条；metadata-only 路由只登记既有路由事实，不添加 handler 或改变响应。
+- 当前 owner 分布：`core.api=6`、`core.character=41`、`core.craft=1`、`core.custom_ui=3`、`core.feature=1`、`core.item=21`、`core.quest=8`、`core.save=3`、`core.system=5`、`core.ui_state=7`、`core.world=12`、`autosell=2`、`extension_bag=8`、`save_backup=4`、`settings=8`、`legacy.debug=3`。
 - Host resident routes 运行时 owner 为空：3 条 config 路由的 label 为 `settings`，lifecycle 路由 label 为 `core.api`，3 条 legacy debug 路由 label 为 `legacy.debug`。`settings` 的配置 namespace 仍为 `core.settings`；5 条 settings-ui 调试路由是插件 `settings` 的 descriptor endpoints/metadata，不是 Host resident routes。OP 门控以 `op_gated` 列为准；票据化写端点契约见 `docs/reference/api-reference.md` §7.9/§7.10。
 - 每条 owner 路由事实源位于 `plugins/<owner>/routes.inc`；`core.api` 使用 `plugins/core.api/owned_routes.inc`，Host resident facts 位于 `host/http_resident_routes.inc`。`plugins/core.api/routes.inc` 由 `scripts/maintenance/sync_http_routes.py` 聚合生成。
-- 同步工具只把现有聚合表的 method/path 顺序作为排列基线；method/path owner label、`op_gated` 与 `lease` 值均从 owner/resident 源事实读取，并在写入前校验当前 145 条冻结清单。
+- 同步工具只把现有聚合表的 method/path 顺序作为排列基线；method/path owner label、`op_gated` 与 `lease` 值均从 owner/resident 源事实读取，并在写入前校验当前 125 条冻结清单。
 
 ## 三源口径说明
 
 1. Native 路由表只提供冻结的 method/path、owner、`op_gated` 和 route lease；它不推导 Kotlin 调用链。
 2. Kotlin 端从 `api/controller/*.kt` 的 mapping 与方法体、`service/info/**`、`service/action/**` 追到 `NativeBridge` 或 `NativeHttpCommand`；配置 POST 例外只传 raw body，不在 Kotlin service/controller 解析或写入配置。Action service 的 `state` attach、`InfoApiServiceCore` 的复合组装和 enrichment 均计入加工。
-3. HTTP 契约 `docs/reference/api-reference.md` 用于校验路径语义、静态数据/名称注入和响应约定；本表不复制完整响应 schema。HTTP 契约中列出的 145 条路径以 native 路由表和 Kotlin controller 交集为最终行集合。`set_skill_usage` 由 `core.feature` 的临时 handler 透传固定 501 占位响应，不投递命令。party 的 4 条 POST 与 `PartyController` 的 `/api/character/party/{slot}` 通配映射处于同一 controller，且声明在通配映射之前。
+3. HTTP 契约 `docs/reference/api-reference.md` 用于校验路径语义、静态数据/名称注入和响应约定；本表不复制完整响应 schema。本表行集合 = native 冻结清单（125 条）；Kotlin controller 上另有 12 条 Kotlin 直连的静态数据端点，见汇总说明。`set_skill_usage` 由 `core.feature` 的临时 handler 透传固定 501 占位响应，不投递命令。party 的 4 条 POST 与 `PartyController` 的 `/api/character/party/{slot}` 通配映射处于同一 controller，且声明在通配映射之前。

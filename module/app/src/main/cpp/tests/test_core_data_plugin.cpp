@@ -1,17 +1,20 @@
+// core.data 插件测试：descriptor 形状、install/deactivate 生命周期、
+// static.data capability 的 raw 读取（root fixture 思路复用 test_static_raw）。
+// Phase 2C 起插件无 HTTP endpoints、无 JSON catalog；raw root 是唯一数据源。
 #include "contracts/host_sdk.h"
-#include "contracts/http.h"
 #include "contracts/static_data.h"
-#include "host/http_dispatch.h"
-#include "host/http_registry.h"
 #include "plugins/core.data/plugin.h"
-#include "plugins/core.data/json.h"
+#include "plugins/core.data/static_raw.h"
 
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <map>
 #include <string>
-#include <utility>
 #include <vector>
 
 static int g_pass = 0;
@@ -24,25 +27,15 @@ static int g_fail = 0;
 
 namespace {
 
-using qol::contracts::HttpMethod;
-using AssetMap = std::map<std::string, std::string>;
+namespace raw = qol::features::core_data::static_raw;
 
-constexpr char kMapInfo[] =
-    "{\"records\":[{\"u16\":[3513],\"text_0\":\"Map \\\"A\\\"\"},"
-    "{\"u16\":[],\"text_0\":\"\"},null]}";
-constexpr char kManifest[] = "{\"tables\":[\"SMALL\"],\"text_langs\":[\"en\"]}";
-constexpr char kSmallTable[] =
-    "{\"records\":[{\"u16\":[1],\"text_0\":\"Red \\\"Sword\\\" \\u2603\"},"
-    "{\"text_0\":\"Blue blade\"},null]}";
-constexpr char kEmptyTable[] = "{\"records\":[]}";
-constexpr char kExits[] =
-    "{\"m0\":{\"exits\":[{\"x\":1,\"y\":2,\"targetMapId\":3,\"targetX\":4,\"targetY\":5}]}}";
+// 与生成端一致的 m0 基线名（原版 v1.3.2 zh-Hans 文本 id 3513）。
+constexpr const char* kExpectedMap0Name =
+    "\xe9\xbb\x91\xe6\x9a\x97\xe9\xaa\x91\xe5\xa3\xab\xe5\x9b\xa2\xe8\x90\xa5\xe5\x9c\xb0";
 
 qol::contracts::QolHostSdk make_sdk() {
     qol::contracts::QolHostSdk sdk{};
     sdk.abi = {sizeof(sdk), qol::contracts::kHostSdkMajor, qol::contracts::kHostSdkMinor};
-    sdk.http = qol::host::http_registry_api();
-    sdk.http_dispatch = qol::host::http_dispatch_api();
     return sdk;
 }
 
@@ -56,313 +49,216 @@ qol::contracts::PluginContext make_context(const qol::contracts::QolHostSdk* sdk
     return context;
 }
 
-bool import_assets(const AssetMap& assets) {
-    uint32_t total = 0;
-    for (const auto& [path, data] : assets) {
-        (void)path;
-        total += static_cast<uint32_t>(data.size());
-    }
-    if (!qol::contracts::succeeded(qol::features::core_data::begin_asset_import(
-            static_cast<uint32_t>(assets.size()), total))) return false;
-    for (const auto& [path, data] : assets) {
-        const auto result = qol::features::core_data::import_asset(
-            path.data(), static_cast<uint32_t>(path.size()),
-            reinterpret_cast<const uint8_t*>(data.data()), static_cast<uint32_t>(data.size()));
-        if (!qol::contracts::succeeded(result)) {
-            qol::features::core_data::cancel_asset_import();
-            return false;
+void append_le16(std::string* out, uint16_t value) {
+    out->push_back(static_cast<char>(value & 0xff));
+    out->push_back(static_cast<char>((value >> 8) & 0xff));
+}
+
+void append_le24(std::string* out, uint32_t value) {
+    out->push_back(static_cast<char>(value & 0xff));
+    out->push_back(static_cast<char>((value >> 8) & 0xff));
+    out->push_back(static_cast<char>((value >> 16) & 0xff));
+}
+
+void append_le32(std::string* out, uint32_t value) {
+    append_le16(out, static_cast<uint16_t>(value & 0xffff));
+    append_le16(out, static_cast<uint16_t>(value >> 16));
+}
+
+bool write_file(const std::string& path, const std::string& bytes) {
+    std::FILE* file = std::fopen(path.c_str(), "wb");
+    if (file == nullptr) return false;
+    const bool ok = bytes.empty() ||
+                    std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+    std::fclose(file);
+    return ok;
+}
+
+bool make_dir(const std::string& path) {
+    std::string current;
+    for (size_t i = 0; i <= path.size(); ++i) {
+        if (i == path.size() || path[i] == '/') {
+            if (!current.empty() && ::mkdir(current.c_str(), 0755) != 0 && errno != EEXIST)
+                return false;
+            if (i < path.size()) current.push_back('/');
+        } else {
+            current.push_back(path[i]);
         }
     }
-    return qol::contracts::succeeded(qol::features::core_data::finish_asset_import());
+    return true;
 }
 
-std::string base64(const std::vector<uint8_t>& input) {
-    static constexpr char kAlphabet[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string output;
-    output.reserve((input.size() + 2) / 3 * 4);
-    for (size_t i = 0; i < input.size(); i += 3) {
-        const uint32_t a = input[i];
-        const uint32_t b = i + 1 < input.size() ? input[i + 1] : 0;
-        const uint32_t c = i + 2 < input.size() ? input[i + 2] : 0;
-        const uint32_t chunk = (a << 16) | (b << 8) | c;
-        output.push_back(kAlphabet[(chunk >> 18) & 63]);
-        output.push_back(kAlphabet[(chunk >> 12) & 63]);
-        output.push_back(i + 1 < input.size() ? kAlphabet[(chunk >> 6) & 63] : '=');
-        output.push_back(i + 2 < input.size() ? kAlphabet[chunk & 63] : '=');
-    }
-    return output;
+// MAPINFOBASE 合成：2 条记录，record_size=4（u16 文本 id + 2 字节填充）。
+std::string make_mapinfo_blob() {
+    std::string blob;
+    append_le32(&blob, 2);
+    append_le16(&blob, 4);
+    append_le16(&blob, 7);  // record 0 -> text id 7
+    blob += std::string("\0\0", 2);
+    append_le16(&blob, 8);  // record 1 -> text id 8（空串）
+    blob += std::string("\0\0", 2);
+    return blob;
 }
 
-struct DispatchResult {
-    uint16_t status = 0;
+// zh-Hans 合成：id 0..6 占位，id 7 = kExpectedMap0Name，id 8 = 空串。
+std::string make_text_blob() {
+    static const char* kStrings[9] = {
+        "t0", "t1", "t2", "t3", "t4", "t5", "t6", kExpectedMap0Name, "",
+    };
+    constexpr uint32_t kBodyStart = 4 + 9 * 3;
+    std::string blob;
+    append_le32(&blob, 9);
     std::string body;
-    int32_t dispatch_ok = kQolErrInternal;
-};
-
-DispatchResult dispatch(const char* path, const char* query = nullptr,
-                        const qol::contracts::HttpPathParam* params = nullptr,
-                        uint32_t param_count = 0, uint32_t max_response = 32 * 1024 * 1024) {
-    const std::string path_string(path);
-    const std::string query_string(query == nullptr ? "" : query);
-    qol::contracts::HttpReq request{HttpMethod::kGet, path_string.c_str(),
-        static_cast<uint32_t>(path_string.size()), nullptr, 0, query_string.c_str(),
-        static_cast<uint32_t>(query_string.size()), params, param_count};
-    std::vector<uint8_t> storage;
-    uint16_t status = 0;
-    uint32_t size = 0;
-    const QolResult result = qol::host::http_dispatch_dynamic(
-        &request, &storage, max_response, &status, &size);
-    return {status, std::string(reinterpret_cast<const char*>(storage.data()), size), result.ok};
-}
-
-void register_routes(const qol::contracts::PluginDescriptor& descriptor) {
-    for (uint32_t index = 0; index < descriptor.http_endpoint_count; ++index) {
-        const auto& endpoint = descriptor.http_endpoints[index];
-        const qol::contracts::HttpRoute route{endpoint.method, endpoint.path, endpoint.route_owner,
-                                               endpoint.op_required, endpoint.lease_required};
-        CHECK(qol::host::http_registry_api().register_route(&route).ok == kQolOk);
-        const QolResult registered = endpoint.kind == qol::contracts::HttpHandlerKind::kQuery
-            ? qol::host::http_dispatch_api().register_query(
-                  endpoint.method, endpoint.path, endpoint.route_owner,
-                  endpoint.query_handler, endpoint.ctx)
-            : qol::host::http_dispatch_api().register_command(
-                  endpoint.method, endpoint.path, endpoint.route_owner,
-                  endpoint.command_handler, endpoint.ctx);
-        CHECK(registered.ok == kQolOk);
+    std::vector<uint32_t> offsets;
+    for (const char* s : kStrings) {
+        offsets.push_back(kBodyStart + static_cast<uint32_t>(body.size()));
+        body += s;
+        body.push_back('\0');
     }
+    for (uint32_t offset : offsets) append_le24(&blob, offset);
+    blob += body;
+    return blob;
 }
 
-void test_descriptor_and_basic_responses(const qol::contracts::PluginDescriptor& descriptor,
-                                         qol::contracts::PluginContext& context) {
+// QMAP1 合成；tiles 哨兵 \xAB/\xCD；exits 按字节序 {x,y,tx,ty,tid} 拼接。
+std::string make_qmap(uint8_t w, uint8_t h,
+                      const std::vector<std::array<uint8_t, 5>>& exits,
+                      const char* magic = "QMAP1") {
+    std::string qmap = magic;
+    qmap.push_back(static_cast<char>(w));
+    qmap.push_back(static_cast<char>(h));
+    append_le16(&qmap, 0);
+    std::string matrix(qol::contracts::kStaticMapTileSize, '\0');
+    matrix[0] = '\xAB';
+    matrix[qol::contracts::kStaticMapTileSize - 1] = '\xCD';
+    qmap += matrix;
+    append_le16(&qmap, static_cast<uint16_t>(exits.size()));
+    for (const auto& e : exits) qmap.append(reinterpret_cast<const char*>(e.data()), 5);
+    return qmap;
+}
+
+const qol::contracts::QolStaticDataApi* static_data(
+    const qol::contracts::PluginDescriptor& descriptor) {
+    return static_cast<const qol::contracts::QolStaticDataApi*>(descriptor.provides[0].iface);
+}
+
+void test_descriptor_and_lifecycle(qol::contracts::PluginContext& context) {
+    const auto& descriptor = qol::features::core_data::plugin_descriptor();
     CHECK(std::strcmp(descriptor.id, "core.data") == 0);
     CHECK(std::strcmp(descriptor.version, "0.1.0") == 0);
     CHECK(descriptor.requires_count == 0 && descriptor.requires == nullptr);
-    CHECK(descriptor.optional_count == 2 && descriptor.optional_requires != nullptr);
-    CHECK(std::strcmp(descriptor.optional_requires[0].id,
-                      qol::contracts::kHttpRegistryCapabilityId) == 0);
-    CHECK(std::strcmp(descriptor.optional_requires[1].id,
-                      qol::contracts::kHttpDispatchCapabilityId) == 0);
+    // Phase 2C 起无 HTTP endpoints，也不需要 http.registry/http.dispatch optional requires。
+    CHECK(descriptor.optional_count == 0 && descriptor.optional_requires == nullptr);
     CHECK(descriptor.provides_count == 1 && descriptor.provides != nullptr);
     CHECK(std::strcmp(descriptor.provides[0].id, qol::contracts::kStaticDataCapabilityId) == 0);
     CHECK(descriptor.provides[0].version.major == 1 && descriptor.provides[0].version.minor == 1);
     CHECK(descriptor.http_query_count == 0 && descriptor.http_queries == nullptr);
-    CHECK(descriptor.http_endpoint_count == 12 && descriptor.http_endpoints != nullptr);
+    CHECK(descriptor.http_endpoint_count == 0 && descriptor.http_endpoints == nullptr);
     CHECK(descriptor.http_route_metadata_count == 0 && descriptor.http_route_metadata == nullptr);
-    CHECK(!qol::contracts::succeeded(qol::features::core_data::begin_asset_import(129, 0)));
-    CHECK(!qol::contracts::succeeded(qol::features::core_data::begin_asset_import(
-        1, 32 * 1024 * 1024 + 1)));
-    CHECK(qol::contracts::succeeded(qol::features::core_data::begin_asset_import(
-        1, 16 * 1024 * 1024 + 1)));
-    CHECK(!qol::contracts::succeeded(qol::features::core_data::import_asset(
-        "oversized.json", 14, reinterpret_cast<const uint8_t*>("x"), 16 * 1024 * 1024 + 1)));
-    qol::features::core_data::cancel_asset_import();
-    CHECK(qol::contracts::succeeded(qol::features::core_data::begin_asset_import(1, 1)));
-    CHECK(!qol::contracts::succeeded(qol::features::core_data::import_asset(
-        "../escape.json", 14, reinterpret_cast<const uint8_t*>("x"), 1)));
-    qol::features::core_data::cancel_asset_import();
+    CHECK(descriptor.install != nullptr && descriptor.deactivate != nullptr);
+    CHECK(descriptor.features != nullptr && descriptor.feature_count >= 1);
 
-    const std::string escaped_name = "Map \"A\"";
     CHECK(descriptor.install(context) == 0);
-    const auto* static_data = static_cast<const qol::contracts::QolStaticDataApi*>(
-        descriptor.provides[0].iface);
-    qol::contracts::QolStaticMapInfo early_info{};
-    uint8_t early_tiles[qol::contracts::kStaticMapTileSize]{};
-    uint32_t early_size = 0;
-    CHECK(static_data->map_info(0, &early_info).code == kQolErrNotReady);
-    CHECK(static_data->map_tiles(0, early_tiles, sizeof(early_tiles), &early_size).code ==
-          kQolErrNotReady);
-    const DispatchResult unavailable = dispatch("/api/system/tables");
-    CHECK(unavailable.status == 503);
-    qol::contracts::HttpRoute registered[16]{};
-    uint32_t registered_count = 0;
-    CHECK(qol::contracts::succeeded(context.sdk->http.list(registered, 16, &registered_count)));
-    CHECK(registered_count == 12);
-    uint32_t core_data_routes = 0;
-    for (uint32_t i = 0; i < registered_count; ++i)
-        if (std::strcmp(registered[i].owner, "core.data") == 0) ++core_data_routes;
-    CHECK(core_data_routes == 12);
-
-    const AssetMap assets{
-        {"manifest.json", kManifest},
-        {"tables/MAPINFOBASE.json", kMapInfo},
-        {"tables/SMALL.json", kSmallTable},
-        {"tables/EMPTY.json", kEmptyTable},
-        {"maps/exits.json", kExits},
-    };
-    CHECK(import_assets(assets));
-    char map_name[32]{};
-    uint32_t map_name_size = 0;
-    CHECK(qol::contracts::succeeded(static_data->map_name(0, map_name, sizeof(map_name),
-                                                          &map_name_size)));
-    CHECK(std::string(map_name, map_name_size) == escaped_name);
-
-    const DispatchResult list = dispatch("/api/world/maps/list");
-    CHECK(list.status == 200);
-    if (list.status != 200) std::printf("map list actual status=%u body=%s\n", list.status, list.body.c_str());
-    const std::string expected_list = "{\"maps\":[{\"map_id\":3513,\"name\":" +
-                                      qol::features::core_data::quote_json(escaped_name) + "}]}";
-    if (list.body != expected_list) std::printf("map list actual: %s\nexpected: %s\n",
-                                                 list.body.c_str(), expected_list.c_str());
-    CHECK(list.body == expected_list);
-
-    const qol::contracts::HttpPathParam map_id{"map_id", 6, "0", 1};
-    const DispatchResult map = dispatch("/api/world/maps/0", nullptr, &map_id, 1);
-    CHECK(map.status == 200);
-    CHECK(map.body == "{\"map_id\":0,\"text_id\":3513,\"name\":" +
-                       qol::features::core_data::quote_json(escaped_name) +
-                       ",\"raw\":{\"u16\":[3513],\"text_0\":" +
-                       qol::features::core_data::quote_json(escaped_name) + "}}");
-
-    const qol::contracts::HttpPathParam legacy_id{"map_id", 6, "3513", 4};
-    const DispatchResult legacy_map = dispatch("/api/world/maps/3513", nullptr, &legacy_id, 1);
-    CHECK(legacy_map.status == 200 && legacy_map.body.find("\"index\":0") != std::string::npos);
-
-    const DispatchResult tables = dispatch("/api/system/tables");
-    CHECK(tables.status == 200 && tables.body == "{\"tables\":[\"SMALL\"]}");
-    const qol::contracts::HttpPathParam small{"table", 5, "SMALL", 5};
-    const DispatchResult table = dispatch("/api/system/tables/SMALL", nullptr, &small, 1);
-    CHECK(table.status == 200 && table.body == kSmallTable);
-    const qol::contracts::HttpPathParam search_table{"table", 5, "SMALL", 5};
-    const DispatchResult search = dispatch("/api/system/tables/SMALL/search", "q=RED",
-                                           &search_table, 1);
-    CHECK(search.status == 200);
-    if (search.body.find("☃") == std::string::npos) std::printf("search actual status=%u body=%s\n", search.status, search.body.c_str());
-    const std::string expected_search =
-        "{\"items\":[{\"index\":0,\"name\":\"Red \\\"Sword\\\" ☃\",\"raw\":"
-        "{\"u16\":[1],\"text_0\":\"Red \\\"Sword\\\" ☃\"}}]}";
-    if (search.body != expected_search) std::printf("search actual: %s\nexpected: %s\n",
-                                                    search.body.c_str(), expected_search.c_str());
-    CHECK(search.body == expected_search);
-    const qol::contracts::HttpPathParam empty_table{"table", 5, "EMPTY", 5};
-    const DispatchResult empty_search = dispatch("/api/system/tables/EMPTY/search", "q=%20%20",
-                                                 &empty_table, 1);
-    CHECK(empty_search.status == 200 && empty_search.body == "{\"items\":[]}");
-
-    const AssetMap missing_key{{"tables/SMALL.json", "{\"other\":[]}"}};
-    CHECK(import_assets(missing_key));
-    const DispatchResult missing_records = dispatch("/api/system/tables/SMALL/search", "q=x",
-                                                    &search_table, 1);
-    CHECK(missing_records.status == 404);
-    const DispatchResult missing_asset = dispatch("/api/system/tables/UNKNOWN", nullptr,
-                                                   &small, 1);
-    CHECK(missing_asset.status == 404);
-    CHECK(import_assets({{"tables/SMALL.json", "{broken"}}));
-    const DispatchResult malformed_table = dispatch("/api/system/tables/SMALL/search", "q=x",
-                                                    &search_table, 1);
-    CHECK(malformed_table.status == 404);
-
-    const DispatchResult not_implemented = dispatch(
-        "/api/system/tables/SMALL/download", nullptr, &small, 1);
-    CHECK(not_implemented.status == 501);
-    CHECK(not_implemented.body == "{\"ok\":false,\"error\":\"not implemented\"}");
-    const DispatchResult help = dispatch("/api/system/help");
-    const DispatchResult download = dispatch("/api/system/download");
-    CHECK(help.status == 501 && help.body == not_implemented.body);
-    CHECK(download.status == 501 && download.body == not_implemented.body);
+    qol::contracts::PluginStatusOut status{};
+    descriptor.fill_status(status);
+    CHECK(status.enabled);
     CHECK(descriptor.deactivate != nullptr);
 }
 
-void test_tiles_and_exits() {
-    std::vector<uint8_t> tiles(4096, 0);
-    tiles[0] = 255;
-    tiles[1] = 64;
-    const std::string tiles_json = "{\"m0\":{\"width\":63,\"height\":62,\"tiles\":" +
-                                   qol::features::core_data::quote_json(base64(tiles)) + "}}";
-    CHECK(import_assets({{"maps/tiles.json", tiles_json}, {"maps/exits.json", kExits}}));
-    const qol::contracts::HttpPathParam map_id{"map_id", 6, "0", 1};
-    const DispatchResult result = dispatch("/api/world/maps/0/tiles", nullptr, &map_id, 1);
-    CHECK(result.status == 200);
-    CHECK(result.body.find("\"width\":63,\"height\":62") != std::string::npos);
-    CHECK(result.body.find("[255,64,0") != std::string::npos);
-    const DispatchResult exits = dispatch("/api/world/maps/0/exits", nullptr, &map_id, 1);
-    CHECK(exits.status == 200);
-    CHECK(exits.body == "{\"map_id\":0,\"src\":\"static\",\"exits\":[{\"x\":1,\"y\":2,"
-                       "\"targetMapId\":3,\"targetX\":4,\"targetY\":5}]}");
+void test_not_ready(const qol::contracts::PluginDescriptor& descriptor) {
+    raw::set_root("");
+    const auto* api = static_data(descriptor);
+    qol::contracts::QolStaticMapInfo info{};
+    uint8_t tiles[qol::contracts::kStaticMapTileSize]{};
+    uint32_t size = 0;
+    char name[64]{};
+    uint32_t name_size = 0;
+    qol::contracts::QolStaticMapExit exits[2]{};
+    uint32_t exit_count = 0;
+    CHECK(api->map_name(0, name, sizeof(name), &name_size).code == kQolErrNotReady);
+    CHECK(api->map_info(0, &info).code == kQolErrNotReady);
+    CHECK(api->map_tiles(0, tiles, sizeof(tiles), &size).code == kQolErrNotReady);
+    CHECK(api->map_exits(0, exits, 2, &exit_count).code == kQolErrNotReady);
+
+    CHECK(api->map_name(0, name, sizeof(name), nullptr).code == kQolErrInvalidArgument);
+    CHECK(api->map_info(0, nullptr).code == kQolErrInvalidArgument);
+    CHECK(api->map_tiles(0, tiles, 100, &size).code == kQolErrInvalidArgument);
+    CHECK(api->map_tiles(0, nullptr, sizeof(tiles), &size).code == kQolErrInvalidArgument);
+    CHECK(api->map_tiles(0, tiles, sizeof(tiles), nullptr).code == kQolErrInvalidArgument);
+    CHECK(api->map_exits(0, exits, 2, nullptr).code == kQolErrInvalidArgument);
 }
 
-void test_static_map_tiles(const qol::contracts::PluginDescriptor& descriptor) {
-    std::vector<uint8_t> tiles(4096, 0);
-    tiles[3 * 64 + 2] = 0x08;
-    const std::string encoded = qol::features::core_data::quote_json(base64(tiles));
-    const std::string tiles_json =
-        "{\"m5\":{\"width\":64,\"height\":64,\"tiles\":" + encoded +
-        "},\"m6\":{\"tiles\":" + encoded + "}}";
-    CHECK(import_assets({{"maps/tiles.json", tiles_json}, {"maps/exits.json", kExits}}));
-    const auto* static_data = static_cast<const qol::contracts::QolStaticDataApi*>(
-        descriptor.provides[0].iface);
+void test_raw_reads(const std::string& root, const qol::contracts::PluginDescriptor& descriptor) {
+    CHECK(write_file(root + "/tables/MAPINFOBASE.bin", make_mapinfo_blob()));
+    CHECK(write_file(root + "/text/zh-Hans.bin", make_text_blob()));
+    CHECK(write_file(root + "/maps/m3.qmap",
+                     make_qmap(35, 25, {{1, 2, 3, 4, 5}, {10, 20, 30, 40, 50}})));
+    CHECK(write_file(root + "/maps/m9.qmap", make_qmap(64, 64, {}, "QMAP2")));  // magic 不符
+    raw::set_root(root);
+    CHECK(raw::ready());
+
+    const auto* api = static_data(descriptor);
+    char name[64]{};
+    uint32_t name_size = 0;
+    CHECK(qol::contracts::succeeded(api->map_name(0, name, sizeof(name), &name_size)));
+    CHECK(std::string(name, name_size) == kExpectedMap0Name);
+    CHECK(qol::contracts::succeeded(api->map_name(1, name, sizeof(name), &name_size)));
+    CHECK(name_size == 0);
+    // record 越界与未就绪 root 已在其余用例覆盖；这里验证 NotFound 归类。
+    CHECK(api->map_name(2, name, sizeof(name), &name_size).code == kQolErrNotFound);
+    CHECK(api->map_name(-1, name, sizeof(name), &name_size).code == kQolErrNotFound);
 
     qol::contracts::QolStaticMapInfo info{};
-    CHECK(qol::contracts::succeeded(static_data->map_info(5, &info)));
-    CHECK(info.map_id == 5 && info.width == 64 && info.height == 64);
-    // width/height 缺失时按契约默认 64。
-    CHECK(qol::contracts::succeeded(static_data->map_info(6, &info)));
-    CHECK(info.map_id == 6 && info.width == 64 && info.height == 64);
+    CHECK(qol::contracts::succeeded(api->map_info(3, &info)));
+    CHECK(info.map_id == 3 && info.width == 35 && info.height == 25);
+    CHECK(api->map_info(4, &info).code == kQolErrNotFound);  // 文件缺失
+    CHECK(api->map_info(9, &info).code == kQolErrNotFound);  // magic 不符
 
-    uint8_t out[qol::contracts::kStaticMapTileSize]{};
+    uint8_t tiles[qol::contracts::kStaticMapTileSize]{};
     uint32_t size = 0;
-    CHECK(qol::contracts::succeeded(static_data->map_tiles(
-        5, out, sizeof(out), &size)));
+    CHECK(qol::contracts::succeeded(api->map_tiles(3, tiles, sizeof(tiles), &size)));
     CHECK(size == qol::contracts::kStaticMapTileSize);
-    CHECK((out[3 * 64 + 2] & 0x08) != 0);
+    CHECK(tiles[0] == 0xAB && tiles[qol::contracts::kStaticMapTileSize - 1] == 0xCD);
+    CHECK(api->map_tiles(4, tiles, sizeof(tiles), &size).code == kQolErrNotFound);
 
-    CHECK(static_data->map_info(5, nullptr).code == kQolErrInvalidArgument);
-    CHECK(static_data->map_tiles(5, out, 100, &size).code == kQolErrInvalidArgument);
-    CHECK(static_data->map_tiles(5, nullptr, sizeof(out), &size).code ==
-          kQolErrInvalidArgument);
-    CHECK(static_data->map_tiles(5, out, sizeof(out), nullptr).code ==
-          kQolErrInvalidArgument);
-    CHECK(static_data->map_info(9999, &info).code == kQolErrNotFound);
-    CHECK(static_data->map_tiles(9999, out, sizeof(out), &size).code == kQolErrNotFound);
-
-    qol::contracts::QolStaticMapExit exits[4]{};
+    qol::contracts::QolStaticMapExit exits[2]{};
     uint32_t exit_count = 0;
-    CHECK(qol::contracts::succeeded(static_data->map_exits(0, exits, 4, &exit_count)));
-    CHECK(exit_count == 1);
-    CHECK(exits[0].x == 1 && exits[0].y == 2 && exits[0].target_map_id == 3 &&
-          exits[0].target_x == 4 && exits[0].target_y == 5);
-}
-
-void test_dynamic_response_sizes() {
-    constexpr size_t kTextBytes = 640 * 1024;
-    std::string text = "[\"" + std::string(kTextBytes - 5, 't') + "\"]";
-    CHECK(text.size() >= 640 * 1024 - 1);
-    CHECK(import_assets({{"text/en.json", text}}));
-    const DispatchResult text_result = dispatch("/api/system/tables/text", "lang=en");
-    CHECK(text_result.status == 200 && text_result.body == text);
-    CHECK(text_result.body.size() > 262144);
-
-    constexpr size_t kEventPayloadBytes = 11 * 1024 * 1024;
-    std::string events = "{\"events\":\"" + std::string(kEventPayloadBytes, 'e') + "\"}";
-    CHECK(events.size() > 11 * 1024 * 1024);
-    CHECK(import_assets({{"reverse/events.json", events}}));
-    const DispatchResult event_result = dispatch("/api/system/tables/story-events");
-    CHECK(event_result.status == 200 && event_result.body == events);
-    CHECK(event_result.body.size() > 11 * 1024 * 1024);
-
-    const DispatchResult capped = dispatch("/api/system/tables/story-events", nullptr, nullptr, 0,
-                                           1024 * 1024);
-    CHECK(capped.status == 500);
-    CHECK(capped.body == "{\"ok\":false,\"error\":\"response too large\"}");
-    CHECK(import_assets({}));
+    CHECK(qol::contracts::succeeded(api->map_exits(3, exits, 2, &exit_count)));
+    CHECK(exit_count == 2);
+    // QMAP1 字节序 {x,y,tx,ty,tid} -> 契约字段序 {x,y,target_map_id,target_x,target_y}。
+    CHECK(exits[0].x == 1 && exits[0].y == 2 && exits[0].target_map_id == 5 &&
+          exits[0].target_x == 3 && exits[0].target_y == 4);
+    CHECK(exits[1].x == 10 && exits[1].y == 20 && exits[1].target_map_id == 50 &&
+          exits[1].target_x == 30 && exits[1].target_y == 40);
+    // 命中但容量不足：Blocked 且写回实际出口数。
+    exit_count = 0;
+    CHECK(api->map_exits(3, exits, 1, &exit_count).code == kQolErrBlocked);
+    CHECK(exit_count == 2);
+    CHECK(api->map_exits(4, exits, 2, &exit_count).code == kQolErrNotFound);
 }
 
 }  // namespace
 
 int main() {
-    qol::host::http_registry_reset_for_test();
-    qol::host::http_dispatch_reset_for_test();
-    const auto& descriptor = qol::features::core_data::plugin_descriptor();
-    register_routes(descriptor);
+    const std::string root = "/tmp/core_data_plugin_tests/root";
+    if (!make_dir(root + "/tables") || !make_dir(root + "/text") || !make_dir(root + "/maps")) {
+        std::printf("FAIL make_root %s\n", root.c_str());
+        return 1;
+    }
     const auto sdk = make_sdk();
     auto context = make_context(&sdk);
-    test_descriptor_and_basic_responses(descriptor, context);
-    test_tiles_and_exits();
-    test_static_map_tiles(descriptor);
-    test_dynamic_response_sizes();
+    const auto& descriptor = qol::features::core_data::plugin_descriptor();
+
+    test_descriptor_and_lifecycle(context);
+    test_not_ready(descriptor);
+    test_raw_reads(root, descriptor);
+
     descriptor.deactivate(context);
-    CHECK(qol::host::http_dispatch_api().unregister_owner("core.data").ok == kQolOk);
-    qol::features::core_data::cancel_asset_import();
+    qol::contracts::PluginStatusOut status{};
+    descriptor.fill_status(status);
+    CHECK(!status.enabled);
+    raw::set_root("");
+
     std::printf("core_data_plugin: pass=%d fail=%d\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

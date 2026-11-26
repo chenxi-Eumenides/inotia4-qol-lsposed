@@ -7,7 +7,6 @@
 #include "game/access/symbols.h"
 #include "infra/log/qol_log.h"
 #include "infra/scheduler.h"
-#include "plugins/core.data/plugin.h"
 #include "plugins/core.data/static_raw.h"
 
 // gamebridge.cpp 定义（JNI_OnLoad 缓存）。
@@ -59,43 +58,6 @@ uint32_t read_le32(const uint8_t* data) {
 
 }  // namespace
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_inotia4_qol_NativeBridge_nativeCoreDataBegin(JNIEnv*, jclass, jint file_count,
-                                                      jint total_bytes) {
-    if (file_count < 0 || total_bytes < 0) return JNI_FALSE;
-    return qol::contracts::succeeded(qol::features::core_data::begin_asset_import(
-               static_cast<uint32_t>(file_count), static_cast<uint32_t>(total_bytes)))
-               ? JNI_TRUE : JNI_FALSE;
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_inotia4_qol_NativeBridge_nativeCoreDataAsset(JNIEnv* env, jclass, jstring path,
-                                                      jbyteArray bytes) {
-    bool valid = true;
-    const std::string path_value = read_asset_path(env, path, &valid);
-    if (!valid || bytes == nullptr) return JNI_FALSE;
-    const jsize size = env->GetArrayLength(bytes);
-    if (size < 0) return JNI_FALSE;
-    jbyte* data = env->GetByteArrayElements(bytes, nullptr);
-    if (data == nullptr) return JNI_FALSE;
-    const QolResult imported = qol::features::core_data::import_asset(
-        path_value.data(), static_cast<uint32_t>(path_value.size()),
-        reinterpret_cast<const uint8_t*>(data), static_cast<uint32_t>(size));
-    env->ReleaseByteArrayElements(bytes, data, JNI_ABORT);
-    return qol::contracts::succeeded(imported) ? JNI_TRUE : JNI_FALSE;
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_inotia4_qol_NativeBridge_nativeCoreDataFinish(JNIEnv*, jclass) {
-    return qol::contracts::succeeded(qol::features::core_data::finish_asset_import())
-               ? JNI_TRUE : JNI_FALSE;
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_inotia4_qol_NativeBridge_nativeCoreDataCancel(JNIEnv*, jclass) {
-    qol::features::core_data::cancel_asset_import();
-}
-
 // Phase 2A：注入 raw 静态数据 root（static-raw 布局见 static_raw.h）。
 // Kotlin 在游戏帧完成 raw 准备并 materialize 到 raw/native/ 后调用本入口激活
 // （RawStaticDataFrames NATIVE_ACTIVATE 阶段，失败按帧重试）。
@@ -106,23 +68,6 @@ Java_com_inotia4_qol_NativeBridge_nativeSetStaticRawRoot(JNIEnv* env, jclass, js
     if (!valid || root.empty()) return JNI_FALSE;
     qol::features::core_data::static_raw::set_root(root);
     return JNI_TRUE;
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_inotia4_qol_NativeBridge_nativeCoreDataSetAsset(JNIEnv* env, jclass, jstring path,
-                                                         jbyteArray bytes) {
-    bool valid = true;
-    const std::string path_value = read_asset_path(env, path, &valid);
-    if (!valid || bytes == nullptr) return JNI_FALSE;
-    const jsize size = env->GetArrayLength(bytes);
-    if (size < 0) return JNI_FALSE;
-    jbyte* data = env->GetByteArrayElements(bytes, nullptr);
-    if (data == nullptr) return JNI_FALSE;
-    const QolResult result = qol::features::core_data::set_asset(
-        path_value.data(), static_cast<uint32_t>(path_value.size()),
-        reinterpret_cast<const uint8_t*>(data), static_cast<uint32_t>(size));
-    env->ReleaseByteArrayElements(bytes, data, JNI_ABORT);
-    return qol::contracts::succeeded(result) ? JNI_TRUE : JNI_FALSE;
 }
 
 // Decodes one game resource outer container (0x01 00 5d 00 ...) using the game's

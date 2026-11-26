@@ -19,17 +19,12 @@ object ModuleRuntimeBootstrap {
 
         StaticData.attach(context)
         injectModuleAssets(context, moduleApkPath)
-        // Phase 2B：启动期只挂载 context 与 native catalog（manifest 注入），不解码、
-        // 不切表、不解析 JSON；表/文本/eventdata/地图准备与 native raw root 的
+        // Phase 2C：启动期只挂载 context，不做解码、不切表、不解析 JSON、不初始化任何
+        // native catalog；表/文本/eventdata/地图准备与 native raw root 的
         // materialize/激活全部由游戏帧（RawStaticDataFrames，经 StaticDataFrames 驱动）
         // 完成，派生数据在表准备里程碑帧内刷新。
         RawStaticData.start(context)
         StaticDataFrames.start(context)
-        try {
-            CoreDataAssets.initialize(context)
-        } catch (t: Throwable) {
-            LogFile.error(LogDomain.HTTP, "core.data catalog init failed", t)
-        }
         // save_backup 备份列表依赖 native map names（被动状态，仅 Kotlin set 时更新，
         // 面板打开不触发拉取）。启动后台不做任何游戏 LZMA 解码：raw 准备与派生数据
         // 刷新全部在游戏帧内完成，f=0 时不依赖 LZMA 就绪。

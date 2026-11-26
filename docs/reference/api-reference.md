@@ -1655,7 +1655,7 @@ UI 状态查询不再返回 `DialogContent` 对象；统一从 `GET /api/ui/stat
 
 ### 7.5 帮助文档 help
 
-> 两条占位路由 owner 为 `core.data`；当前仍逐字节保持 HTTP 501 `{"ok":false,"error":"not implemented"}`。`NativeBridge` 的既有 external 方法与签名不变，仅新增有界静态资产导入入口。
+> 两条占位路由自 Phase 2C 起由 Kotlin `DataController` 直接返回 HTTP 501 `{"ok":false,"error":"not implemented"}`（原 native `core.data` 占位 handler 已随静态数据 HTTP 路由一并删除）。`core.data` 插件仅提供 `static.data` capability，不再拥有 HTTP 路由。
 
 #### 帮助文档
 

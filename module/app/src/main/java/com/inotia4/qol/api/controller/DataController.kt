@@ -11,7 +11,6 @@ import com.inotia4.qol.raw.mapJson
 import com.inotia4.qol.raw.mapListJson
 import com.inotia4.qol.raw.tableJson
 import com.inotia4.qol.raw.textJson
-import com.inotia4.qol.service.info.NativeHttpQuery
 import com.inotia4.qol.util.ApiException
 import com.yanzhenjie.andserver.annotation.GetMapping
 import com.yanzhenjie.andserver.annotation.PathVariable
@@ -25,10 +24,11 @@ import org.json.JSONObject
  * 静态数据读取（api-reference §7.4）。
  *
  * 全部读端点在 HTTP 线程由 RawStaticData raw 直读直接返回：不登记票据、不排队帧任务、
- * 不写全局 maps/reverse JSON、不注入 native core.data。raw 帧准备未完成时统一
+ * 不写全局 maps/reverse JSON、不经过 native core.data（Phase 2C 起该插件无 HTTP 路由，
+ * 仅提供 static.data capability）。raw 帧准备未完成时统一
  * 503 `static data not ready`；未知表/语言/地图 404。
  *
- * download/help 占位端点保持原同步语义（native core.data 501，不依赖静态 map 数据）。
+ * download/help 占位端点保持原 501 语义（Kotlin 直接返回，不依赖静态 map 数据）。
  */
 @RestController
 class DataController {
@@ -109,10 +109,11 @@ class DataController {
         return items.toString()
     }
 
-    // ⏳ 占位：tables/{table}/download（api-reference §7.4，暂不实现，后续文件流输出）
+    // ⏳ 占位：tables/{table}/download（api-reference §7.4，暂不实现，后续文件流输出）。
+    // Phase 2C 起 native core.data 无 HTTP handler，占位由 Kotlin 直接返回 501。
     @GetMapping("/api/system/tables/{table}/download")
-    fun download(@PathVariable("table") table: String): String =
-        NativeHttpQuery.get("/api/system/tables/${table.uppercase()}/download")
+    fun download(@PathVariable("table") table: String): Nothing =
+        throw ApiException(StatusCode.SC_NOT_IMPLEMENTED, "not implemented")
 
     @GetMapping("/api/system/tables/story-events")
     fun events(): String {
@@ -129,11 +130,11 @@ class DataController {
 
     // ⏳ 占位：/api/system/help（api-reference §7.5，帮助文档内容待提供）
     @GetMapping("/api/system/help")
-    fun help(): String = NativeHttpQuery.get("/api/system/help")
+    fun help(): Nothing = throw ApiException(StatusCode.SC_NOT_IMPLEMENTED, "not implemented")
 
     // ⏳ 占位：/api/system/download（api-reference §7.5，文件格式待定）
     @GetMapping("/api/system/download")
-    fun downloadAll(): String = NativeHttpQuery.get("/api/system/download")
+    fun downloadAll(): Nothing = throw ApiException(StatusCode.SC_NOT_IMPLEMENTED, "not implemented")
 
     /**
      * 单图 tiles/exits 未就绪时的错误归类：maps 帧准备未完成（含该图待准备）或 id 已知但

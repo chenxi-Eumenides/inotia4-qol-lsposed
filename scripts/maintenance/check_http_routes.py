@@ -20,6 +20,23 @@ REFERENCE = ROOT / "docs/reference/api-reference.md"
 ROUTES = ROOT / "module/app/src/main/cpp/plugins/core.api/routes.inc"
 EXPECTED_ROUTE_COUNT = sync_http_routes.EXPECTED_ROUTE_COUNT
 EXPECTED_SETTINGS_ROUTE_COUNT = 8
+# Phase 2C 起 DataController 的 12 条静态数据端点为纯 Kotlin 直连（raw 直读投影）：
+# 无 native 路由事实，也不进入 native 冻结集合。三集合相等校验对这批路径只在
+# controller 与 api-reference 之间要求存在，不要求 native 侧存在。
+KOTLIN_DIRECT_ROUTES = {
+    ("GET", "/api/world/maps/list"),
+    ("GET", "/api/world/maps/{map_id}"),
+    ("GET", "/api/world/maps/{map_id}/tiles"),
+    ("GET", "/api/world/maps/{map_id}/exits"),
+    ("GET", "/api/system/tables"),
+    ("GET", "/api/system/tables/{table}"),
+    ("GET", "/api/system/tables/{table}/search"),
+    ("GET", "/api/system/tables/{table}/download"),
+    ("GET", "/api/system/tables/story-events"),
+    ("GET", "/api/system/tables/text"),
+    ("GET", "/api/system/help"),
+    ("GET", "/api/system/download"),
+}
 EXPECTED_CONFIG_ROUTE_OWNERS = {
     ("GET", "/api/config/list"): "settings",
     ("POST", "/api/config/set"): "settings",
@@ -120,15 +137,18 @@ def main(argv: list[str] | None = None) -> int:
     native = set(native_list)
     duplicates = [route for route, count in Counter(native_list).items() if count > 1]
 
+    native_expected_controllers = controllers - KOTLIN_DIRECT_ROUTES
+    native_expected_reference = reference - KOTLIN_DIRECT_ROUTES
     print_set("controller unique", controllers)
     print_set("api-reference unique", reference)
+    print(f"Kotlin-direct (no native fact): {len(KOTLIN_DIRECT_ROUTES)}")
     print(f"native frozen: {len(native_list)} (unique {len(native)})")
     print(f"native route count baseline: {EXPECTED_ROUTE_COUNT}")
     print(f"owner distribution: {dict(sorted(owners.items()))}")
     print(f"duplicates: {len(duplicates)}")
-    print(f"controller -> native missing: {len(controllers - native)}")
+    print(f"controller -> native missing: {len(native_expected_controllers - native)}")
     print(f"native -> controller extra: {len(native - controllers)}")
-    print(f"api-reference -> native missing: {len(reference - native)}")
+    print(f"api-reference -> native missing: {len(native_expected_reference - native)}")
     print(f"native -> api-reference extra: {len(native - reference)}")
     if args.all:
         print_route_details(controllers, reference, native, route_owners)
@@ -137,6 +157,11 @@ def main(argv: list[str] | None = None) -> int:
     if len(native_list) != EXPECTED_ROUTE_COUNT:
         failures = True
         print(f"native route count mismatch: expected {EXPECTED_ROUTE_COUNT}, got {len(native_list)}")
+    if KOTLIN_DIRECT_ROUTES & native:
+        failures = True
+        print("Kotlin-direct routes must not reappear in the native frozen set:")
+        for method, path in sorted(KOTLIN_DIRECT_ROUTES & native):
+            print(f"  {method} {path}")
     if owners["settings"] != EXPECTED_SETTINGS_ROUTE_COUNT:
         failures = True
         print(
@@ -147,9 +172,9 @@ def main(argv: list[str] | None = None) -> int:
         failures = True
         print(f"obsolete route owner core.settings remains on {owners['core.settings']} route(s)")
     for label, routes in (
-        ("controller -> native missing", controllers - native),
+        ("controller -> native missing", native_expected_controllers - native),
         ("native -> controller extra", native - controllers),
-        ("api-reference -> native missing", reference - native),
+        ("api-reference -> native missing", native_expected_reference - native),
         ("native -> api-reference extra", native - reference),
     ):
         if routes:

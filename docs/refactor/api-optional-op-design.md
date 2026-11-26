@@ -171,6 +171,7 @@ Phase 2 route metadata 本身不提升 Host SDK minor，也不提升 `http.regis
 - `core.api` 的 General `api.enabled` 默认 true、priority -5；Debug/Release settings UI 均显示。Kotlin listener 仅在 Host runtime effect 的 actual、desired 都启用且 listener config 有效时启动，desired 关闭时先停止 transport。category/description 不影响运行状态，listener state 不代表 OP authorization state。
 - Native/runtime 初始化由 `MainActivity` 的 `onCreate` 与 focus 事件触发；并发真实 Activity 事件 coalesce 到同一个启动 worker，不安排 timer retry。runtime effect 的 initial replay 到达后再 reconcile listener；API listener config 更新且现有 server 在运行时，`ApiServer` 使用可取消的 500ms 单次 reconcile debounce，不是周期轮询。外部 `/api/system/events` 与公开 config receipt API 的客户端轮询仍按其各自 API 契约执行。
 - `module.security/op.enabled` 是 General、默认 false、priority -4 的独立 OP authorization。Debug/Release settings UI 均显示。dispatcher 只对 endpoint metadata 标记需要 OP 的 handler 查询该 feature；未授权返回 403。API listener 开启/关闭都不写入或推导该值。实现证据：`host/http_dispatch.cpp` 的 OP check 与 `host/core_settings_config_store.cpp::migrate_host_owner_values` 的 owner-specific migration。
-- 当前 optional HTTP 例子包括 `core.data` 和 Debug-only `core.custom_ui`；provider 缺失仅影响其可选 HTTP endpoints。其他消费者依照各自 descriptor 中 `requires`/`optional_requires` 声明。
+- 当前 optional HTTP 例子只剩 Debug-only `core.custom_ui`（`core.data` 的 HTTP
+  endpoints 与 optional requires 已随 Phase 2C 删除）；provider 缺失仅影响其可选 HTTP endpoints。其他消费者依照各自 descriptor 中 `requires`/`optional_requires` 声明。
 - Host SDK v1.25 的 `module_health` facts 是只读状态能力；`module_health.enabled` 为 Hidden/default-on，Debug 设置页显示、Release 过滤。它不替代 API availability 或 OP permission。
 - 本阶段只同步架构、API、plugin reference、migration 与静态 metadata 断言；没有生产源码或 API schema 改动。近址 thunk mmap 的独立 inspection/evidence 状态记录在 [`audits/infrastructure-20261013/inspection.md`](audits/infrastructure-20261013/inspection.md)。

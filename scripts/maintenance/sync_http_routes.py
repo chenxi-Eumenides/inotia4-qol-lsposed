@@ -27,7 +27,6 @@ SOURCE_ROUTE_COUNTS = {
     "core.character": 41,
     "core.craft": 1,
     "core.custom_ui": 3,
-    "core.data": 12,
     "core.feature": 1,
     "core.inventory": 8,
     "core.item": 13,
@@ -45,10 +44,10 @@ EXPECTED_OWNER_COUNTS = {
     "legacy.debug": 3,
     "settings": 8,
 }
-EXPECTED_PLUGIN_FACT_COUNT = 130
+EXPECTED_PLUGIN_FACT_COUNT = 118
 EXPECTED_RESIDENT_FACT_COUNT = 7
-EXPECTED_ROUTE_COUNT = 137
-EXPECTED_METHOD_COUNTS = {"GET": 65, "POST": 72}
+EXPECTED_ROUTE_COUNT = 125
+EXPECTED_METHOD_COUNTS = {"GET": 53, "POST": 72}
 EXPECTED_OP_GATED_COUNT = 21
 
 PLUGIN_SOURCE_COUNTS = {
@@ -57,7 +56,6 @@ PLUGIN_SOURCE_COUNTS = {
     "core.character/routes.inc": ("core.character", 41),
     "core.craft/routes.inc": ("core.craft", 1),
     "core.custom_ui/routes.inc": ("core.custom_ui", 3),
-    "core.data/routes.inc": ("core.data", 12),
     "core.feature/routes.inc": ("core.feature", 1),
     "core.inventory/routes.inc": ("core.inventory", 8),
     "core.item/routes.inc": ("core.item", 11),

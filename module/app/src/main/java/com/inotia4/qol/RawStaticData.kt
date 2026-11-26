@@ -137,52 +137,6 @@ object RawStaticData {
     }
 
     // -----------------------------------------------------------------
-    // native catalog
-    // -----------------------------------------------------------------
-
-    /**
-     * native core.data 只做空目录初始化 + 注入 manifest.json；表/文本 JSON 由
-     * 读取路径按需 set_asset，不做全量导入。manifest 的 `tables` 保持字符串数组
-     * （native table_list 原样透传，api-reference §7.4 响应格式不变），
-     * `table_index` 另带表名 → 切表序号。
-     */
-    fun ensureCatalog(context: Context): Boolean {
-        return try {
-            check(NativeBridge.nativeCoreDataBegin(0, 0)) { "core.data begin failed" }
-            check(NativeBridge.nativeCoreDataFinish()) { "core.data finish failed" }
-            val manifest = buildCatalogManifest()
-            val ok = NativeBridge.nativeCoreDataSetAsset("manifest.json", manifest.toByteArray(Charsets.UTF_8))
-            if (!ok) LogFile.warn(LogDomain.HTTP, "raw catalog manifest set failed")
-            ok
-        } catch (t: Throwable) {
-            NativeBridge.nativeCoreDataCancel()
-            LogFile.error(LogDomain.HTTP, "raw catalog init failed", t)
-            false
-        }
-    }
-
-    private fun buildCatalogManifest(): String {
-        val sb = StringBuilder(2048)
-        sb.append("{\"schema\":1,\"tables\":[")
-        var first = true
-        for (name in CATALOG_TABLES) {
-            if (!first) sb.append(',')
-            first = false
-            RawStaticDataIo.appendQuoted(sb, name)
-        }
-        sb.append("],\"table_index\":{")
-        first = true
-        for ((name, index) in TABLE_INDEX) {
-            if (!first) sb.append(',')
-            first = false
-            RawStaticDataIo.appendQuoted(sb, name)
-            sb.append(':').append(index)
-        }
-        sb.append("}}")
-        return sb.toString()
-    }
-
-    // -----------------------------------------------------------------
     // 帧准备产物读取（只读已准备 raw，绝不触发解码）
     // -----------------------------------------------------------------
 

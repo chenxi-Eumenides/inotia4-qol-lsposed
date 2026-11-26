@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""阶段 5 验收基建：145 路由全量 smoke 探测，产出基线报告（重构前后行为对比）。
+"""阶段 5 验收基建：native 冻结路由全量 smoke 探测，产出基线报告（重构前后行为对比）。
 
 用法：
 python3 scripts/verification/smoke_all.py [--all] [base_url] [output_json]
@@ -9,8 +9,9 @@ python3 scripts/verification/smoke_all.py http://127.0.0.1:8088 --all smoke_loca
 
 默认仅显示摘要及 warn/fail 路由；传入 --all 时也显示 PASS 路由。JSON 报告始终包含全部路由。
 
-路由探测清单与 native routes.inc 的 145 条冻结路由保持一致；路径模板参数
+路由探测清单与 native routes.inc 的冻结路由保持一致（Phase 2C 起 125 条）；路径模板参数
 {role} {id} {slot} 等按各 controller 参数语义写死合理默认值。
+DataController 的 12 条静态数据端点为 Kotlin 直连（无 native 路由事实），不在本清单。
 
 断言（每条路由）：
   ① 可达：无连接类异常（URLError/超时/socket 错误）
@@ -47,15 +48,14 @@ PATH_VARS = {
     "slot": 0,          # 队伍/佣兵/背包/存档槽位
     "bag": 0,           # 背包 bag 索引
     "equip_slot": 0,    # 装备槽位
-    "map_id": 30,       # MAPINFOBASE 记录下标（30=影子丛林1，运行时验证过）
-    "table": "MAPINFOBASE",  # 表名（readTable 会 uppercase）
 }
 
 # 缺参 body：让 controller 走参数校验拒绝路径（{"ok":false,"error":"... required"}）
 MISSING = "{}"  # 对象字面量，用于危险写端点
 BAD_JSON = "{bad"  # 让带 body 的调试/备份端点停在参数解析，避免产生副作用
 
-# 145 条路由清单：method / path 模板 / query / body / 备注
+# 冻结路由清单：method / path 模板 / query / body / 备注
+# DataController 的 12 条静态数据端点为 Kotlin 直连（Phase 2C 起无 native 路由事实），不列入。
 ROUTES = [
     # ---- AutoSellFeatureController (2) ----
     {"m": "GET", "p": "/api/feature/autosell/config", "note": "读自动出售配置"},
@@ -90,19 +90,7 @@ ROUTES = [
     {"m": "GET", "p": "/api/world/map/interactives"},
     {"m": "GET", "p": "/api/world/map/drops"},
     {"m": "GET", "p": "/api/world/map/distance", "query": {"tx": 0, "ty": 0}},
-    # ---- DataController (11) ----
-    {"m": "GET", "p": "/api/world/maps/list"},
-    {"m": "GET", "p": "/api/world/maps/{map_id}"},
-    {"m": "GET", "p": "/api/world/maps/{map_id}/tiles"},
-    {"m": "GET", "p": "/api/world/maps/{map_id}/exits"},
-    {"m": "GET", "p": "/api/system/tables"},
-    {"m": "GET", "p": "/api/system/tables/{table}"},
-    {"m": "GET", "p": "/api/system/tables/{table}/search", "query": {"q": "test"}},
-    {"m": "GET", "p": "/api/system/tables/{table}/download", "note": "占位:not implemented"},
-    {"m": "GET", "p": "/api/system/tables/story-events"},
-    {"m": "GET", "p": "/api/system/tables/text", "query": {"lang": "zh-Hans"}},
-    {"m": "GET", "p": "/api/system/help", "note": "占位:not implemented"},
-    {"m": "GET", "p": "/api/system/download", "note": "占位:not implemented"},
+    # ---- DataController 静态数据端点（12 条）：Kotlin 直连 raw 投影，无 native 路由事实 ----
     # ---- DebugController legacy queries (3) ----
     {"m": "GET", "p": "/api/debug/ui"},
     {"m": "GET", "p": "/api/debug/path", "query": {"tx": 0, "ty": 0}},
