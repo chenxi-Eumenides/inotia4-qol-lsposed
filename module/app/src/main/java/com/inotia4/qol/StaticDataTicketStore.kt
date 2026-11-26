@@ -1,19 +1,18 @@
 package com.inotia4.qol
 
-import java.io.File
-
 /**
  * 静态数据票据注册表（Kotlin 侧帧队列专用，api-reference §7.9）。
  *
- * HTTP 线程只登记票据并把工作投递到 [DynamicStaticData] 的帧队列；解析、raw 读取、
- * native 注入与 NativeHttpQuery 回取全部发生在游戏主线程帧任务内。结果经
- * `GET /api/system/tickets/{id}` 回取。
+ * Phase 1 起仅服务 maps 票据路径：单表/文本/story-events 在 HTTP 线程由
+ * RawStaticData JSON 直读直接返回，不再进本表。maps list/detail 的帧内 action
+ * 由 [DynamicStaticData] 队列执行，tiles/exits 批投影以 deferred 票据收尾。
+ * 结果经 `GET /api/system/tickets/{id}` 回取。
  *
  * 票号从 0x40000000 起自增，与 native 命令队列票号段隔离；
  * SystemFeatureController.ticket 先查本表，未命中再回退 native nativeTicketStateJson。
  *
- * 终态保留原 JSON result 文本且不按 16KiB 截断（静态表/事件远超 native 命令队列的
- * 结果上限，本表是静态数据专用票据）；容量上限 [MAX_ENTRIES]，淘汰最旧条目。
+ * 终态保留原 JSON result 文本且不按 16KiB 截断（maps 投影远超 native 命令队列的
+ * 结果上限，本表是 maps 专用票据）；容量上限 [MAX_ENTRIES]，淘汰最旧条目。
  * state 名与 native command_state_name 对齐：pending/done/failed。
  */
 object StaticDataTicketStore {
@@ -26,7 +25,6 @@ object StaticDataTicketStore {
     private class Entry(val ticket: Long) {
         @Volatile var state: String = STATE_PENDING
         @Volatile var result: String? = null
-        @Volatile var resultFile: File? = null
     }
 
     private val lock = Any()
@@ -62,16 +60,6 @@ object StaticDataTicketStore {
         finish(ticket, STATE_DONE, result)
     }
 
-    /** 游戏帧线程：结果已落到稳定文件，HTTP 轮询时再读取，避免 6MB 事件结果在帧内拷贝。 */
-    fun completeFile(ticket: Long, file: File) {
-        synchronized(lock) {
-            val entry = entries[ticket] ?: return
-            if (entry.state != STATE_PENDING) return
-            entry.state = STATE_DONE
-            entry.resultFile = file
-        }
-    }
-
     /** 游戏帧线程：action 失败，result 为 `{"ok":false,"error":...}`。 */
     fun fail(ticket: Long, error: String) {
         val message = error.ifEmpty { "ticket action failed" }
@@ -91,26 +79,21 @@ object StaticDataTicketStore {
     /** §7.9 形状；未命中返回 null（调用方回退 native 票据表）。 */
     fun stateJson(ticket: Long): String? {
         val result: String?
-        val resultFile: File?
         val state: String
         val ticketId: Long
         synchronized(lock) {
             val entry = entries[ticket] ?: return null
             result = entry.result
-            resultFile = entry.resultFile
             state = entry.state
             ticketId = entry.ticket
-        }
-        val materialized = result ?: resultFile?.takeIf { it.isFile }?.let { file ->
-            try { file.readText(Charsets.UTF_8) } catch (_: Throwable) { null }
         }
         val sb = StringBuilder(128)
         sb.append("{\"ok\":true,\"ticket\":").append(ticketId)
             .append(",\"state\":\"").append(state).append('"')
-        if (materialized != null) {
+        if (result != null) {
             // result 直接嵌入原 JSON（对象/数组），不二次转义；与 native
             // host_ticket_json 的 result_retained 语义对齐（本表不截断）。
-            sb.append(",\"result\":").append(materialized)
+            sb.append(",\"result\":").append(result)
             sb.append(",\"result_retained\":true")
         }
         sb.append('}')

@@ -1,6 +1,7 @@
 package com.inotia4.qol
 
 import android.content.Context
+import com.inotia4.qol.raw.readJson
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -47,21 +48,20 @@ object StaticData {
     fun read(path: String): String? {
         cache[path]?.let { return it }
         val ctx = appContext ?: return null
-        // raw 基线方案：单表/文本在调用线程直接生成（json/<hash> 缓存 + set_asset）。
+        // raw 基线方案：单表/文本在调用线程直接生成（只读帧准备产物，不解码）。
         RawStaticData.readJson(ctx, path)?.let {
             if (cache.size < 64) cache[path] = it
             return it
         }
-        // 批量投影（maps/events）：帧任务产物，缺失时触发排队并返回 null。
+        // 批量投影（maps）：帧任务产物，缺失时触发排队并返回 null。
         DynamicStaticData.read(ctx, path)?.let {
             if (cache.size < 64) cache[path] = it
             return it
         }
-        // 内置资产回退仅保留两个文件（独立 static-fallback，避免旧 static-data 缓存目录）：
-        // - tables/MAPINFOBASE.json：启动 map names 回退（f=0 时 LZMA 未就绪，raw 生成失败）；
-        // - tables/QUESTS.json：派生任务富化数据，raw 无对应切表。
-        // 其余路径 raw 失败即返回 null（旧全量内置 JSON 已随 raw 基线方案删除）。
-        if (path != "tables/MAPINFOBASE.json" && path != "tables/QUESTS.json") return null
+        // 内置资产回退仅保留 tables/QUESTS.json（派生任务富化数据，raw 无对应切表）。
+        // tables/MAPINFOBASE.json 回退已删除（Phase 1）：raw 未准备时读取方拿 null，
+        // HTTP 端点返回明确的 not-ready 错误，不再拿内置旧数据冒充当前变体。
+        if (path != "tables/QUESTS.json") return null
         val content = try {
             ctx.assets.open("static-fallback/$path").bufferedReader().use { it.readText() }
         } catch (e: Exception) {

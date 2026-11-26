@@ -12,18 +12,20 @@ import java.io.File
  * - 基线：模块 assets `static-raw/base/`（manifest.json，tables/text 的 .bin 与 maps 的 .qmap）。
  * - 运行时：`QolPaths.root()/static-data/raw/`：active.json、variants/<variant>.json、
  *   blobs/<sha256>（变体独有 blob）、decoded/<source-sha>（解码源缓存）、
- *   json/<blob-sha>/（JSON 投影缓存）、.schema（迁移标记）。
+ *   .schema（迁移标记）。不再有 json/ JSON 投影缓存。
  *
  * 语义：
  * - 变体身份 = sha256(game.dat + memorytext_zhhans + memorytext_en + eventdata 源)，不解码。
  * - 资源按内容 hash 复用：命中基线 hash 时 source=base 不复制；否则写 blobs/<hash>。
- * - 单表/文本 JSON 在调用线程直接生成（不排队、不 pending），落盘后经
- *   `nativeCoreDataSetAsset` 注入 native core.data。
- * - raw 失败时返回 null 并记 warn。内置 `assets/static-fallback` 回退仅保留
- *   tables/MAPINFOBASE.json（启动 map names 回退，LZMA 未就绪时面板仍有地图名）
- *   与 tables/QUESTS.json（派生任务数据，raw 无对应切表）；其余路径 raw 失败即 null。
+ * - 表/文本/eventdata 的解码与切表只在游戏帧内执行（RawStaticDataFrames）；
+ *   启动后台与 HTTP 线程不做游戏 LZMA 解码。
+ * - tableJson/textJson/eventsJson 只从已准备的 raw 产物生成 JSON，调用线程直接返回，
+ *   不落盘缓存、不注入 native core.data；未准备时返回 null（HTTP 层转 503）。
+ * - raw 失败时返回 null 并记 warn。内置 `assets/static-fallback` 仅保留
+ *   tables/QUESTS.json（派生任务数据，raw 无对应切表）；其余路径 raw 失败即 null。
  * - start() 做一次性升级迁移（.schema 标记）：清掉旧整表 JSON 派生缓存
- *   （maps/reverse/tables/text/.ready*），防止旧缓存冒充 raw 产物。
+ *   （maps、reverse、tables、text、.ready* 标记、raw/json 投影缓存），
+ *   防止旧缓存冒充 raw 产物。
  */
 object RawStaticData {
     private const val BASE = "static-raw/base"
@@ -50,7 +52,7 @@ object RawStaticData {
     )
 
     /** 表名 → 注入 text_<offset> 的记录内 u16 偏移。 */
-    private val TEXT_ID_FIELDS = mapOf(
+    internal val TEXT_ID_FIELDS = mapOf(
         "CHARCLASSBASE" to intArrayOf(2),
         "ITEMDATABASE" to intArrayOf(0),
         "SKILLDESCBASE" to intArrayOf(2),
@@ -67,7 +69,7 @@ object RawStaticData {
     private const val CATALOG_EXTRA_TABLE = "QUESTS"
 
     /** catalog 表列表：30 张 raw 表（TABLE_INDEX 顺序）+ QUESTS，与旧 static-data/manifest.json 的 31 项顺序一致。 */
-    private val CATALOG_TABLES: List<String> = buildList {
+    internal val CATALOG_TABLES: List<String> = buildList {
         for (name in TABLE_INDEX.keys) {
             add(name)
             if (name == "QUESTREWARDBASE") add(CATALOG_EXTRA_TABLE)
@@ -75,11 +77,13 @@ object RawStaticData {
     }
 
     /** lang → memorytext 源资产。 */
-    private val TEXT_LANG_SOURCES = mapOf("zh-Hans" to TEXT_ZH, "en" to TEXT_EN)
+    internal val TEXT_LANG_SOURCES = mapOf("zh-Hans" to TEXT_ZH, "en" to TEXT_EN)
 
     /** 升级迁移清理的旧派生缓存（相对 static-data/ 根）；raw/ 与 QolPaths 其他目录不动。 */
     private val LEGACY_CACHE_ENTRIES = listOf(
         "maps", "reverse", "tables", "text", ".ready", ".ready-maps", ".ready-events",
+        // raw/json/<hash>/ 是已删除的 JSON 投影缓存（Phase 1 起不再生成，按需清理一次）。
+        "raw/json",
     )
     private const val SCHEMA_MARKER = ".schema"
 
@@ -120,9 +124,9 @@ object RawStaticData {
 
     /**
      * 一次性升级迁移：`raw/.schema` 标记缺失时清掉旧整表 JSON 派生缓存
-     * （maps/reverse/tables/text/.ready*）。旧缓存会让 requestMaps/requestEvents 误判
-     * ready、StaticData 回退读到过期数据；只删 static-data/ 内这些派生条目，
-     * raw/ 与 QolPaths 其他目录不动。清理失败只 warn，不影响启动；
+     * （maps、reverse、tables、text、.ready* 标记、raw/json 投影缓存）。旧缓存会让
+     * requestMaps 误判 ready、StaticData 回退读到过期数据；只删 static-data/ 内
+     * 这些派生条目，raw/ 与 QolPaths 其他目录不动。清理失败只 warn，不影响启动；
      * marker 写失败时下次启动重试（删除不存在条目为幂等操作）。
      */
     private fun migrateLegacyCache(context: Context) {
@@ -203,122 +207,119 @@ object RawStaticData {
         return sb.toString()
     }
 
-    /** 单条注入 native catalog（表/文本 JSON 与回退资产共用）。 */
-    fun setAsset(path: String, payload: String): Boolean =
+    /** 单条注入 native catalog（maps 票据路径注入 MAPINFOBASE JSON 用；Phase 2 随 maps 迁移删除）。 */
+    internal fun setAsset(path: String, payload: String): Boolean =
         NativeBridge.nativeCoreDataSetAsset(path, payload.toByteArray(Charsets.UTF_8))
 
     // -----------------------------------------------------------------
-    // 读取入口
+    // 帧准备产物读取（只读已准备 raw，绝不触发解码）
     // -----------------------------------------------------------------
 
-    /** StaticData 兼容入口：仅处理 `tables/<NAME>.json` 与 `text/<lang>.json`。 */
-    fun readJson(context: Context, path: String): String? = when {
-        path.startsWith("tables/") && path.endsWith(".json") -> {
-            val name = path.removePrefix("tables/").removeSuffix(".json")
-            if (name.contains('/') || name.contains('\\')) null else tableJson(context, name)
-        }
-        path.startsWith("text/") && path.endsWith(".json") -> {
-            val lang = path.removePrefix("text/").removeSuffix(".json")
-            if (lang.contains('/') || lang.contains('\\')) null else textJson(context, lang)
-        }
-        else -> null
-    }
+    /** 表名是否属于 raw catalog（未知表 HTTP 应答 404，已知表未准备应答 503）。 */
+    internal fun knownTable(nameArg: String): Boolean = nameArg.uppercase() in TABLE_INDEX
 
-    /** 单表 JSON：调用线程直接生成/读缓存 + set_asset；raw 不可用时返回 null。 */
-    fun tableJson(context: Context, nameArg: String): String? {
-        val name = nameArg.uppercase()
-        if (name !in TABLE_INDEX) return null
-        // 锁序约束：RawStaticData.lock 内不得请求 StaticData 锁（StaticData 消费方会
-        // 经 read → 本方法持锁，反向即死锁）；invalidate 与 map names 刷新在锁外执行。
-        val cached: String?
-        val payload: String
+    /** lang 是否属于支持的文本语言。 */
+    internal fun knownTextLang(lang: String): Boolean = lang in TEXT_LANG_SOURCES
+
+    /** manifest 已登记条目 → blob；未登记或 blob 不可读返回 null（不触发解码）。 */
+    private fun manifestBlob(context: Context, key: String, baseSuffix: String = ".bin"): Pair<String, ByteArray>? {
         synchronized(lock) {
-            val table = table(context, name) ?: return null
-            val dir = rawDir(context) ?: return null
-            val offsets = TEXT_ID_FIELDS[name] ?: intArrayOf()
-            val textInfo = if (offsets.isEmpty()) null else zhTextInfo(context)
-            if (offsets.isNotEmpty() && textInfo == null) {
-                LogFile.warn(LogDomain.HTTP, "raw table text unavailable: $name")
-                return null
-            }
-            // 文本 hash 进入投影缓存键：变体表内容相同但文本不同时不能复用旧名称。
-            val cache = File(File(dir, "json/${table.hash}/${textInfo?.first ?: "notext"}"), "tables/$name.json")
-            cached = readCached(cache)
-            payload = cached
-                ?: generateTableJson(name, table, textInfo?.second)?.also { text ->
-                    if (!RawStaticDataIo.atomicWrite(cache, text.toByteArray(Charsets.UTF_8))) {
-                        LogFile.warn(LogDomain.HTTP, "raw table json cache write failed: $name")
-                    }
-                }
+            val entry = activeManifest(context)?.optJSONObject("assets")?.optJSONObject(key)
                 ?: return null
-            if (!setAsset("tables/$name.json", payload)) {
-                LogFile.warn(LogDomain.HTTP, "raw table native inject failed: $name")
-                return null
-            }
+            val hash = entry.optString("hash")
+            if (hash.isEmpty()) return null
+            val blob = blobFor(context, key, hash, baseSuffix) ?: return null
+            return hash to blob
         }
-        // 仅新生成时失效派生缓存；refreshMapNames 会重入本方法并命中 JSON 缓存路径，
-        // 因此 MAPINFOBASE 刷新只挂在生成路径上，避免递归。
-        if (cached == null) {
-            StaticData.invalidate()
-            if (name == "MAPINFOBASE") ModuleRuntimeBootstrap.refreshMapNames()
-        }
-        return payload
     }
 
-    /** 文本 JSON：原始 memorytext blob 直接投影成数组 + set_asset。 */
-    fun textJson(context: Context, lang: String): String? {
-        if (lang !in TEXT_LANG_SOURCES) return null
-        val cached: String?
-        val payload: String
-        synchronized(lock) {
-            val text = textBlob(context, lang) ?: return null
-            val dir = rawDir(context) ?: return null
-            val cache = File(File(dir, "json/${text.hash}"), "text/$lang.json")
-            cached = readCached(cache)
-            payload = cached
-                ?: generateTextJson(text.blob)?.also { body ->
-                    if (!RawStaticDataIo.atomicWrite(cache, body.toByteArray(Charsets.UTF_8))) {
-                        LogFile.warn(LogDomain.HTTP, "raw text json cache write failed: $lang")
-                    }
-                }
-                ?: return null
-            if (!setAsset("text/$lang.json", payload)) {
-                LogFile.warn(LogDomain.HTTP, "raw text native inject failed: $lang")
-                return null
-            }
-        }
-        if (cached == null) StaticData.invalidate()
-        return payload
-    }
-
-    // -----------------------------------------------------------------
-    // raw 定位与变体懒建
-    // -----------------------------------------------------------------
-
-    /** 单表 raw：manifest 命中则按 hash 取 blob；缺失则解码 game.dat 切表并登记。 */
-    fun table(context: Context, nameArg: String): RawTable? {
+    /** 已准备的单表 raw（帧准备登记过 manifest 且 blob 可读）。 */
+    internal fun preparedTable(context: Context, nameArg: String): RawTable? {
         val name = nameArg.uppercase()
         val index = TABLE_INDEX[name] ?: return null
-        synchronized(lock) {
-            val key = "tables/$name"
-            val manifest = activeManifest(context)
-            val entry = manifest?.optJSONObject("assets")?.optJSONObject(key)
-            if (entry != null) {
-                val hash = entry.optString("hash")
-                if (hash.isNotEmpty()) {
-                    val blob = blobFor(context, key, hash)
-                    if (blob != null) {
-                        val parsed = RawStaticDataIo.parseTableRecords(blob)
-                        if (parsed != null) {
-                            return RawTable(name, entry.optInt("table_index", index), hash, blob, parsed.third, parsed.first, parsed.second)
-                        }
-                    }
-                    LogFile.warn(LogDomain.HTTP, "raw table blob unavailable, regenerate: $name")
-                }
-            }
-            return generateTable(context, name, index)
+        val (hash, blob) = manifestBlob(context, "tables/$name") ?: return null
+        val parsed = RawStaticDataIo.parseTableRecords(blob) ?: run {
+            LogFile.warn(LogDomain.HTTP, "raw table records invalid: $name")
+            return null
+        }
+        return RawTable(name, index, hash, blob, parsed.third, parsed.first, parsed.second)
+    }
+
+    /** 已准备的 memorytext raw blob。 */
+    internal fun preparedTextBlob(context: Context, lang: String): RawText? =
+        manifestBlob(context, "text/$lang")?.let { RawText(lang, it.first, it.second) }
+
+    /** 已准备的 eventdata raw blob。 */
+    internal fun preparedEventData(context: Context): RawEvent? =
+        manifestBlob(context, "eventdata")?.let { RawEvent(it.first, it.second) }
+
+    /**
+     * 解码后的 game.dat 容器缓存（decoded/<source-sha>，不触发解码）。
+     * eventsJson 直接投影用；帧准备未完成或缓存缺失时返回 null。
+     */
+    internal fun decodedGameCached(context: Context): ByteArray? {
+        val source = RawStaticDataIo.readAsset(context, "$GAME_RES/$GAME_DAT") ?: return null
+        val dir = rawDir(context)?.let { File(it, "decoded") } ?: return null
+        val cached = File(dir, RawStaticDataIo.sha256Hex(source))
+        if (!cached.isFile) return null
+        return try {
+            cached.readBytes()
+        } catch (t: Throwable) {
+            LogFile.error(LogDomain.HTTP, "raw decoded game read failed", t)
+            null
         }
     }
+
+    /**
+     * 免解码快路径：变体 manifest 已登记全部表/文本/eventdata 且 blob 可读时，
+     * 本进程无需再做游戏 LZMA 解码（重复安装/重启同一变体的常态路径）。
+     * 在游戏帧内调用；blob 校验读取总量约数 MB，仅启动后首个准备帧发生一次。
+     */
+    internal fun preparedFastPath(context: Context): Boolean {
+        synchronized(lock) {
+            val assets = activeManifest(context)?.optJSONObject("assets") ?: return false
+            fun prepared(key: String): Boolean {
+                val entry = assets.optJSONObject(key) ?: return false
+                val hash = entry.optString("hash")
+                return hash.isNotEmpty() && blobFor(context, key, hash) != null
+            }
+            for (name in TABLE_INDEX.keys) {
+                if (!prepared("tables/$name")) return false
+            }
+            for (lang in TEXT_LANG_SOURCES.keys) {
+                if (!prepared("text/$lang")) return false
+            }
+            return prepared("eventdata")
+        }
+    }
+
+    /**
+     * 游戏帧内解码 game.dat 并缓存切表容器（LZMA 原子步骤，约 90ms）。
+     * 成功 true；失败由帧驱动按帧重试（decodedSource 有 5s 冷却窗口）。
+     */
+    internal fun prepareGameTables(context: Context): Boolean = excelTables(context).isNotEmpty()
+
+    /**
+     * 游戏帧内切出单表 raw：blob 写 blobs/<hash> 或复用基线，登记 manifest；
+     * 只写 raw，不生成 JSON。已登记且 blob 可读时幂等返回 true。
+     */
+    internal fun prepareTableRaw(context: Context, nameArg: String): Boolean {
+        val name = nameArg.uppercase()
+        val index = TABLE_INDEX[name] ?: return false
+        synchronized(lock) {
+            val key = "tables/$name"
+            val entry = activeManifest(context)?.optJSONObject("assets")?.optJSONObject(key)
+            if (entry != null) {
+                val hash = entry.optString("hash")
+                if (hash.isNotEmpty() && blobFor(context, key, hash) != null) return true
+            }
+            return generateTable(context, name, index) != null
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // raw 定位与变体懒建（帧内解码路径）
+    // -----------------------------------------------------------------
 
     /** 原始 memorytext blob：manifest 命中则按 hash 复用；缺失则解码源并登记。 */
     fun textBlob(context: Context, lang: String): RawText? {
@@ -682,11 +683,11 @@ object RawStaticData {
     }
 
     /**
-     * zh-Hans 文本列表 + blob hash（表 JSON 注入 text_<offset> 与投影缓存键用）。
-     * 文本不可用/解码失败时返回 null，调用方不得缓存缺文本的表 JSON。
+     * zh-Hans 文本列表 + blob hash（表 JSON 注入 text_<offset> 用）。
+     * 只读帧准备产物（不触发解码）；不可用/解析失败返回 null，调用方不得生成缺文本的表 JSON。
      */
-    private fun zhTextInfo(context: Context): Pair<String, List<String>>? {
-        val blob = textBlob(context, "zh-Hans") ?: return null
+    internal fun zhTextInfo(context: Context): Pair<String, List<String>>? {
+        val blob = preparedTextBlob(context, "zh-Hans") ?: return null
         synchronized(textCache) {
             textCache[blob.hash]?.let { return blob.hash to it }
         }
@@ -819,79 +820,7 @@ object RawStaticData {
         return if (dir.isDirectory || dir.mkdirs() || dir.isDirectory) dir else null
     }
 
-    // -----------------------------------------------------------------
-    // JSON 投影
-    // -----------------------------------------------------------------
-
-    private fun readCached(file: File): String? {
-        if (!file.isFile) return null
-        return try {
-            file.readText(Charsets.UTF_8)
-        } catch (t: Throwable) {
-            LogFile.error(LogDomain.HTTP, "raw json cache read failed: ${file.name}", t)
-            null
-        }
-    }
-
-    /** 与既有 `static-data/tables/<NAME>.json` schema 完全一致。 */
-    private fun generateTableJson(name: String, table: RawTable, text: List<String>?): String? {
-        val offsets = TEXT_ID_FIELDS[name] ?: intArrayOf()
-        // body 是去掉 6 字节表头（u32 count + u16 size）的记录区；记录偏移基于 body。
-        val body = table.body
-        val recordSize = table.recordSize
-        val sb = StringBuilder(table.recordCount * 48 + 128)
-        sb.append("{\"table\":")
-        RawStaticDataIo.appendQuoted(sb, name)
-        sb.append(",\"index\":").append(table.index)
-        sb.append(",\"record_count\":").append(table.recordCount)
-        sb.append(",\"record_size\":").append(recordSize)
-        sb.append(",\"records\":[")
-        for (record in 0 until table.recordCount) {
-            if (record > 0) sb.append(',')
-            val start = record * recordSize
-            val end = start + recordSize
-            sb.append("{\"hex\":\"")
-            sb.append(RawStaticDataIo.toHex(body, start, end))
-            sb.append("\",\"u16\":[")
-            var p = start
-            var first = true
-            while (p + 1 < end) {
-                if (!first) sb.append(',')
-                first = false
-                sb.append(RawStaticDataIo.readU16(body, p))
-                p += 2
-            }
-            sb.append(']')
-            for (field in offsets) {
-                val pos = start + field
-                if (pos + 1 >= end) continue
-                val textId = RawStaticDataIo.readU16(body, pos)
-                if (text != null && textId in text.indices && text[textId].isNotEmpty()) {
-                    sb.append(",\"text_").append(field).append("\":")
-                    RawStaticDataIo.appendQuoted(sb, text[textId])
-                }
-            }
-            sb.append('}')
-        }
-        sb.append("]}")
-        return sb.toString()
-    }
-
-    /** 与既有 `static-data/text/<lang>.json` schema 一致：字符串数组。 */
-    private fun generateTextJson(blob: ByteArray): String? {
-        val text = try {
-            RawStaticDataIo.parseMemoryText(blob)
-        } catch (t: Throwable) {
-            LogFile.error(LogDomain.HTTP, "raw memorytext parse failed", t)
-            return null
-        }
-        val sb = StringBuilder(text.size * 16 + 2)
-        sb.append('[')
-        for (i in text.indices) {
-            if (i > 0) sb.append(',')
-            RawStaticDataIo.appendQuoted(sb, text[i])
-        }
-        sb.append(']')
-        return sb.toString()
-    }
+    // eventsJson 投影内存缓存（变体 id → payload）：6MB 字符串重建成本高，重复请求直接复用。
+    @Volatile internal var eventsCacheKey: String? = null
+    @Volatile internal var eventsCacheJson: String? = null
 }

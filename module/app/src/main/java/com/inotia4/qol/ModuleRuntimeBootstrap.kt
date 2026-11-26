@@ -19,8 +19,9 @@ object ModuleRuntimeBootstrap {
 
         StaticData.attach(context)
         injectModuleAssets(context, moduleApkPath)
-        // raw 基线方案：启动期只挂载帧驱动 context 与 native catalog（manifest 注入），
-        // 不解析任何表/文本/地图；单表/文本由 RawStaticData 按需直接生成。
+        // Phase 1：启动期只挂载帧驱动 context 与 native catalog（manifest 注入），
+        // 不解码、不切表、不解析 JSON；表/文本/eventdata 准备由游戏帧
+        // （RawStaticDataFrames）执行，派生数据在准备完成后的帧内刷新。
         RawStaticData.start(context)
         DynamicStaticData.start(context)
         try {
@@ -35,20 +36,15 @@ object ModuleRuntimeBootstrap {
         } catch (t: Throwable) {
             LogFile.warn(LogDomain.HTTP, "dynamic cached maps restore failed")
         }
+        // save_backup 备份列表依赖 native map names（被动状态，仅 Kotlin set 时更新，
+        // 面板打开不触发拉取）。Phase 1 起启动后台不做任何游戏 LZMA 解码：raw 表/文本/
+        // eventdata 的准备（RawStaticDataFrames）与 map names / item / quest 派生数据
+        // 刷新全部在游戏帧内完成，f=0 时不依赖 LZMA 就绪。
         ModuleSaveStore.initialize(context)
         NativeBridge.nativeSaveBackupInit(
             context.applicationInfo.dataDir,
             QolPaths.root(context)?.absolutePath ?: "",
         )
-        // save_backup 备份列表依赖 native map names（被动状态，仅 Kotlin set 时更新，
-        // 面板打开不触发拉取）；启动期只生成 MAPINFOBASE 一张表并刷新，不恢复全量热表。
-        // MAPINFOBASE 生成失败（解码冷却）时 refreshMapNames 经 StaticData 回退内置资产。
-        try {
-            RawStaticData.tableJson(context, "MAPINFOBASE")
-        } catch (t: Throwable) {
-            LogFile.error(LogDomain.HTTP, "startup MAPINFOBASE generation failed", t)
-        }
-        refreshMapNames()
         try {
             val gameVersionName = try {
                 context.packageManager.getPackageInfo(TargetPackages.current(), 0).versionName ?: ""
