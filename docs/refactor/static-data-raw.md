@@ -1,6 +1,7 @@
 # 静态数据 raw 基线方案（实施契约）
 
-状态：Phase 2C 完成（HTTP 全部直读，native core.data 仅剩 static.data capability）。
+状态：Phase 3 完成（最终形态）。raw 表/文本/图/eventdata 为唯一运行时数据源；
+HTTP/JSON 仅输出；无票据、无全局 maps/events JSON；旧 JSON 注入 JNI 面已删除。
 替代 `dynamic/` 的整表 JSON 懒解析。
 
 ## 目标
@@ -116,9 +117,10 @@ StaticData.read("tables/NAME.json")
   -> 返回 payload
 ```
 
-- 内部调用线程直接读取；HTTP 路径使用票据，不在此同步执行。
+- 内部调用线程直接读取；HTTP 路径同步直读，不登记票据。
 - 表 JSON schema 与现有 `static-data/tables/<NAME>.json` 完全一致。
-- JSON 生成时按既有 `TEXT_ID_FIELDS` 注入 `text_<offset>`。
+- JSON 生成时按 `TEXT_ID_FIELDS`（18 张表，映射与 `scripts/data/export_tables.py`
+  逐项一致，由 `scripts/data/check_text_fields.py` 对拍）注入 `text_<offset>`。
 
 ### 文本
 
@@ -219,9 +221,7 @@ qol/static-data/raw/native/
 - 删除 maps/reverse/tables/text/json 旧缓存的一次性迁移逻辑与 `.schema` 标记
   （无运行时读取方，旧缓存残留无害）。
 - 删除 `ConfigApiService.applyTiles`/`ModuleRuntimeBootstrap.refreshTiles`/
-  `refreshWorldMapExits`（全局 tiles/exits JSON 依赖）；`nativeSetTilesData`、
-  `nativeSetWorldMapExits` JNI 面仍保留（Kotlin 调用方已删，native 注入面待后续
-  收缩，见「剩余」）。
+  `refreshWorldMapExits`（全局 tiles/exits JSON 依赖）。
 - 保留 QUESTS 派生（`static-fallback/tables/QUESTS.json` + buildQuestStaticData）；
   QUESTS 不在公开 catalog（Phase 2B 起 catalog 为基线 manifest 全部 100 张 raw 表）。
 - 保留 `MapParser`、`EventParser` 作为 JSON 投影器。
@@ -241,12 +241,23 @@ qol/static-data/raw/native/
   删除、同步脚本 counts 更新）；`DataController` 的 help/download/download 占位
   改为 Kotlin 直返 501。
 
-## 剩余
+## 删除/迁移（Phase 3 完成，最终形态）
 
-- `gamebridge_data.cpp` 的 `nativeSetTilesData` 与 `gamebridge_operations.cpp` 的
-  `nativeSetWorldMapExits` JNI 面（含 `NativeBridge.kt` external 声明）：Kotlin
-  调用方已无，native 侧 `set_static_tiles` 等旧 JSON 注入缓存仍在，待后续批次
-  与 game_tiles 旧读取链一并收缩。
+- 删除 `game_tiles` 静态 JSON 缓存整体（`set_static_tiles`/`static_tiles_*` 读取面）、
+  `nativeSetTilesData` JNI 与 Kotlin external：`nav_tiles()` 统一回退运行时游戏内存
+  （删除前无注入时即此行为，无行为变化）；world teleport 的非 force 落点校验随之
+  移除（数据源已不存在，删除前注入缺失时即恒放行），落点合法性由 `world_teleport`
+  插件经 `static.data` 选点保证；world_read 的 `build_tiles_json`（无调用方）删除。
+- 删除 `nativeSetWorldMapExits` JNI 与 Kotlin external、`world_port_set_map_exits_json`
+  注入面：world port 的 `exits_json` 槽保留（契约不变），恒返回空出口数组（删除前
+  无注入时即此行为）；指定图静态出口由 raw qmap 承担（`static.data` capability，
+  HTTP 侧 `/api/world/maps/{id}/exits`）。
+- `TEXT_ID_FIELDS` 补齐至 18 张表（HELPTEXTBASE/TEXTDATABASE/TIPBASE/ACTDATABASE/
+  STATUSBASE/CONDITIONBASE/BUFFDATABASE/CHOICEBASE），与 `export_tables.py` 映射
+  逐项一致；`scripts/data/check_text_fields.py` 对拍 Kotlin 映射、离线导出映射与
+  离线表 JSON 的 `text_<offset>` 内容（raw 重导出逐记录比对）。
+- `RawStaticDataFrames` 的 `raw native blob missing` 保持 warn（清单 blob 缺失时
+  按帧重试，超限跳过并 error），无调试噪音。
 
 ## 验收
 
@@ -261,3 +272,6 @@ qol/static-data/raw/native/
   调用 `nativeSetStaticRawRoot` 激活；日志可见 `static raw root activated`。
 - 不再生成/读取 `maps/tiles.json`、`maps/exits.json`、`reverse/events.json` 文件；
   `static-data` 运行时缓存不再需要 16MB 全量 JSON 导入。
+- 无旧 JSON 注入面：`NativeBridge.kt` 无 `nativeSetTilesData`/`nativeSetWorldMapExits`
+  死 external，native 无 `set_static_tiles`/`world_port_set_map_exits_json` 注入缓存
+  （`check_jni` 通过）。

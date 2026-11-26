@@ -81,7 +81,9 @@ object RawStaticData {
         return out
     }
 
-    /** 表名 → 注入 text_<offset> 的记录内 u16 偏移。 */
+    /** 表名 → 注入 text_<offset> 的记录内 u16 偏移。
+     * 与 scripts/data/export_tables.py 的 TEXT_ID_FIELDS 逐项一致（18 张表）；
+     * 对齐由 scripts/data/check_text_fields.py 校验。 */
     internal val TEXT_ID_FIELDS = mapOf(
         "CHARCLASSBASE" to intArrayOf(2),
         "ITEMDATABASE" to intArrayOf(0),
@@ -92,7 +94,15 @@ object RawStaticData {
         "QUESTINFOBASE" to intArrayOf(2, 14, 16, 18),
         "NPCINFOBASE" to intArrayOf(0),
         "NPCDESCBASE" to intArrayOf(1),
+        "HELPTEXTBASE" to intArrayOf(1),
+        "TEXTDATABASE" to intArrayOf(0),
+        "TIPBASE" to intArrayOf(1),
         "ITEMDESCBASE" to intArrayOf(2),
+        "ACTDATABASE" to intArrayOf(2),
+        "STATUSBASE" to intArrayOf(1),
+        "CONDITIONBASE" to intArrayOf(1),
+        "BUFFDATABASE" to intArrayOf(1),
+        "CHOICEBASE" to intArrayOf(0),
     )
 
     /**

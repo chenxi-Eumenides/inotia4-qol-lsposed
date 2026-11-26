@@ -19,7 +19,6 @@ namespace qol::game {
 // 由 world_facts 的帧快照/商品读面调用，HTTP/预取线程不得直接调用。
 void append_position(std::string& s, void* member);
 std::string build_map_json();
-std::string build_tiles_json();
 std::string build_units_json();
 std::string build_enemies_json();
 std::string build_interactives_json();

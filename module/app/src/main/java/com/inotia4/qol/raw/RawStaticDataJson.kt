@@ -32,9 +32,9 @@ fun RawStaticData.readJson(context: Context, path: String): String? = when {
 }
 
 /** 单表 JSON：从已准备的表 raw + zh 文本直接生成；raw 未准备返回 null。
- * text_<offset> 注入按 [RawStaticData.TEXT_ID_FIELDS] 已核实映射（10 张基础表）；
- * 其余扩表只输出 hex/u16 原始字段（离线导出另有 6 张表带 text 注入，偏移未核实，
- * 补全映射属后续工作，不猜测注入位）。 */
+ * text_<offset> 注入按 [RawStaticData.TEXT_ID_FIELDS]（18 张表，与离线导出
+ * scripts/data/export_tables.py 的映射逐项一致）；其余表只输出 hex/u16 原始字段
+ * （离线导出同样无注入，不猜测注入位）。 */
 fun RawStaticData.tableJson(context: Context, nameArg: String): String? {
     val name = nameArg.uppercase()
     val table = preparedTable(context, name) ?: return null

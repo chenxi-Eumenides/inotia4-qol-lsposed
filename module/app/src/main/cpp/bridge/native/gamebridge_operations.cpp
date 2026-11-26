@@ -3,7 +3,6 @@
 #include "bridge/native/character_write_result.h"
 #include "bridge/native/item_write_result.h"
 #include "game/access/save_transaction.h"
-#include "game/adapter_ports/world_port.h"
 #include "game/ops/character_write.h"
 #include "game/ops/item_money.h"
 #include "infra/store.h"
@@ -77,22 +76,6 @@ Java_com_inotia4_qol_NativeBridge_nativeSaveBackupSetMapNames(JNIEnv* env, jclas
     const char* c = env->GetStringUTFChars(json, nullptr);
     save_backup_set_map_names(c);
     env->ReleaseStringUTFChars(json, c);
-#endif
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_inotia4_qol_NativeBridge_nativeSetWorldMapExits(JNIEnv* env, jclass, jstring json) {
-#if QOL_KERNEL_ONLY
-    (void)env;
-    (void)json;
-#else
-    if (json == nullptr) {
-        qol::game::world_port_set_map_exits_json(nullptr);
-        return;
-    }
-    const char* value = env->GetStringUTFChars(json, nullptr);
-    qol::game::world_port_set_map_exits_json(value);
-    env->ReleaseStringUTFChars(json, value);
 #endif
 }
 

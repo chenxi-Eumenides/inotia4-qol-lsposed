@@ -769,11 +769,9 @@ UI 状态查询不再返回 `DialogContent` 对象；统一从 `GET /api/ui/stat
 
 `GET /api/world/map/exits`
 
-**用途**：获取当前地图全部出口区域（**静态数据源**：raw qmap 出口表，经 native static_raw 读取；含瓦片坐标与目标地图 id，替代原 native 瓦片矩阵扫描）。
+**用途**：获取当前地图出口区域。旧全局 exits.json 注入数据源已随静态数据 raw 收口删除，本端点恒返回空出口数组（无注入时原行为即如此）；指定图的静态出口（含目标地图 id 与目标点）由 raw qmap 提供，见 §3.3 `/api/world/maps/{map_id}/exits` 与 `/api/world/map`（当前图瓦片 bit7 扫描出口坐标）。
 
-**返回格式**：`{ "exits": [ { "x": 24, "y": 19, "targetMapId": 30, "targetX": 2, "targetY": 10 }, ... ] }`
-
-**字段**：`x`/`y` = 出口瓦片坐标（全 API 坐标统一瓦片；像素 = tile×16+8）；`targetMapId` = 目标地图 id（MAPINFOBASE 索引）；`targetX`/`targetY` = 目标点瓦片坐标。
+**返回格式**：`{ "exits": [] }`
 
 #### 场景单位
 
@@ -951,7 +949,7 @@ UI 状态查询不再返回 `DialogContent` 对象；统一从 `GET /api/ui/stat
 
 **字段**：`x`/`y` = 出口瓦片坐标（全 API 坐标统一瓦片；像素 = tile×16+8）；`targetMapId` = 目标地图 id（MAPINFOBASE 记录下标）；`targetX`/`targetY` = 目标点瓦片坐标。
 
-**注意**：出口条目 6 字节逆向完成（2026-08-16）：byte5=目标地图 ID、byte2-3=目标点坐标；当前地图出口见 §3.1 `/api/world/map/exits`。
+**注意**：出口条目 6 字节逆向完成（2026-08-16）：byte5=目标地图 ID、byte2-3=目标点坐标；当前地图出口坐标见 §3.1 `/api/world/map`（瓦片 bit7 扫描，不含目标图信息）。
 ---
 
 ## 四、item（物品与背包）— GET/POST /api/item/*
@@ -1609,11 +1607,11 @@ UI 状态查询不再返回 `DialogContent` 对象；统一从 `GET /api/ui/stat
 
 `GET /api/system/tables/{table}`
 
-**用途**：获取任意静态表全量数据（表名大写，如 `ITEMDATABASE`）。
+**用途**：获取任意静态表全量数据（表名大写，如 `ITEMDATABASE`；catalog 为基线 manifest 全部 100 张 raw 表，QUESTS 为离线派生数据不在 catalog）。
 
 **返回格式**：`{ "records": [ <表记录>... ] }`
 
-**注意**：表名自动转大写；不存在的表返回 `{"error":"not found"}`；特殊表 `text`（需 lang 参数）与 `story-events`。
+**注意**：表名自动转大写；未知表 404 `not found`，raw 未准备 503 `static data not ready`；特殊表 `text`（需 lang 参数）与 `story-events`。
 
 #### 表内搜索
 

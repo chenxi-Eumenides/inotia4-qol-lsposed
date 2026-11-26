@@ -1,7 +1,7 @@
 #pragma once
 
 // Host 构建桩：替代 Android NDK 的 <android/log.h>。
-// 被测源文件（game_json/game_tiles/game_nav）仅通过 MOVE_LOG/TILES_LOG 宏调用
+// 被测源文件（game_json/game_nav）仅通过 MOVE_LOG 宏调用
 // __android_log_print；host 侧无日志后端，退化为空操作。
 
 #define ANDROID_LOG_VERBOSE 2

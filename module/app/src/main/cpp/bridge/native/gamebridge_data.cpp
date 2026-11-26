@@ -195,16 +195,6 @@ Java_com_inotia4_qol_NativeBridge_nativeGetMapJson(JNIEnv* env, jclass) {
     return env->NewStringUTF(data_map_json().c_str());
 }
 
-// P0#瓦片矩阵：Kotlin 读取 assets maps/tiles.json 后传入，native 解析缓存
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_inotia4_qol_NativeBridge_nativeSetTilesData(JNIEnv* env, jclass, jstring json) {
-    const char* j = json != nullptr ? env->GetStringUTFChars(json, nullptr) : nullptr;
-    if (j == nullptr) return JNI_FALSE;
-    set_static_tiles(std::string(j));
-    env->ReleaseStringUTFChars(json, j);
-    return static_tiles_ready() ? JNI_TRUE : JNI_FALSE;
-}
-
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_inotia4_qol_NativeBridge_nativeGetUnitsJson(JNIEnv* env, jclass) {
     return env->NewStringUTF(data_units_json().c_str());

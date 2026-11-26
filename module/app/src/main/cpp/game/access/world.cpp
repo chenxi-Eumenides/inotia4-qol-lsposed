@@ -246,7 +246,6 @@ int world_choice_state_id() {
 #include "game/access/qol_log_seam.h"
 #include "game/nav/game_nav.h"
 #include "game/ops/game_ops_common.h"
-#include "game/read/game_tiles.h"
 #include "game/state/game_state.h"
 
 #include <cstring>
@@ -577,25 +576,11 @@ void teleport_body(void* ctx, char* out, uint32_t capacity, uint32_t* out_len) {
     *out_len = static_cast<uint32_t>(size);
 }
 
-// 非 force 时的地界/阻挡校验；返回空串=通过，否则错误文案。
-std::string teleport_validate(int32_t target, int32_t tx, int32_t ty, bool force) {
-    if (force) return std::string();
-    const int tw = static_tiles_width(target);
-    const int th = static_tiles_height(target);
-    if (tw > 0 && th > 0 && (tx < 0 || tx >= tw || ty < 0 || ty >= th)) {
-        return "tile (" + std::to_string(tx) + "," + std::to_string(ty) + ") out of map bounds " +
-               std::to_string(tw) + "x" + std::to_string(th) + " (force to override)";
-    }
-    if (tx >= 0 && tx < NAV_W && ty >= 0 && ty < NAV_H) {
-        const uint8_t* tiles = static_tiles_for(target);
-        if (tiles != nullptr && (tiles[ty * NAV_W + tx] & TILE_BLOCK_BIT) != 0) {
-            return "tile (" + std::to_string(tx) + "," + std::to_string(ty) +
-                   ") not walkable (force to override)";
-        }
-    }
-    return std::string();
-}
-
+// 非 force 时的落点校验已删：校验数据源是目标图静态矩阵（旧 game_tiles JSON 注入，
+// Kotlin 经 JNI 传入），注入链随 raw 基线方案收口删除，跨图目标无运行时数据源，
+// 内存瓦片只描述当前图，无法承担落点校验（等价于注入缺失时的原放行行为）。
+// 落点合法性由 world_teleport 插件经 static.data（resolve_landing 选点）保证；
+// force 参数保留 API 形状，当前无校验可跳过。
 WorldWriteResult teleport_impl(int32_t map_id, int32_t x, int32_t y, bool force, bool blocking) {
     if (!game_in_world()) return pack_result(op_err("not in game"));
     if (const char* ui = ui_blocked()) {
@@ -612,13 +597,11 @@ WorldWriteResult teleport_impl(int32_t map_id, int32_t x, int32_t y, bool force,
     // API 坐标统一瓦片（B 方案）：x/y 全端点为瓦片索引，map_id=0 表示当前图（同图重入）。
     // MAPCHANGE_Set 的 x/y 是瓦片索引，引擎本身不校验地界，越界落点会把角色放到地图数据
     // 之外（真机表现为角色不出现、不可操作，需重进档恢复；曾以 tile(200,200) 落在 34×38
-    // 的图外复现）。地界取静态数据该图 width/height（tiles.json 反汇编口径：地图 tile
-    // 网格；像素 = tile*16 + 8），图内再查阻挡位 TILE_BLOCK_BIT（与寻路 nav_blocked 同口径）。
-    // 目标图静态矩阵缺失时无法校验，放行。
+    // 的图外复现）。落点不做运行时校验：原静态矩阵校验源（game_tiles JSON 注入）已删
+    // （见函数头注释），越界防护由调用方/插件选点承担。
     const int tx = x;
     const int ty = y;
-    const std::string invalid = teleport_validate(target, tx, ty, force);
-    if (!invalid.empty()) return pack_result(op_err(invalid.c_str()));
+    (void)force;
     // 原版切图只发生在世界态稳定后，且发起点全部在游戏主线程（走出口 tile 的
     // GoMapLinkByChar / 世界传送）。API 曾在 HTTP worker 线程直调 fn_change_map，与
     // 渲染并发导致 SPR_Draw SIGSEGV（真机 tombstone 两次复现）——与 main_menu/enter_slot

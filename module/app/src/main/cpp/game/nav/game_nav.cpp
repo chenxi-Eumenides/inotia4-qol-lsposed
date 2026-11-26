@@ -14,14 +14,13 @@
 
 #include "game/nav/game_nav.h"
 #include "game/state/game_state.h"
-#include "game/read/game_tiles.h"
 #include "contracts/nav_bfs.h"
 
 const uint8_t* nav_tiles() {
-    // P0#瓦片矩阵：优先静态数据（assets maps/tiles.json，Kotlin 经 JNI 传入），
-    // 缺失时回退运行时读内存 *(*(base+G_TILE_GOT_VMA))。
-    const uint8_t* st = static_tiles_for(static_cast<int>(current_map_id()));
-    if (st != nullptr) return st;
+    // 运行时读内存 *(*(base+G_TILE_GOT_VMA))（MAP_IsBlocking 同源双层解引用）。
+    // 旧静态瓦片注入层（game_tiles JSON，Kotlin 经 JNI 传入）已删：raw 基线方案下
+    // 静态矩阵统一由 core.data static_raw root 提供（world_teleport 等消费方），
+    // 寻路只消费运行时内存事实，不混用静态数据。
     if (g_base == 0) return nullptr;
     return *reinterpret_cast<const uint8_t**>(g_base + G_TILE_GOT_VMA);
 }

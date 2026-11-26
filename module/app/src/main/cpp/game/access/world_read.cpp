@@ -6,7 +6,6 @@
 #include "game/access/game_access.h"
 #include "game/json/game_json.h"
 #include "game/nav/game_nav.h"
-#include "game/read/game_tiles.h"
 #include "game/state/game_state.h"
 
 #include <string>
@@ -31,7 +30,7 @@ std::string build_map_json() {
     s += "\"map_id\":" + std::to_string(current_map_id());
     append_position(s, lead_member());
         // 瓦片通行查询（P0#3：MAP_IsBlocking 反汇编确认，GOT G_TILE_GOT_VMA 双层解引用，y*64+x 索引，bit3=阻挡）
-        // P0#瓦片矩阵：统一走 nav_tiles() —— 静态数据优先，缺失回退内存
+        // 统一走 nav_tiles()（运行时内存事实）
         {
             const uint8_t* tiles = nav_tiles();
             if (tiles != nullptr) {
@@ -64,30 +63,6 @@ std::string build_map_json() {
         }
     }
     s += "}";
-    return s;
-}
-
-// v0.4.62 P0：完整瓦片矩阵导出（64×64=4096B，base64 编码）
-// 用途：P0 瓦片入静态数据采集——客户端一次性拿整图，无需 4096 次单 tile 查询
-// P0#瓦片矩阵：静态数据就绪时返回静态矩阵（与运行时一致），否则回退内存
-std::string build_tiles_json() {
-    const uint8_t* tiles = nav_tiles();
-    if (tiles == nullptr) return "{\"error\":\"no tiles\"}";
-    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    const size_t n = 64 * 64;
-    std::string enc;
-    enc.reserve((n + 2) / 3 * 4);
-    for (size_t i = 0; i < n; i += 3) {
-        uint32_t v = tiles[i] | (i + 1 < n ? uint32_t(tiles[i + 1]) << 8 : 0)
-                                | (i + 2 < n ? uint32_t(tiles[i + 2]) << 16 : 0);
-        enc += b64[(v >> 18) & 0x3F];
-        enc += b64[(v >> 12) & 0x3F];
-        enc += i + 1 < n ? b64[(v >> 6) & 0x3F] : '=';
-        enc += i + 2 < n ? b64[v & 0x3F] : '=';
-    }
-    std::string s = "{\"map_id\":" + std::to_string(current_map_id());
-    s += static_tiles_ready() ? ",\"src\":\"static\"" : ",\"src\":\"mem\"";
-    s += ",\"size\":64,\"encoding\":\"base64\",\"tiles\":\"" + enc + "\"}";
     return s;
 }
 

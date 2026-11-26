@@ -96,7 +96,6 @@ object NativeBridge {
     external fun nativeDynamicFrameStart(): Boolean
     external fun nativeDynamicFrameStop(): Boolean
     external fun nativeGetMapJson(): String
-    external fun nativeSetTilesData(json: String): Boolean
     external fun nativeGetUnitsJson(): String
     external fun nativeGetEnemiesJson(): String
     external fun nativeGetInteractivesJson(): String
@@ -118,8 +117,6 @@ object NativeBridge {
     // ---- 存档管理器备份（save-backup feature：bundle 导出/导入/列表/删除收口 native）----
     external fun nativeSaveBackupInit(dataDir: String, externalFilesDir: String)
     external fun nativeSaveBackupSetMapNames(json: String)
-
-    external fun nativeSetWorldMapExits(json: String)
 
     // ---- HTTP owner 静态 enrichment 下发（启动期一次；owner handler 运行期只读）----
     external fun nativeSetItemStaticData(payload: String)

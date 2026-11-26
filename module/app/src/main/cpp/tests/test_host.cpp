@@ -1,10 +1,9 @@
 // host 纯函数单测：
-// 覆盖 json_escape / base64_decode / parse_int_field / nav_bfs / nav_bfs_multi / tiles 解析。
+// 覆盖 json_escape / nav_bfs / nav_bfs_multi（其余模块各归其单测文件）。
 // 全部编译真实被测源文件（非复制实现）：
 //   - game_json.cpp   → json_escape（纯 STL）
-//   - game_nav.cpp    → nav_bfs / nav_bfs_multi（BFS 纯算法，g_base=0 时 nav_unit_blocks 退化为空）
-//   - game_tiles.cpp  → 本文件直接 #include，以访问匿名命名空间的 base64_decode/parse_int_field，
-//                       并复用 set_static_tiles 注入瓦片矩阵
+//   - game_nav.cpp    → nav_bfs / nav_bfs_multi（BFS 纯算法，g_base=0 时 nav_unit_blocks 退化为空；
+//                       nav_tiles 走运行时内存回退，测试经假 GOT 槽注入瓦片矩阵）
 // 被测代码依赖的 Android 头由 stubs/android/log.h 覆盖；游戏内存符号由 test_stubs.cpp 提供。
 
 #include <array>
@@ -20,8 +19,9 @@
 
 #include "game/json/game_json.h"
 #include "game/nav/game_nav.h"
+#include "game/access/game_access.h"
 #include "game/access/save_preflight.h"
-#include "game/read/game_tiles.h"
+#include "game/symbols/game_symbols.h"
 #include "patch/call_patch.h"
 #include "plugins/extension_bag/model/ownership_ledger.h"
 #include "plugins/extension_bag/model/item_handle_custody.h"
@@ -32,7 +32,6 @@
 #include "plugins/extension_bag/core/drag_session.h"
 #include "plugins/save_backup/bundle.h"
 #include "plugins/world_teleport/rules.h"
-#include "../game/read/game_tiles.cpp"
 
 // W33：save_preflight 实现迁 game 层（game/access/save_preflight.h），测试沿用原名。
 using namespace qol::game;
@@ -406,44 +405,6 @@ static void test_world_teleport_target_map_id() {
     CHECK_EQ(world_teleport::target_map_id(5, -10, 277), 277);
 }
 
-static std::string base64_encode(const uint8_t* data, size_t n) {
-    // 标准 RFC4648 big-endian 编码（与 Python 生成 tiles.json 一致，可被被测 base64_decode 正确回解）。
-    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    out.reserve((n + 2) / 3 * 4);
-    size_t i = 0;
-    for (; i + 3 <= n; i += 3) {
-        uint32_t v = (uint32_t(data[i]) << 16) | (uint32_t(data[i + 1]) << 8) | data[i + 2];
-        out += b64[(v >> 18) & 0x3F];
-        out += b64[(v >> 12) & 0x3F];
-        out += b64[(v >> 6) & 0x3F];
-        out += b64[v & 0x3F];
-    }
-    if (i + 1 == n) {
-        uint32_t v = uint32_t(data[i]) << 16;
-        out += b64[(v >> 18) & 0x3F];
-        out += b64[(v >> 12) & 0x3F];
-        out += '=';
-        out += '=';
-    } else if (i + 2 == n) {
-        uint32_t v = (uint32_t(data[i]) << 16) | (uint32_t(data[i + 1]) << 8);
-        out += b64[(v >> 18) & 0x3F];
-        out += b64[(v >> 12) & 0x3F];
-        out += b64[(v >> 6) & 0x3F];
-        out += '=';
-    }
-    return out;
-}
-
-static std::string make_map_json(int map_id, const uint8_t* tiles, int w, int h) {
-    std::string b64 = base64_encode(tiles, STATIC_TILE_BYTES);
-    return "{\"m" + std::to_string(map_id) +
-           "\":{\"mapId\":" + std::to_string(map_id) +
-           ",\"width\":" + std::to_string(w) +
-           ",\"height\":" + std::to_string(h) +
-           ",\"tiles\":\"" + b64 + "\"}}";
-}
-
 static void test_json_escape() {
     CHECK_EQ(json_escape("plain"), "plain");
     CHECK_EQ(json_escape(""), "");
@@ -457,56 +418,26 @@ static void test_json_escape() {
     CHECK_EQ(json_escape("中文"), "中文");  // 高位字节原样保留
 }
 
-static void test_base64_decode() {
-    uint8_t out[5] = {0};
-    CHECK(base64_decode("SGVsbG8=", out, 5));           // "Hello"
-    CHECK_EQ(std::string(reinterpret_cast<char*>(out), 5), "Hello");
+// nav_tiles 运行时内存回退的测试注入：绑假 GOT 槽（与 test_world_legacy_readers 的
+// quest_bind_got 同机理）。区域清零保证 G_CHAR_POOL_VMA 等其余槽读 0，
+// nav_unit_blocks 空池早退。
+static uintptr_t g_nav_region[1 << 14]{};
+static uint8_t g_mem_tiles[NAV_W * NAV_H]{};
 
-    uint8_t out2[4] = {0};
-    CHECK(!base64_decode("SGVsbG8=", out2, 4));         // 5B 解码但容量 4 → 失败
-
-    uint8_t out3[4] = {0};
-    CHECK(!base64_decode("!!!", out3, 4));              // 非法字符 → 失败
-
-    uint8_t out4[4] = {0};
-    CHECK(base64_decode("AAABAg==", out4, 4));          // {0,0,1,2}
-    CHECK_EQ((int)out4[0], 0);
-    CHECK_EQ((int)out4[1], 0);
-    CHECK_EQ((int)out4[2], 1);
-    CHECK_EQ((int)out4[3], 2);
+static void bind_mem_tiles(const uint8_t* tiles) {
+    std::memset(g_nav_region, 0, sizeof(g_nav_region));
+    g_base = reinterpret_cast<uintptr_t>(g_nav_region) - G_TILE_GOT_VMA;
+    *reinterpret_cast<const uint8_t**>(g_base + G_TILE_GOT_VMA) = tiles;
 }
 
-static void test_parse_int_field() {
-    std::string j = "{\"width\":64,\"height\":48,\"n\":-5}";
-    CHECK_EQ(parse_int_field(j, 0, "width"), 64);
-    CHECK_EQ(parse_int_field(j, 0, "height"), 48);
-    CHECK_EQ(parse_int_field(j, 0, "missing"), 0);
-}
-
-static void test_tiles_parse() {
-    uint8_t tiles[STATIC_TILE_BYTES];
-    std::memset(tiles, 0, sizeof(tiles));
-    tiles[0] = 0x08;  // (0,0) 阻挡
-    tiles[1] = 0x80;  // (1,0) 出口
-    set_static_tiles(make_map_json(7, tiles, 64, 64));
-
-    CHECK(static_tiles_ready());
-    const uint8_t* got = static_tiles_for(7);
-    CHECK(got != nullptr);
-    CHECK_EQ((int)got[0], 0x08);
-    CHECK_EQ((int)got[1], 0x80);
-    CHECK_EQ((int)got[2], 0x00);
-    CHECK_EQ(static_tiles_width(7), 64);
-    CHECK_EQ(static_tiles_height(7), 64);
-    CHECK(static_tiles_for(999) == nullptr);
-}
+static void unbind_mem_tiles() { g_base = 0; }
 
 static void test_nav_bfs() {
-    uint8_t tiles[STATIC_TILE_BYTES];
+    uint8_t tiles[NAV_W * NAV_H];
 
     // 空地：曼哈顿直连
     std::memset(tiles, 0, sizeof(tiles));
-    set_static_tiles(make_map_json(0, tiles, 64, 64));
+    bind_mem_tiles(tiles);
     NavPath np;
     CHECK(nav_bfs(0, 0, 5, 5, np));
     CHECK(np.found);
@@ -517,7 +448,7 @@ static void test_nav_bfs() {
     // 顶部墙 x=1..4 @ y=0：从 (0,0) 到 (5,0) 须下绕 → 距离 7
     std::memset(tiles, 0, sizeof(tiles));
     for (int x = 1; x <= 4; ++x) tiles[x] = 0x08;
-    set_static_tiles(make_map_json(0, tiles, 64, 64));
+    bind_mem_tiles(tiles);
     NavPath np2;
     CHECK(nav_bfs(0, 0, 5, 0, np2));
     CHECK(np2.found);
@@ -529,26 +460,27 @@ static void test_nav_bfs() {
     tiles[6 * 64 + 5] = 0x08;
     tiles[5 * 64 + 4] = 0x08;
     tiles[5 * 64 + 6] = 0x08;
-    set_static_tiles(make_map_json(0, tiles, 64, 64));
+    bind_mem_tiles(tiles);
     NavPath np3;
     CHECK(nav_bfs(0, 0, 5, 5, np3));
     CHECK(!np3.found);
     CHECK(np3.nearest_x >= 0);
 
     // nav_blocked
-    const uint8_t* t = static_tiles_for(0);
+    const uint8_t* t = nav_tiles();
     CHECK(t != nullptr);
     CHECK(nav_blocked(t, 5, 4));
     CHECK(!nav_blocked(t, 5, 5));
     CHECK(nav_blocked(t, -1, 0));   // 越界视为阻挡
     CHECK(nav_blocked(t, 64, 0));
+    unbind_mem_tiles();
 }
 
 static void test_nav_bfs_multi() {
-    uint8_t tiles[STATIC_TILE_BYTES];
+    uint8_t tiles[NAV_W * NAV_H];
 
     std::memset(tiles, 0, sizeof(tiles));
-    set_static_tiles(make_map_json(0, tiles, 64, 64));
+    bind_mem_tiles(tiles);
     std::vector<int> depth;
     CHECK(nav_bfs_multi(0, 0, depth));
     CHECK_EQ(depth.size(), static_cast<size_t>(NAV_W * NAV_H));
@@ -559,14 +491,15 @@ static void test_nav_bfs_multi() {
 
     // 除起点外全阻挡：仅起点可达
     std::memset(tiles, 0, sizeof(tiles));
-    for (int i = 0; i < STATIC_TILE_BYTES; ++i) tiles[i] = 0x08;
+    for (int i = 0; i < NAV_W * NAV_H; ++i) tiles[i] = 0x08;
     tiles[0] = 0;
-    set_static_tiles(make_map_json(0, tiles, 64, 64));
+    bind_mem_tiles(tiles);
     std::vector<int> d2;
     CHECK(nav_bfs_multi(0, 0, d2));
     CHECK_EQ(d2[0], 0);
     CHECK_EQ(d2[1], -1);
     CHECK_EQ(d2[64], -1);
+    unbind_mem_tiles();
 }
 
 static void test_native_bag_marker() {
@@ -3343,9 +3276,6 @@ int main() {
     test_call_patch_old_kernel_mapping_seams();
     test_world_teleport_target_map_id();
     test_json_escape();
-    test_base64_decode();
-    test_parse_int_field();
-    test_tiles_parse();
     test_ownership_ledger();
     test_item_handle_custody_releasing_rebind_guard();
     test_ownership_ledger_p43();

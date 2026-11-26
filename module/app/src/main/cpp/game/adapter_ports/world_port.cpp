@@ -1,7 +1,6 @@
 #include "game/adapter_ports/world_port.h"
 
 #include <cstring>
-#include <mutex>
 #include <string>
 
 #include "contracts/game_ports/ports.h"
@@ -24,9 +23,6 @@ QolResult not_ready() { return error_result(kQolErrNotReady, "not ready"); }
 
 QolResult read_current_map_id(int32_t* out);
 
-std::mutex g_map_exits_mutex;
-std::string g_map_exits_json;
-
 QolResult copy_json(const std::string& json, char* out, uint32_t capacity, uint32_t* out_size) {
     if (out == nullptr || out_size == nullptr || capacity == 0) {
         return error_result(kQolErrInvalidArgument, "invalid argument");
@@ -43,48 +39,11 @@ QolResult read_json(std::string (*builder)(), char* out, uint32_t capacity, uint
     return copy_json(builder(), out, capacity, out_size);
 }
 
+// 旧全局 exits.json 注入（nativeSetWorldMapExits → world_port_set_map_exits_json）已删
+// （raw 基线方案收口）：当前图出口无运行时数据源，恒空数组；指定图的静态出口由
+// raw qmap 承担（core.data static.data capability，HTTP 侧 /api/world/maps/{id}/exits）。
 QolResult read_exits_json(char* out, uint32_t capacity, uint32_t* out_size) {
-    int32_t map_id = -1;
-    const QolResult map_result = read_current_map_id(&map_id);
-    if (!contracts::succeeded(map_result)) return map_result;
-
-    std::lock_guard<std::mutex> lock(g_map_exits_mutex);
-    const std::string key = "\"m" + std::to_string(map_id) + "\"";
-    const size_t map_start = g_map_exits_json.find(key);
-    if (map_start == std::string::npos) return copy_json("{\"exits\":[]}", out, capacity, out_size);
-    const size_t exits_key = g_map_exits_json.find("\"exits\"", map_start);
-    const size_t array_start = g_map_exits_json.find('[', exits_key);
-    if (exits_key == std::string::npos || array_start == std::string::npos) {
-        return copy_json("{\"exits\":[]}", out, capacity, out_size);
-    }
-    size_t depth = 0;
-    bool quoted = false;
-    bool escaped = false;
-    size_t array_end = std::string::npos;
-    for (size_t i = array_start; i < g_map_exits_json.size(); ++i) {
-        const char ch = g_map_exits_json[i];
-        if (quoted) {
-            if (escaped) {
-                escaped = false;
-            } else if (ch == '\\') {
-                escaped = true;
-            } else if (ch == '"') {
-                quoted = false;
-            }
-            continue;
-        }
-        if (ch == '"') {
-            quoted = true;
-        } else if (ch == '[') {
-            ++depth;
-        } else if (ch == ']' && --depth == 0) {
-            array_end = i;
-            break;
-        }
-    }
-    if (array_end == std::string::npos) return copy_json("{\"exits\":[]}", out, capacity, out_size);
-    return copy_json("{\"exits\":" + g_map_exits_json.substr(array_start, array_end - array_start + 1) + "}",
-                     out, capacity, out_size);
+    return copy_json("{\"exits\":[]}", out, capacity, out_size);
 }
 
 QolResult read_navigation(contracts::QolWorldNavigation* out) {
@@ -198,10 +157,5 @@ const contracts::QolWorldPort kWorldPort{
 }  // namespace
 
 const contracts::QolWorldPort& world_port() { return kWorldPort; }
-
-void world_port_set_map_exits_json(const char* json) {
-    std::lock_guard<std::mutex> lock(g_map_exits_mutex);
-    g_map_exits_json = json == nullptr ? "{}" : json;
-}
 
 }  // namespace qol::game

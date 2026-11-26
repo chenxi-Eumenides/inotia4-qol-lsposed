@@ -1,6 +1,7 @@
 // host 测试桩：提供被测源文件（game_nav.cpp）引用的 game_access/game_state 符号。
 // 纯算法测试不依赖真实游戏内存：g_base=0 使 nav_unit_blocks 退化为空，
-// nav_tiles 走静态瓦片（set_static_tiles 注入）。
+// nav_tiles 返回 nullptr（运行时内存回退路径；瓦片注入用假 GOT 槽，见 test_host.cpp）。
+// g_base 为值全局（非 extern），测试 TU 直接赋值绑定假 GOT 区域。
 
 #include <cstdint>
 

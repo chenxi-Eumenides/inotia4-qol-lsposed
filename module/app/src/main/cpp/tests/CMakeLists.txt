@@ -36,8 +36,6 @@ set(CORE_CUSTOM_UI_COMPONENTS_SOURCES
 set_source_files_properties(${CPP_DIR}/host/http_dispatch.cpp PROPERTIES
     COMPILE_DEFINITIONS QOL_HTTP_DISPATCH_TEST_SEAMS=1)
 
-# 注：game_tiles.cpp 不在此列表——test_host.cpp 直接 #include 它，
-# 以访问匿名命名空间的 base64_decode/parse_int_field（内部纯函数）。
 add_executable(host_tests
     test_host.cpp
     test_stubs.cpp

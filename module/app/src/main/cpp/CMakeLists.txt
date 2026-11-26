@@ -124,7 +124,6 @@ add_library(gamebridge SHARED
     game/access/save_preflight.cpp
     game_system.cpp
     game/state/system_events.cpp
-    game/read/game_tiles.cpp
     game/access/inventory.cpp
     game/access/inventory_legacy_read.cpp
     game/access/item_pool.cpp

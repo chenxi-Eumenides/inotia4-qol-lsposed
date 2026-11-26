@@ -64,8 +64,6 @@ static uint8_t g_drop_arr[GROUND_ITEM_SIZE * 2]{};
 static uint8_t* g_drop_arr_ptr = g_drop_arr;
 static uintptr_t g_region[1 << 14]{};  // 覆盖 CHARLOC/CHAR_POOL/DROP GOT 偏移跨度
 
-bool static_tiles_ready() { return false; }
-
 bool pool_obj_valid(const uint8_t* obj) {
     return obj == g_pool || obj == g_pool + 2 * C_OBJ_SIZE;
 }
