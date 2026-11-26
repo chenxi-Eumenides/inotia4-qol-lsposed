@@ -34,8 +34,11 @@ QolResult static_map_name(int32_t map_id, char* out, uint32_t capacity, uint32_t
             ? contracts::error(kQolErrNotFound, "map not found", 13)
             : contracts::error(kQolErrNotReady, "static data not ready", 21);
     }
-    if (name.size() > capacity || (!name.empty() && out == nullptr))
+    if (name.size() > capacity || (!name.empty() && out == nullptr)) {
+        // 容量不足或空 out（size 探测）：Blocked 可重试，写回所需 size 供调用方扩容重试。
+        *out_size = static_cast<uint32_t>(name.size());
         return contracts::error(kQolErrBlocked, "static output buffer too small", 29);
+    }
     *out_size = static_cast<uint32_t>(name.size());
     if (!name.empty()) std::memcpy(out, name.data(), name.size());
     return contracts::ok();
@@ -74,9 +77,14 @@ QolResult static_map_info(int32_t map_id, contracts::QolStaticMapInfo* out) {
 
 QolResult static_map_tiles(int32_t map_id, uint8_t* out_tiles, uint32_t capacity,
                            uint32_t* out_size) {
-    if (out_tiles == nullptr || out_size == nullptr ||
-        capacity < contracts::kStaticMapTileSize)
+    // tiles 契约固定 4096 字节（无 size 探测路径）：输出指针缺失一律 InvalidArgument。
+    if (out_tiles == nullptr || out_size == nullptr)
         return invalid_argument("invalid map tiles output");
+    if (capacity < contracts::kStaticMapTileSize) {
+        // 容量不足：写回所需 size，调用方扩容后可重试（Blocked）。
+        *out_size = contracts::kStaticMapTileSize;
+        return contracts::error(kQolErrBlocked, "static output buffer too small", 29);
+    }
     uint32_t raw_size = 0;
     if (!static_raw::map_tiles(map_id, out_tiles, capacity, &raw_size)) {
         return static_raw::ready()

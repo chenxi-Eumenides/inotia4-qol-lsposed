@@ -380,8 +380,11 @@ object StaticData {
      * 把所有 mapId → 中文名打包成 JSON 字符串下发 native（v0.7.x）：
      * 仅供启动期 nativeSaveBackupSetMapNames 使用，native 自存内存表后不再查 StaticData。
      * 空字段过滤；非 ASCII / 不安全字符跳过（避免 native 解析误判引号）。
+     * MAPINFOBASE 未准备（含依赖 zh 文本未就绪）返回 null：调用方标记 degraded 并跳过
+     * 下发，不发布空表/部分数据。
      */
-    fun buildMapNamesJson(): String {
+    fun buildMapNamesJson(): String? {
+        val json = read("tables/MAPINFOBASE.json") ?: return null
         val m = mapNames ?: synchronized(this) {
             mapNames ?: buildMapNames().also { mapNames = it }
         }
@@ -407,10 +410,12 @@ object StaticData {
      * 物品域静态名称表（启动期下发 core.item owner）：
      * 行式 `N|T|P|C|O|E|S\t<id>\t<已转义文本>`；文本用 [JSONObject.quote] 转义（与 native 侧迁移前的
      * JSONObject 序列化同一实现），native 直接拼接即可保持成功响应逐字节不变。
+     * 主依赖 ITEMDATABASE（含注入文本）未准备返回 null：调用方标记 degraded 并跳过
+     * 下发，不发布缺主表的部分数据。
      */
-    fun buildItemStaticData(): String {
+    fun buildItemStaticData(): String? {
         val sb = StringBuilder(131072)
-        val db = read("tables/ITEMDATABASE.json")
+        val db = read("tables/ITEMDATABASE.json") ?: return null
         val classBase = read("tables/ITEMCLASSBASE.json")
         val textArr = read("text/zh-Hans.json")?.let {
             try { JSONArray(it) } catch (e: Exception) { null }
@@ -420,44 +425,42 @@ object StaticData {
         } catch (e: Exception) {
             null
         }
-        if (db != null) {
-            val records = try {
-                JSONObject(db).getJSONArray("records")
-            } catch (e: Exception) {
-                null
+        val records = try {
+            JSONObject(db).getJSONArray("records")
+        } catch (e: Exception) {
+            null
+        }
+        if (records != null) {
+            val classItems = Array(classRecords?.length() ?: 0) { StringBuilder() }
+            for (i in 0 until records.length()) {
+                val record = records.optJSONObject(i) ?: continue
+                // 空名称也下发：迁移前 itemName 对空 text_0 返回 ""（非 null），name 仍为
+                // 前缀+""；native 必须能查到空值才能保持同一判定分支。
+                appendStaticEntry(sb, 'N', i, record.optString("text_0", ""))
+                appendStaticEntry(sb, 'T', i, itemType(i))
+                val classIndex = hexByte(record.optString("hex", ""), 2)
+                if (classIndex != null && classIndex < classItems.size) {
+                    if (classItems[classIndex].isNotEmpty()) classItems[classIndex].append(',')
+                    classItems[classIndex].append(i)
+                }
+                val classRecord = classIndex?.let { classRecords?.optJSONObject(it) }
+                val classByte = classRecord?.let { hexByte(it.optString("hex", ""), 2) }
+                if (classByte != null) {
+                    appendStaticEntry(sb, 'P', i, (classByte and 0x07).toString())
+                }
+                val classNameLow = classRecord?.let { hexByte(it.optString("hex", ""), 0) }
+                val classNameHigh = classRecord?.let { hexByte(it.optString("hex", ""), 1) }
+                val classNameId = if (classNameLow != null && classNameHigh != null) {
+                    classNameLow or (classNameHigh shl 8)
+                } else {
+                    null
+                }
+                val className = classNameId?.let { textArr?.optString(it, "") }.orEmpty()
+                if (className.isNotEmpty()) appendStaticEntry(sb, 'C', i, className)
             }
-            if (records != null) {
-                val classItems = Array(classRecords?.length() ?: 0) { StringBuilder() }
-                for (i in 0 until records.length()) {
-                    val record = records.optJSONObject(i) ?: continue
-                    // 空名称也下发：迁移前 itemName 对空 text_0 返回 ""（非 null），name 仍为
-                    // 前缀+""；native 必须能查到空值才能保持同一判定分支。
-                    appendStaticEntry(sb, 'N', i, record.optString("text_0", ""))
-                    appendStaticEntry(sb, 'T', i, itemType(i))
-                    val classIndex = hexByte(record.optString("hex", ""), 2)
-                    if (classIndex != null && classIndex < classItems.size) {
-                        if (classItems[classIndex].isNotEmpty()) classItems[classIndex].append(',')
-                        classItems[classIndex].append(i)
-                    }
-                    val classRecord = classIndex?.let { classRecords?.optJSONObject(it) }
-                    val classByte = classRecord?.let { hexByte(it.optString("hex", ""), 2) }
-                    if (classByte != null) {
-                        appendStaticEntry(sb, 'P', i, (classByte and 0x07).toString())
-                    }
-                    val classNameLow = classRecord?.let { hexByte(it.optString("hex", ""), 0) }
-                    val classNameHigh = classRecord?.let { hexByte(it.optString("hex", ""), 1) }
-                    val classNameId = if (classNameLow != null && classNameHigh != null) {
-                        classNameLow or (classNameHigh shl 8)
-                    } else {
-                        null
-                    }
-                    val className = classNameId?.let { textArr?.optString(it, "") }.orEmpty()
-                    if (className.isNotEmpty()) appendStaticEntry(sb, 'C', i, className)
-                }
-                // 空类也下发空行，native 才能区分“该类无物品”和“静态表未就绪”。
-                for (i in classItems.indices) {
-                    appendStaticEntry(sb, 'I', i, classItems[i].toString())
-                }
+            // 空类也下发空行，native 才能区分“该类无物品”和“静态表未就绪”。
+            for (i in classItems.indices) {
+                appendStaticEntry(sb, 'I', i, classItems[i].toString())
             }
         }
         if (classRecords != null) {
@@ -515,13 +518,14 @@ object StaticData {
      * 任务域静态 enrichment 片段（启动期下发 quest owner）：行式
      * `A|D|C\t<quest_id>\t<JSON 对象正文>`。片段由 [JSONObject] 按迁移前注入顺序构造后取其
      * 正文，字段顺序与转义与迁移前的成功响应完全一致；未收录的任务在 native 侧即被跳过。
+     * QUESTS 数据源不可用返回 null：调用方标记 degraded 并跳过下发，不发布空片段。
      */
-    fun buildQuestStaticData(): String {
-        val json = read("tables/QUESTS.json") ?: return ""
+    fun buildQuestStaticData(): String? {
+        val json = read("tables/QUESTS.json") ?: return null
         val records = try {
             JSONObject(json).getJSONArray("records")
         } catch (e: Exception) {
-            return ""
+            return null
         }
         val sb = StringBuilder(262144)
         for (i in 0 until records.length()) {

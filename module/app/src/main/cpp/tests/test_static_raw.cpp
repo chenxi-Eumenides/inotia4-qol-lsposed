@@ -98,14 +98,25 @@ bool make_dir(const std::string& path) {
     return true;
 }
 
-std::string make_root(const char* name) {
-    std::string root = "/tmp/static_raw_tests/" + std::string(name);
-    if (!make_dir(root + "/tables") || !make_dir(root + "/text") ||
-        !make_dir(root + "/maps")) {
-        std::printf("FAIL make_root %s\n", root.c_str());
+std::string make_root(const std::string& path) {
+    if (!make_dir(path + "/tables") || !make_dir(path + "/text") ||
+        !make_dir(path + "/maps")) {
+        std::printf("FAIL make_root %s\n", path.c_str());
         ++g_fail;
     }
-    return root;
+    return path;
+}
+
+// 测试根目录：mkdtemp 每次运行唯一，结束时只删除本次创建内容（不碰固定共享路径）。
+std::string make_unique_base() {
+    std::string tmpl = "/tmp/qol-static-raw-tests-XXXXXX";
+    char* dir = ::mkdtemp(tmpl.data());
+    if (dir == nullptr) {
+        std::printf("FAIL mkdtemp: errno=%d\n", errno);
+        ++g_fail;
+        return "/tmp/qol-static-raw-tests-unavailable";
+    }
+    return std::string(dir);
 }
 
 // 递归删除：上一轮运行的残留文件会破坏「文件缺失/后补」类用例的前置状态。
@@ -517,8 +528,8 @@ void test_base_assets_match_legacy_json(const std::string& root) {
 }  // namespace
 
 int main() {
-    remove_tree("/tmp/static_raw_tests");
-    const std::string good = make_root("good");
+    const std::string base = make_unique_base();
+    const std::string good = make_root(base + "/good");
     CHECK(write_file(good + "/tables/MAPINFOBASE.bin", make_mapinfo_blob()));
     CHECK(write_file(good + "/text/zh-Hans.bin", make_text_blob()));
     CHECK(write_file(good + "/maps/m3.qmap",
@@ -532,10 +543,10 @@ int main() {
         CHECK(write_file(good + "/maps/m7.qmap", truncated));
     }
 
-    const std::string bad = make_root("bad");
+    const std::string bad = make_root(base + "/bad");
     CHECK(write_file(bad + "/tables/MAPINFOBASE.bin", std::string("abc")));
 
-    const std::string small_record = make_root("small_record");
+    const std::string small_record = make_root(base + "/small_record");
     {
         std::string blob;
         append_le32(&blob, 1);
@@ -545,7 +556,7 @@ int main() {
         CHECK(write_file(small_record + "/text/zh-Hans.bin", make_text_blob()));
     }
 
-    const std::string thin_text = make_root("thin_text");
+    const std::string thin_text = make_root(base + "/thin_text");
     {
         std::string blob;
         append_le32(&blob, 2);  // 声明 2 条偏移，但无偏移表
@@ -553,9 +564,9 @@ int main() {
         CHECK(write_file(thin_text + "/text/zh-Hans.bin", blob));
     }
 
-    const std::string truncated = make_root("truncated");
-    const std::string map_late = make_root("map_late");
-    const std::string blob_late = make_root("blob_late");
+    const std::string truncated = make_root(base + "/truncated");
+    const std::string map_late = make_root(base + "/map_late");
+    const std::string blob_late = make_root(base + "/blob_late");
 
     test_not_ready();
     test_synthetic_root(good);
@@ -566,10 +577,12 @@ int main() {
     test_concurrent_access(good);
 #ifdef HAVE_BASE_ASSETS
 #ifdef HAVE_LEGACY_JSON
-    test_base_assets_match_legacy_json(make_root("base"));
+    test_base_assets_match_legacy_json(make_root(base + "/base"));
 #endif
 #endif
     raw::set_root("");
+    // 只清理本次 mkdtemp 创建的目录树；不触碰任何固定共享路径。
+    remove_tree(base);
 
     std::printf("static_raw_tests: pass=%d fail=%d\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

@@ -25,7 +25,9 @@ int target_map_id(int current_id, int delta) {
 
 bool pick_landing(const uint8_t* tiles, int width, int height, int* out_x, int* out_y) {
     constexpr int kTileDim = 64;
-    constexpr uint8_t kBlockBit = 0x08;
+    // QMAP1 矩阵字节 bit6 (0x40) 是阻挡位（MapParser 编码 (byte1>>4)|0x40、api-reference §静态地图矩阵）；
+    // bit3 (0x08) 是矩阵行来源字节残留位，不是阻挡语义。
+    constexpr uint8_t kBlockBit = 0x40;
     if (tiles == nullptr || out_x == nullptr || out_y == nullptr || width <= 0 || height <= 0) {
         return false;
     }

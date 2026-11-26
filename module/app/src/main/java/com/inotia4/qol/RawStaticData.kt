@@ -21,6 +21,9 @@ import java.io.File
  *   启动后台与 HTTP 线程不做游戏 LZMA 解码。
  * - tableJson/textJson/eventsJson/mapJson 等只从已准备的 raw 产物生成 JSON，调用线程
  *   直接返回，不落盘缓存、不注入 native core.data；未准备时返回 null（HTTP 层转 503）。
+ * - HTTP 读取路径一律走只读 peekActiveManifest（不创建、不落盘 manifest，无变体指纹
+ *   时直接视为未准备）；会创建/落盘 manifest 的 activeManifest 只允许帧内准备路径
+ *   （prepareTableRaw/textBlob/eventData/map）调用。
  * - raw 失败时返回 null 并记 warn。内置 `assets/static-fallback` 仅保留
  *   tables/QUESTS.json（派生任务数据，raw 无对应切表）；其余路径 raw 失败即 null。
  * - start() 每次启动无条件幂等清理旧 JSON 派生缓存（static-data/ 下 maps/reverse/
@@ -194,10 +197,10 @@ object RawStaticData {
     /** lang 是否属于支持的文本语言。 */
     internal fun knownTextLang(lang: String): Boolean = lang in TEXT_LANG_SOURCES
 
-    /** manifest 已登记条目 → blob；未登记或 blob 不可读返回 null（不触发解码）。 */
+    /** manifest 已登记条目 → blob；未登记或 blob 不可读返回 null（不触发解码、不创建 manifest）。 */
     private fun manifestBlob(context: Context, key: String, baseSuffix: String = ".bin"): Pair<String, ByteArray>? {
         synchronized(lock) {
-            val entry = activeManifest(context)?.optJSONObject("assets")?.optJSONObject(key)
+            val entry = peekActiveManifest(context)?.optJSONObject("assets")?.optJSONObject(key)
                 ?: return null
             val hash = entry.optString("hash")
             if (hash.isEmpty()) return null
@@ -235,7 +238,7 @@ object RawStaticData {
         if (mapId < 0) return null
         synchronized(lock) {
             val key = "maps/m$mapId"
-            val entry = activeManifest(context)?.optJSONObject("assets")?.optJSONObject(key)
+            val entry = peekActiveManifest(context)?.optJSONObject("assets")?.optJSONObject(key)
                 ?: return null
             val hash = entry.optString("hash")
             if (hash.isEmpty()) return null
@@ -253,7 +256,7 @@ object RawStaticData {
         if (mapId < 0) return false
         val key = "maps/m$mapId"
         synchronized(lock) {
-            if (activeManifest(context)?.optJSONObject("assets")?.optJSONObject(key) != null) return true
+            if (peekActiveManifest(context)?.optJSONObject("assets")?.optJSONObject(key) != null) return true
         }
         return baseManifest()?.optJSONObject("assets")?.optJSONObject(key) != null
     }
@@ -278,7 +281,7 @@ object RawStaticData {
     internal fun nativeRootEntries(context: Context): LinkedHashMap<String, String> {
         synchronized(lock) {
             val out = LinkedHashMap<String, String>()
-            val activeAssets = activeManifest(context)?.optJSONObject("assets")
+            val activeAssets = peekActiveManifest(context)?.optJSONObject("assets")
             val baseAssets = baseManifest()?.optJSONObject("assets")
             fun hashFor(key: String): String? {
                 activeAssets?.optJSONObject(key)?.optString("hash")?.takeIf { it.isNotEmpty() }
@@ -320,7 +323,7 @@ object RawStaticData {
         }
         val suffix = if (key.startsWith("maps/")) ".qmap" else ".bin"
         synchronized(lock) {
-            val activeHash = activeManifest(context)?.optJSONObject("assets")
+            val activeHash = peekActiveManifest(context)?.optJSONObject("assets")
                 ?.optJSONObject(key)?.optString("hash")
             if (!activeHash.isNullOrEmpty()) {
                 blobFor(context, key, activeHash, suffix)?.let { return it }
@@ -356,25 +359,31 @@ object RawStaticData {
     }
 
     /**
-     * 免解码快路径：变体 manifest 已登记全部表/文本/eventdata 且 blob 可读时，
-     * 本进程无需再做游戏 LZMA 解码（重复安装/重启同一变体的常态路径）。
-     * 在游戏帧内调用；blob 校验读取总量约数 MB，仅启动后首个准备帧发生一次。
+     * 免解码快路径判定（轻量）：变体 manifest 已登记全部表/文本/eventdata 且对应 blob
+     * 文件存在（stat，不读内容、不做 hash、不整读变体源）。内容 hash 校验由帧驱动
+     * VERIFY 阶段分帧执行（RawStaticDataFrames）；重复安装/重启同一变体的常态路径据此
+     * 跳过解码阶段。只读（peekActiveManifest），绝不创建 manifest。在游戏帧内调用。
      */
     internal fun preparedFastPath(context: Context): Boolean {
         synchronized(lock) {
-            val assets = activeManifest(context)?.optJSONObject("assets") ?: return false
-            fun prepared(key: String): Boolean {
+            val assets = peekActiveManifest(context)?.optJSONObject("assets") ?: return false
+            fun registered(key: String): Boolean {
                 val entry = assets.optJSONObject(key) ?: return false
                 val hash = entry.optString("hash")
-                return hash.isNotEmpty() && blobFor(context, key, hash) != null
+                if (hash.isEmpty()) return false
+                val dir = rawDir(context) ?: return false
+                if (File(File(dir, "blobs"), hash).isFile) return true
+                // 基线命中：blobFor 可从 assets 读取（读取时校验 hash）。
+                return baseManifest()?.optJSONObject("assets")?.optJSONObject(key)
+                    ?.optString("hash") == hash
             }
             for (name in TABLE_INDEX.keys) {
-                if (!prepared("tables/$name")) return false
+                if (!registered("tables/$name")) return false
             }
             for (lang in TEXT_LANG_SOURCES.keys) {
-                if (!prepared("text/$lang")) return false
+                if (!registered("text/$lang")) return false
             }
-            return prepared("eventdata")
+            return registered("eventdata")
         }
     }
 
@@ -428,8 +437,8 @@ object RawStaticData {
             }
             val blob = decodedSource(context, "$GAME_RES/$source") ?: return null
             val hash = RawStaticDataIo.sha256Hex(blob)
-            val src = storeBlob(context, key, hash, blob)
-            putAsset(context, key, JSONObject().put("hash", hash).put("source", src))
+            val src = storeBlob(context, key, hash, blob) ?: return null
+            if (!putAsset(context, key, JSONObject().put("hash", hash).put("source", src))) return null
             return RawText(lang, hash, blob)
         }
     }
@@ -455,8 +464,8 @@ object RawStaticData {
             }
             val blob = decodedSource(context, "$GAME_RES/$EVENT_DATA") ?: return null
             val hash = RawStaticDataIo.sha256Hex(blob)
-            val src = storeBlob(context, key, hash, blob)
-            putAsset(context, key, JSONObject().put("hash", hash).put("source", src))
+            val src = storeBlob(context, key, hash, blob) ?: return null
+            if (!putAsset(context, key, JSONObject().put("hash", hash).put("source", src))) return null
             return RawEvent(hash, blob)
         }
     }
@@ -542,7 +551,7 @@ object RawStaticData {
             val parsed = MapParser.parseMapData(decoded)
             val blob = MapParser.encodeQmap(parsed)
             val hash = RawStaticDataIo.sha256Hex(blob)
-            val src = storeBlob(context, key, hash, blob)
+            val src = storeBlob(context, key, hash, blob) ?: return null
             updateAsset(
                 manifest, key,
                 JSONObject()
@@ -646,41 +655,59 @@ object RawStaticData {
             return null
         }
         val hash = RawStaticDataIo.sha256Hex(blob)
-        val src = storeBlob(context, "tables/$name", hash, blob)
-        putAsset(
-            context, "tables/$name",
-            JSONObject()
-                .put("hash", hash)
-                .put("source", src)
-                .put("table_index", index)
-                .put("record_count", parsed.first)
-                .put("record_size", parsed.second),
-        )
+        // blob 写入/回读失败时不得登记 manifest（返回 null 由帧状态机重试）。
+        val src = storeBlob(context, "tables/$name", hash, blob) ?: return null
+        if (!putAsset(
+                context, "tables/$name",
+                JSONObject()
+                    .put("hash", hash)
+                    .put("source", src)
+                    .put("table_index", index)
+                    .put("record_count", parsed.first)
+                    .put("record_size", parsed.second),
+            )
+        ) {
+            return null
+        }
         return RawTable(name, index, hash, blob, parsed.third, parsed.first, parsed.second)
     }
 
     /**
      * 基线 hash 命中则不复制（source=base，blob 读 assets）；否则原子写
-     * `blobs/<hash>`（source=variant）。返回实际来源标签。
+     * `blobs/<hash>` 并回读校验 hash。写失败或回读不匹配返回 null——调用方不得
+     * 在 null 时登记 manifest（登记成功会让帧状态机在坏 blob 上误推进）。
+     * 返回实际来源标签。
      */
-    private fun storeBlob(context: Context, key: String, hash: String, blob: ByteArray): String {
+    private fun storeBlob(context: Context, key: String, hash: String, blob: ByteArray): String? {
         // 必须按同一 key 比较基线 hash：不同表可能内容相同，按全局 hash 集合会误判
         // source=base，而 blobFor 按 key 找不到对应基线 blob，导致该表反复失败。
         if (baseManifest()?.optJSONObject("assets")?.optJSONObject(key)?.optString("hash") == hash) {
             return "base"
         }
-        val dir = rawDir(context)
-        if (dir != null) {
-            val target = File(File(dir, "blobs"), hash)
-            if (!target.isFile && !RawStaticDataIo.atomicWrite(target, blob)) {
-                LogFile.warn(LogDomain.HTTP, "raw blob write failed: $key")
-            }
+        val dir = rawDir(context) ?: return null
+        val target = File(File(dir, "blobs"), hash)
+        if (!target.isFile && !RawStaticDataIo.atomicWrite(target, blob)) {
+            LogFile.warn(LogDomain.HTTP, "raw blob write failed: $key")
+            return null
+        }
+        // 回读校验：写入成功但内容损坏（hash 不符）同样视为失败，删除坏文件待重写。
+        val readBack = try {
+            target.readBytes()
+        } catch (t: Throwable) {
+            LogFile.error(LogDomain.HTTP, "raw blob readback failed: $key", t)
+            null
+        }
+        if (readBack == null || RawStaticDataIo.sha256Hex(readBack) != hash) {
+            target.delete()
+            LogFile.warn(LogDomain.HTTP, "raw blob verify failed: $key")
+            return null
         }
         return "variant"
     }
 
     /**
-     * manifest 条目 → blob：先 `blobs/<hash>`，再基线 assets（校验 hash）。
+     * manifest 条目 → blob：先 `blobs/<hash>`（读取后校验 hash，损坏即删除——损坏文件
+     * 不得复用也不得永久占据缓存位），再基线 assets（校验 hash）。
      * baseSuffix 是基线资产的扩展名（表/文本/事件 .bin，地图 .qmap）。
      */
     private fun blobFor(context: Context, key: String, hash: String, baseSuffix: String = ".bin"): ByteArray? {
@@ -689,7 +716,10 @@ object RawStaticData {
             val file = File(File(dir, "blobs"), hash)
             if (file.isFile) {
                 try {
-                    return file.readBytes()
+                    val bytes = file.readBytes()
+                    if (RawStaticDataIo.sha256Hex(bytes) == hash) return bytes
+                    LogFile.warn(LogDomain.HTTP, "raw blob hash mismatch, remove: $key")
+                    file.delete()
                 } catch (t: Throwable) {
                     LogFile.error(LogDomain.HTTP, "raw blob read failed: $key", t)
                 }
@@ -781,6 +811,77 @@ object RawStaticData {
     // manifest（active.json / variants/<variant>.json）
     // -----------------------------------------------------------------
 
+    /**
+     * 只读 active manifest（HTTP prepared-only 路径专用）：绝不创建、绝不落盘
+     * manifest，与 [activeManifest] 的懒建语义相反。变体指纹未算出（帧驱动尚未
+     * VARIANT 完成）或 active.json/variants/<id>.json 缺失、变体不匹配时返回 null，
+     * HTTP 层按未准备（503）处理。只做小文件读取，无变体源整读。
+     */
+    private fun peekActiveManifest(context: Context): JSONObject? {
+        synchronized(lock) {
+            val id = variantId ?: return null
+            active?.let { if (it.optString("variant") == id) return it }
+            val dir = rawDir(context) ?: return null
+            val loaded = readJsonObject(File(dir, "active.json"))
+            if (loaded != null && loaded.optString("variant") == id) {
+                active = loaded
+                return loaded
+            }
+            // active.json 缺失/变体不匹配：只读变体 manifest 文件兜底，不回写 active。
+            val variantFile = File(File(dir, "variants"), "$id.json")
+            if (variantFile.isFile) {
+                val fromVariants = readJsonObject(variantFile)
+                if (fromVariants != null && fromVariants.optString("variant") == id) {
+                    active = fromVariants
+                    return fromVariants
+                }
+            }
+            return null
+        }
+    }
+
+    /** 只读 manifest 的变体 id（peek）；未准备返回 null。eventsJson 缓存键用。 */
+    internal fun peekVariantId(context: Context): String? =
+        peekActiveManifest(context)?.optString("variant")?.takeIf { it.isNotEmpty() }
+
+    /**
+     * 变体指纹源清单：路径 → 是否必需（game/zh/event 必需，en 可缺失按空段参与摘要）。
+     * 帧驱动 VARIANT 阶段每帧最多读取一个源，避免单帧整读 4 个源造成首帧停顿。
+     */
+    internal val VARIANT_SOURCES: List<Pair<String, Boolean>> = listOf(
+        "$GAME_RES/$GAME_DAT" to true,
+        "$GAME_RES/$TEXT_ZH" to true,
+        "$GAME_RES/$TEXT_EN" to false,
+        "$GAME_RES/$EVENT_DATA" to true,
+    )
+
+    /**
+     * 帧驱动分帧变体指纹：读取单个源并按 [RawStaticDataIo.variantSignature] 同款分段
+     * 喂入摘要。必需源缺失返回 false（帧状态机按阶段失败重试/终态处理）；可选源缺失
+     * 按空段参与摘要（与 currentVariantId 语义一致）。
+     */
+    internal fun variantDigestFeed(
+        context: Context,
+        source: Pair<String, Boolean>,
+        digest: java.security.MessageDigest,
+    ): Boolean {
+        val blob = RawStaticDataIo.readAsset(context, source.first)
+        if (blob == null) {
+            if (source.second) {
+                LogFile.warn(LogDomain.HTTP, "raw variant source unavailable: ${source.first}")
+                return false
+            }
+            LogFile.info(LogDomain.HTTP, "raw variant source absent: ${source.first}")
+        }
+        RawStaticDataIo.variantDigestUpdate(digest, blob)
+        return true
+    }
+
+    /** 帧驱动指纹完成后写入进程缓存；HTTP 只读路径经 peek 复用同一 id，不再整读源。 */
+    internal fun storeVariantId(id: String) {
+        synchronized(lock) { variantId = id }
+    }
+
     private fun activeManifest(context: Context): JSONObject? {
         synchronized(lock) {
             active?.let { if (it.optString("variant") == variantId) return it }
@@ -840,11 +941,13 @@ object RawStaticData {
         assets.put(key, entry)
     }
 
-    private fun putAsset(context: Context, key: String, entry: JSONObject) {
-        val manifest = activeManifest(context) ?: return
+    /** manifest 条目内存更新 + 落盘；manifest 不可用（无变体指纹）返回 false，调用方不得视为已登记。 */
+    private fun putAsset(context: Context, key: String, entry: JSONObject): Boolean {
+        val manifest = activeManifest(context) ?: return false
         updateAsset(manifest, key, entry)
-        val dir = rawDir(context) ?: return
+        val dir = rawDir(context) ?: return false
         persistManifest(dir, manifest)
+        return true
     }
 
     private fun persistManifest(dir: File, manifest: JSONObject) {

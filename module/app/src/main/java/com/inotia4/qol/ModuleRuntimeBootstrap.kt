@@ -64,28 +64,43 @@ object ModuleRuntimeBootstrap {
         ExtensionBagUiBridge.initialize(context)
     }
 
-    /** 基础表替换后刷新地图名。 */
+    /** 基础表替换后刷新地图名；依赖表未准备（null）标记 degraded，跳过下发不发布部分数据。 */
     fun refreshMapNames() {
         try {
-            NativeBridge.nativeSaveBackupSetMapNames(StaticData.buildMapNamesJson())
+            val json = StaticData.buildMapNamesJson()
+            if (json == null) {
+                LogFile.warn(LogDomain.HTTP, "derived map_names degraded: MAPINFOBASE not prepared")
+                return
+            }
+            NativeBridge.nativeSaveBackupSetMapNames(json)
         } catch (t: Throwable) {
             LogFile.error(LogDomain.HTTP, "savebackup set map names failed", t)
         }
     }
 
-    /** 基础表替换后刷新物品静态数据。 */
+    /** 基础表替换后刷新物品静态数据；依赖表未准备（null）标记 degraded，跳过下发。 */
     fun refreshItemStatic() {
         try {
-            NativeBridge.nativeSetItemStaticData(StaticData.buildItemStaticData())
+            val data = StaticData.buildItemStaticData()
+            if (data == null) {
+                LogFile.warn(LogDomain.HTTP, "derived item_static degraded: ITEMDATABASE not prepared")
+                return
+            }
+            NativeBridge.nativeSetItemStaticData(data)
         } catch (t: Throwable) {
             LogFile.error(LogDomain.HTTP, "item facts set static data failed", t)
         }
     }
 
-    /** 基础表替换后刷新任务静态数据。 */
+    /** 基础表替换后刷新任务静态数据；QUESTS 不可用（null）标记 degraded，跳过下发。 */
     fun refreshQuestStatic() {
         try {
-            NativeBridge.nativeSetQuestStaticData(StaticData.buildQuestStaticData())
+            val data = StaticData.buildQuestStaticData()
+            if (data == null) {
+                LogFile.warn(LogDomain.HTTP, "derived quest_static degraded: QUESTS unavailable")
+                return
+            }
+            NativeBridge.nativeSetQuestStaticData(data)
         } catch (t: Throwable) {
             LogFile.error(LogDomain.HTTP, "quest set static data failed", t)
         }

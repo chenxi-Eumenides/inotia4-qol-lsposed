@@ -23,6 +23,8 @@ bool ready();
 
 bool map_info(int32_t id, int32_t* w, int32_t* h);
 bool map_tiles(int32_t id, uint8_t* out, uint32_t capacity, uint32_t* size);
+// 契约固定 4096 字节；容量不足/空 out（size 探测）由 plugin 层归类 Blocked 并写回
+// 所需 size，调用方扩容后可重试。
 // 找到地图时总是写 *count = 实际出口数（含容量不足返回 false 的情况）；
 // 未找到时不写 *count，调用方据此区分「未找到」与「命中但容量不足」。
 bool map_exits(int32_t id, contracts::QolStaticMapExit* out, uint32_t capacity,

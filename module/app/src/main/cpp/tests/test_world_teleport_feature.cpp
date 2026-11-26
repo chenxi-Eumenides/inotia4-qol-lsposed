@@ -329,19 +329,55 @@ int main() {
     const auto& descriptor = qol::features::world_teleport::plugin_descriptor();
 
     // rules::pick_landing：全通中点、X+ 优先、全阻挡失败。
+    // 阻挡位与 QMAP 编码一致：bit6 (0x40)（MapParser (byte1>>4)|0x40）。
     {
         uint8_t tiles[qol::contracts::kStaticMapTileSize]{};
         int land_x = -1;
         int land_y = -1;
         assert(world_teleport::pick_landing(tiles, 64, 64, &land_x, &land_y));
         assert(land_x == 32 && land_y == 32);
-        tiles[32 * kStaticTileDim + 32] = 0x08;
+        tiles[32 * kStaticTileDim + 32] = 0x40;
         assert(world_teleport::pick_landing(tiles, 64, 64, &land_x, &land_y));
         assert(land_x == 33 && land_y == 32);
-        std::memset(tiles, 0x08, sizeof(tiles));
+        std::memset(tiles, 0x40, sizeof(tiles));
         assert(!world_teleport::pick_landing(tiles, 64, 64, &land_x, &land_y));
         assert(!world_teleport::pick_landing(nullptr, 64, 64, &land_x, &land_y));
         assert(!world_teleport::pick_landing(tiles, 0, 64, &land_x, &land_y));
+        // 其余位（如 bit3 0x08）不构成阻挡：MapParser 编码的行来源字节可含低位信息。
+        std::memset(tiles, 0x08, sizeof(tiles));
+        assert(world_teleport::pick_landing(tiles, 64, 64, &land_x, &land_y));
+        assert(land_x == 32 && land_y == 32);
+    }
+
+    // 跨层对齐：MapParser QMAP1 编码 → static.data root 布局 → pick_landing。
+    // 按 MapParser.encodeQmap/decodeQmap 契约构造 qmap 容器（magic 5 + u8 w + u8 h +
+    // u16 LE blocking + 4096 矩阵 + u16 LE exit_count + exits），阻挡格矩阵字节置
+    // bit6 (0x40)，解出矩阵喂给 pick_landing，验证真实 QMAP 阻挡格被识别。
+    {
+        std::string qmap = "QMAP1";
+        qmap.push_back(static_cast<char>(64));
+        qmap.push_back(static_cast<char>(64));
+        qmap.push_back('\x01');  // blocking count u16 LE = 1（中心阻挡）
+        qmap.push_back('\0');
+        std::string matrix(static_cast<size_t>(kStaticTileDim * kStaticTileDim), '\0');
+        // MapParser 阻挡编码：matrix[y*64+x] = (byte1>>4) | 0x40。
+        matrix[32 * kStaticTileDim + 32] = '\x40';
+        qmap += matrix;
+        qmap.push_back('\0');  // exit_count = 0
+        qmap.push_back('\0');
+        assert(qmap.size() == 9 + 4096 + 2);
+        const uint8_t* decoded_tiles =
+            reinterpret_cast<const uint8_t*>(qmap.data()) + 9;
+        int land_x = -1;
+        int land_y = -1;
+        assert(world_teleport::pick_landing(decoded_tiles, 64, 64, &land_x, &land_y));
+        assert(land_x == 33 && land_y == 32);
+        // 通行格（含 bit3 残留）不误判阻挡。
+        matrix[32 * kStaticTileDim + 32] = '\x0a';  // (byte1>>4)=0x0a 无 bit6
+        const uint8_t* passable_tiles =
+            reinterpret_cast<const uint8_t*>(matrix.data());
+        assert(world_teleport::pick_landing(passable_tiles, 64, 64, &land_x, &land_y));
+        assert(land_x == 32 && land_y == 32);
     }
 
     assert(descriptor.install(context) == 0);
@@ -471,9 +507,9 @@ int main() {
     assert(g_last_map_y == 32);
     assert((g_last_map_direction & 0x8000) == 0);
 
-    // 未知变体 + 中点阻挡 → X+ 方向最近可站立格 (33,32)。
+    // 未知变体 + 中点阻挡（QMAP bit6 编码）→ X+ 方向最近可站立格 (33,32)。
     reset_observations();
-    g_static_tiles[32 * kStaticTileDim + 32] = 0x08;
+    g_static_tiles[32 * kStaticTileDim + 32] = 0x40;
     g_series = 0;  // Unknown
     g_current_map_id = 5;
     g_record_count = 20;

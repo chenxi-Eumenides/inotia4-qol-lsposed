@@ -7,6 +7,8 @@
 #include "plugins/core.data/static_raw.h"
 
 #include <sys/stat.h>
+#include <dirent.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -86,6 +88,28 @@ bool make_dir(const std::string& path) {
         }
     }
     return true;
+}
+
+// 递归删除：只用于清理本次 mkdtemp 创建的测试目录。
+void remove_tree(const std::string& path) {
+    DIR* dir = ::opendir(path.c_str());
+    if (dir != nullptr) {
+        while (dirent* entry = ::readdir(dir)) {
+            const std::string name = entry->d_name;
+            if (name == "." || name == "..") continue;
+            remove_tree(path + "/" + name);
+        }
+        ::closedir(dir);
+    }
+    if (::unlink(path.c_str()) != 0) ::rmdir(path.c_str());
+}
+
+// 测试根目录：mkdtemp 每次运行唯一，结束时只删除本次创建内容（不碰固定共享路径）。
+std::string make_unique_base() {
+    std::string tmpl = "/tmp/qol-core-data-tests-XXXXXX";
+    char* dir = ::mkdtemp(tmpl.data());
+    if (dir == nullptr) return std::string();
+    return std::string(dir);
 }
 
 // MAPINFOBASE 合成：2 条记录，record_size=4（u16 文本 id + 2 字节填充）。
@@ -182,7 +206,9 @@ void test_not_ready(const qol::contracts::PluginDescriptor& descriptor) {
 
     CHECK(api->map_name(0, name, sizeof(name), nullptr).code == kQolErrInvalidArgument);
     CHECK(api->map_info(0, nullptr).code == kQolErrInvalidArgument);
-    CHECK(api->map_tiles(0, tiles, 100, &size).code == kQolErrInvalidArgument);
+    // tiles 容量不足：Blocked 可重试，写回所需 size。
+    CHECK(api->map_tiles(0, tiles, 100, &size).code == kQolErrBlocked);
+    CHECK(size == qol::contracts::kStaticMapTileSize);
     CHECK(api->map_tiles(0, nullptr, sizeof(tiles), &size).code == kQolErrInvalidArgument);
     CHECK(api->map_tiles(0, tiles, sizeof(tiles), nullptr).code == kQolErrInvalidArgument);
     CHECK(api->map_exits(0, exits, 2, nullptr).code == kQolErrInvalidArgument);
@@ -235,14 +261,30 @@ void test_raw_reads(const std::string& root, const qol::contracts::PluginDescrip
     CHECK(api->map_exits(3, exits, 1, &exit_count).code == kQolErrBlocked);
     CHECK(exit_count == 2);
     CHECK(api->map_exits(4, exits, 2, &exit_count).code == kQolErrNotFound);
+
+    // map_name 空 out 探测：Blocked 且写回所需 size，扩容后同 id 重试成功。
+    name_size = 0;
+    CHECK(api->map_name(0, nullptr, 0, &name_size).code == kQolErrBlocked);
+    CHECK(name_size == std::strlen(kExpectedMap0Name));
+    char retry_name[64]{};
+    name_size = 0;
+    CHECK(qol::contracts::succeeded(api->map_name(0, retry_name, sizeof(retry_name), &name_size)));
+    CHECK(name_size == std::strlen(kExpectedMap0Name));
+    CHECK(std::string(retry_name, name_size) == kExpectedMap0Name);
 }
 
 }  // namespace
 
 int main() {
-    const std::string root = "/tmp/core_data_plugin_tests/root";
+    const std::string base = make_unique_base();
+    if (base.empty()) {
+        std::printf("FAIL mkdtemp\n");
+        return 1;
+    }
+    const std::string root = base + "/root";
     if (!make_dir(root + "/tables") || !make_dir(root + "/text") || !make_dir(root + "/maps")) {
         std::printf("FAIL make_root %s\n", root.c_str());
+        remove_tree(base);
         return 1;
     }
     const auto sdk = make_sdk();
@@ -258,6 +300,8 @@ int main() {
     descriptor.fill_status(status);
     CHECK(!status.enabled);
     raw::set_root("");
+    // 只清理本次 mkdtemp 创建的目录树；不触碰任何固定共享路径。
+    remove_tree(base);
 
     std::printf("core_data_plugin: pass=%d fail=%d\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

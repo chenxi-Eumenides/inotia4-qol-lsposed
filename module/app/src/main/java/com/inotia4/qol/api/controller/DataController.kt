@@ -43,7 +43,14 @@ class DataController {
     fun mapDetail(@PathVariable("map_id") mapId: Int): String {
         val context = StaticData.context() ?: throw notReady()
         return RawStaticData.mapDetailJson(context, mapId)
-            ?: throw if (RawStaticData.mapInfoTable(context) != null) notFound() else notReady()
+            ?: throw when {
+                // MAPINFOBASE 未准备：503（准备完成前无法判定 id 是否未知）。
+                RawStaticData.mapInfoTable(context) == null -> notReady()
+                // MAPINFOBASE 依赖 zh 文本注入（TEXT_ID_FIELDS[0]）；表已就绪而文本
+                // 未就绪同样是未准备（503），不得误报 404。
+                RawStaticData.zhTextInfo(context) == null -> notReady()
+                else -> notFound()
+            }
     }
 
     @GetMapping("/api/world/maps/{map_id}/tiles")

@@ -63,7 +63,8 @@ fun RawStaticData.textJson(context: Context, lang: String): String? {
  * 缓存），其余线程等待后直接取缓存。
  */
 fun RawStaticData.eventsJson(context: Context): String? {
-    val variant = currentVariantId(context) ?: return null
+    // 缓存键取只读 manifest 变体 id（peek）：不触发变体源整读、不创建/落盘 manifest。
+    val variant = peekVariantId(context) ?: return null
     synchronized(eventsBuildLock) {
         eventsCacheJson?.let { if (eventsCacheKey == variant) return it }
         val game = decodedGameCached(context) ?: return null

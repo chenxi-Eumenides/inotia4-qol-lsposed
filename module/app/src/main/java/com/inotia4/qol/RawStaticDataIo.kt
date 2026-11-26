@@ -35,23 +35,33 @@ internal object RawStaticDataIo {
 
     /** 多 blob 的变体身份摘要：每段带 1 字节存在标志 + 4 字节长度前缀，避免拼接歧义。 */
     fun variantSignature(vararg blobs: ByteArray?): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        for (blob in blobs) {
-            if (blob == null) {
-                digest.update(0.toByte())
-            } else {
-                digest.update(1.toByte())
-                digest.update(byteArrayOf(
-                    (blob.size ushr 24).toByte(),
-                    (blob.size ushr 16).toByte(),
-                    (blob.size ushr 8).toByte(),
-                    blob.size.toByte(),
-                ))
-                digest.update(blob)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        val digest = variantDigestInit()
+        for (blob in blobs) variantDigestUpdate(digest, blob)
+        return variantDigestHex(digest)
     }
+
+    /** 变体指纹流式摘要（与 [variantSignature] 分段格式逐字节一致）：帧驱动分帧喂入用。 */
+    fun variantDigestInit(): MessageDigest = MessageDigest.getInstance("SHA-256")
+
+    fun variantDigestUpdate(digest: MessageDigest, blob: ByteArray?) {
+        if (blob == null) {
+            digest.update(byteArrayOf(0))
+            return
+        }
+        digest.update(
+            byteArrayOf(
+                1,
+                (blob.size ushr 24).toByte(),
+                (blob.size ushr 16).toByte(),
+                (blob.size ushr 8).toByte(),
+                blob.size.toByte(),
+            ),
+        )
+        digest.update(blob)
+    }
+
+    fun variantDigestHex(digest: MessageDigest): String =
+        digest.digest().joinToString("") { "%02x".format(it) }
 
     /** 临时文件 + rename 原子写；目标已存在时覆盖。 */
     fun atomicWrite(file: File, bytes: ByteArray): Boolean {
@@ -125,7 +135,9 @@ internal object RawStaticDataIo {
         if (tableBlob.size < 6) return null
         val recordCount = readU32(tableBlob, 0)
         val recordSize = readU16(tableBlob, 4)
-        if (recordCount == 0 || recordSize == 0) return null
+        // u32 count 超过 Int.MAX（按 Int 读取符号位为 1 即负值）或 count/size 为 0
+        // 视为畸形表，拒绝解析；避免负数条目混入按 record 的遍历。
+        if (recordCount <= 0 || recordSize == 0) return null
         val body = tableBlob.copyOfRange(6, tableBlob.size)
         val actual = minOf(recordCount, body.size / recordSize)
         return Triple(actual, recordSize, body)

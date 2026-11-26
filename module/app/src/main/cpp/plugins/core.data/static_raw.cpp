@@ -164,7 +164,8 @@ bool map_info(int32_t id, int32_t* w, int32_t* h) {
 }
 
 bool map_tiles(int32_t id, uint8_t* out, uint32_t capacity, uint32_t* size) {
-    // 契约固定 4096 字节：容量不足时调用方（plugin 层）已先行归类为参数错误。
+    // 契约固定 4096 字节：容量不足/空 out 由 plugin 层归类 Blocked 并写回所需 size，
+    // 本层只保证不越界写。
     if (out == nullptr || size == nullptr || capacity < contracts::kStaticMapTileSize)
         return false;
     std::lock_guard<std::mutex> lock(g_mutex);
