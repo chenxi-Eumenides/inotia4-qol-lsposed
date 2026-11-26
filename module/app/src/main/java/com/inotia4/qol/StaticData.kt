@@ -42,7 +42,6 @@ object StaticData {
         mercNames = null
         quests = null
         mapNames = null
-        mapExitsRoot = null
     }
 
     fun read(path: String): String? {
@@ -53,14 +52,11 @@ object StaticData {
             if (cache.size < 64) cache[path] = it
             return it
         }
-        // 批量投影（maps）：帧任务产物，缺失时触发排队并返回 null。
-        DynamicStaticData.read(ctx, path)?.let {
-            if (cache.size < 64) cache[path] = it
-            return it
-        }
         // 内置资产回退仅保留 tables/QUESTS.json（派生任务富化数据，raw 无对应切表）。
         // tables/MAPINFOBASE.json 回退已删除（Phase 1）：raw 未准备时读取方拿 null，
         // HTTP 端点返回明确的 not-ready 错误，不再拿内置旧数据冒充当前变体。
+        // maps 全局投影（maps/tiles.json、maps/exits.json）已删除（Phase 2B）：单图由
+        // RawStaticData.mapJson/mapExitsJson 直读，无运行时读取方。
         if (path != "tables/QUESTS.json") return null
         val content = try {
             ctx.assets.open("static-fallback/$path").bufferedReader().use { it.readText() }
@@ -407,9 +403,6 @@ object StaticData {
         return sb.toString()
     }
 
-    /** 把静态地图出口表下发 native，供 world_facts 的主线程快照按 mapId 取用。 */
-    fun buildMapExitsJson(): String = exitsRootOrNull()?.toString() ?: "{}"
-
     /**
      * 物品域静态名称表（启动期下发 core.item owner）：
      * 行式 `N|T|P|C|O|E|S\t<id>\t<已转义文本>`；文本用 [JSONObject.quote] 转义（与 native 侧迁移前的
@@ -621,28 +614,6 @@ object StaticData {
             map
         } catch (e: Exception) {
             emptyMap()
-        }
-    }
-
-    @Volatile
-    private var mapExitsRoot: JSONObject? = null
-
-    /** 地图出口（静态数据 maps/exits.json）：按 mapId 取 exits 数组，每项 {x, y 瓦片坐标, targetMapId, targetX, targetY} */
-    fun mapExits(mapId: Int): JSONArray? =
-        exitsRootOrNull()?.optJSONObject("m$mapId")?.optJSONArray("exits")
-
-    private fun exitsRootOrNull(): JSONObject? {
-        mapExitsRoot?.let { return it }
-        return synchronized(this) {
-            if (mapExitsRoot == null) {
-                mapExitsRoot = try {
-                    val s = read("maps/exits.json")
-                    if (s != null) JSONObject(s) else null
-                } catch (e: Exception) {
-                    null
-                }
-            }
-            mapExitsRoot
         }
     }
 }

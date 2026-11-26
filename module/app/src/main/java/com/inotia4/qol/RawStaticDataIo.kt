@@ -8,7 +8,7 @@ import java.security.MessageDigest
  * raw 静态数据共用的字节与资产 IO 工具；无业务状态。
  *
  * 资产读取兼容 LSPatch 集成包：宿主 `AssetManager` 失败时改读宿主 APK zip 条目，
- * 再退化到 `assets/lspatch/origin.apk` 嵌套包（自 DynamicStaticData 迁移）。
+ * 再退化到 `assets/lspatch/origin.apk` 嵌套包。
  */
 internal object RawStaticDataIo {
     private val hexDigits = "0123456789abcdef".toCharArray()
@@ -104,19 +104,20 @@ internal object RawStaticDataIo {
         return out
     }
 
-    /** excel 容器 blob：u16 表数 + (count+1)*u24 偏移；返回每张表的原始片段。 */
-    fun parseExcelTables(blob: ByteArray): Array<ByteArray> {
-        require(blob.size >= 5) { "excel blob too small" }
+    /**
+     * excel 容器按表序切出单张表（只复制该表区间，不做全量切表）；序号越界或容器
+     * 畸形返回 null。表切片唯一调用方是帧准备（每帧逐表推进）；events 投影在
+     * EventParser 内有自己的单表读取。
+     */
+    fun excelTableSlice(blob: ByteArray, index: Int): ByteArray? {
+        if (blob.size < 5 || index < 0) return null
         val tableCount = readU16(blob, 0)
         val headerSize = 2 + (tableCount + 1) * 3
-        require(headerSize <= blob.size) { "excel header overflow" }
-        val offsets = IntArray(tableCount + 1) { readU24(blob, 2 + it * 3) }
-        require(offsets[0] == 0) { "excel offsets not zero-based" }
-        return Array(tableCount) { index ->
-            val from = headerSize + offsets[index]
-            val to = headerSize + offsets[index + 1]
-            blob.copyOfRange(from.coerceIn(0, blob.size), to.coerceIn(from, blob.size))
-        }
+        if (headerSize > blob.size || index >= tableCount) return null
+        val from = headerSize + readU24(blob, 2 + index * 3)
+        val to = headerSize + readU24(blob, 2 + (index + 1) * 3)
+        if (from < 0 || to < from || to > blob.size) return null
+        return blob.copyOfRange(from, to)
     }
 
     /** 单张表 blob：u32 count + u16 size + body；返回 (截断后条数, recordSize, body)。 */

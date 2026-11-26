@@ -769,7 +769,7 @@ UI 状态查询不再返回 `DialogContent` 对象；统一从 `GET /api/ui/stat
 
 `GET /api/world/map/exits`
 
-**用途**：获取当前地图全部出口区域（**静态数据源**：`maps/exits.json`，含瓦片坐标与目标地图 id；替代原 native 瓦片矩阵扫描）。
+**用途**：获取当前地图全部出口区域（**静态数据源**：raw qmap 出口表，经 native static_raw 读取；含瓦片坐标与目标地图 id，替代原 native 瓦片矩阵扫描）。
 
 **返回格式**：`{ "exits": [ { "x": 24, "y": 19, "targetMapId": 30, "targetX": 2, "targetY": 10 }, ... ] }`
 
@@ -890,9 +890,12 @@ UI 状态查询不再返回 `DialogContent` 对象；统一从 `GET /api/ui/stat
 
 ### 3.3 静态地图 maps
 
-> 静态数据查询域：地图信息与静态瓦片矩阵（assets maps/tiles.json，416 图）。**瓦片数据只从静态数据获取，不再从运行时内存读取**；原运行时端点 `/api/world/map/tile`（单格瓦片）与 `/api/world/map/tiles`（矩阵）已移除。
+> 静态数据查询域：地图信息与静态瓦片矩阵（416 图）。**瓦片数据只从静态数据获取，不再从运行时内存读取**；原运行时端点 `/api/world/map/tile`（单格瓦片）与 `/api/world/map/tiles`（矩阵）已移除。
 >
-> 本节四条静态地图路由 owner 为 `core.data`。启动时 Kotlin 从模块 assets 按文件分批传入原始字节；解析、缓存、查表及响应由 native owner 完成。路径、方法和响应保持不变。
+> Phase 2B 起本节四条路由由 Kotlin 从已准备 raw（qmap/MAPINFOBASE）直接生成响应：
+> 帧准备未完成返回 503 `static data not ready`；未知 map id 返回 404（旧全局
+> `maps/tiles.json`/`maps/exits.json` 不再生成）。路径、方法和响应 schema 不变；
+> native `static.data` 消费方（world_teleport 等）经 static_raw root 读取同一 raw。
 
 #### 地图列表
 
@@ -919,7 +922,7 @@ UI 状态查询不再返回 `DialogContent` 对象；统一从 `GET /api/ui/stat
 
 `GET /api/world/maps/{map_id}/tiles`
 
-**用途**：获取指定地图完整瓦片矩阵（寻路/切图判定用），数据源为静态 assets（maps/tiles.json）。
+**用途**：获取指定地图完整瓦片矩阵（寻路/切图判定用），数据源为已准备 raw qmap。
 
 **返回格式**：
 ```json
@@ -933,13 +936,13 @@ UI 状态查询不再返回 `DialogContent` 对象；统一从 `GET /api/ui/stat
   - **bit7 (0x80)**：出口（切图区域）
   - 其余 bit：瓦片类型（`byte1 >> 4`）
 - `width`/`height` 为该地图实际有效尺寸（有效区域外的瓦片值为 0）
-- 瓦片数据只从静态数据获取，缺失时返回 `{"error":"no tiles"}`；由原 `/api/world/map/tiles` 移入本端点（v0.5.24 起由 base64 改为双层数组）
+- 瓦片数据只从静态数据获取，地图未知时 404、raw 未准备时 503（Phase 2B 起不再返回 `{"error":"no tiles"}`）；由原 `/api/world/map/tiles` 移入本端点（v0.5.24 起由 base64 改为双层数组）
 
 #### 地图出口
 
 `GET /api/world/maps/{map_id}/exits`
 
-**用途**：获取指定地图全部出口区域（**静态数据源**：`maps/exits.json`，387 图/3077 出口，与 tiles.json 同源生成）。
+**用途**：获取指定地图全部出口区域（**静态数据源**：raw qmap 出口表；旧全局 exits.json 的 387 图/3077 出口与其同源）。
 
 **返回格式**：
 ```json
@@ -1592,7 +1595,7 @@ UI 状态查询不再返回 `DialogContent` 对象；统一从 `GET /api/ui/stat
 
 > 静态知识库：游戏静态表 + 多语言文本（text）+ 剧情事件（story-events）统一作为 table 查询。
 >
-> v0.8 起静态数据改为 raw 基线与按需投影：HTTP 读取端点（单表、text、maps/list、maps/{id}、tiles、exits、story-events）在 HTTP 线程只登记票据并立即返回 `{"ok":true,"ticket":N}`；生成、native 注入和结果回取由游戏主线程帧任务执行，客户端通过 `GET /api/system/tickets/{id}` 的 `result` 取得原响应 JSON。`GET /api/system/tables` 列表仍同步返回。票据指向的静态数据不按 16 KiB 截断。
+> v0.8 起静态数据改为 raw 基线与按需投影。Phase 2B 起全部静态数据读端点（单表、text、maps/list、maps/{id}、tiles、exits、story-events）在 HTTP 线程从已准备 raw 直接生成响应并同步返回：不再登记票据，不再生成/读取全局 `maps/tiles.json`、`maps/exits.json`。raw 帧准备未完成时返回 503 `static data not ready`；未知表/语言/地图返回 404。`GET /api/system/tickets/{id}` 只服务 native 命令票据。
 
 #### 静态表列表
 

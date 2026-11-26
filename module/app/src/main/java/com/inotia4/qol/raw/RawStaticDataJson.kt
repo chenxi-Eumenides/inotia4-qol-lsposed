@@ -31,7 +31,10 @@ fun RawStaticData.readJson(context: Context, path: String): String? = when {
     else -> null
 }
 
-/** 单表 JSON：从已准备的表 raw + zh 文本直接生成；raw 未准备返回 null。 */
+/** 单表 JSON：从已准备的表 raw + zh 文本直接生成；raw 未准备返回 null。
+ * text_<offset> 注入按 [RawStaticData.TEXT_ID_FIELDS] 已核实映射（10 张基础表）；
+ * 其余扩表只输出 hex/u16 原始字段（离线导出另有 6 张表带 text 注入，偏移未核实，
+ * 补全映射属后续工作，不猜测注入位）。 */
 fun RawStaticData.tableJson(context: Context, nameArg: String): String? {
     val name = nameArg.uppercase()
     val table = preparedTable(context, name) ?: return null
@@ -55,72 +58,83 @@ fun RawStaticData.textJson(context: Context, lang: String): String? {
  * story-events JSON：用已准备的 game 容器/eventdata/zh 文本直接生成
  * `reverse/events.json` 的 payload。只作为 HTTP 输出：不写全局文件、不注入 native、
  * 不走帧任务。同变体结果在内存缓存复用（重建 6MB 字符串成本高）。
+ *
+ * single-flight：构建约数百 ms 且结果 6MB，并发首请求只在锁内构建一次（double-check
+ * 缓存），其余线程等待后直接取缓存。
  */
 fun RawStaticData.eventsJson(context: Context): String? {
     val variant = currentVariantId(context) ?: return null
-    eventsCacheJson?.let { if (eventsCacheKey == variant) return it }
-    val game = decodedGameCached(context) ?: return null
-    val event = preparedEventData(context)?.blob ?: return null
-    val text = preparedTextBlob(context, "zh-Hans") ?: return null
-    val records = try {
-        RawStaticDataIo.parseMemoryText(text.blob)
-    } catch (t: Throwable) {
-        LogFile.error(LogDomain.HTTP, "raw memorytext parse failed: zh-Hans", t)
-        return null
+    synchronized(eventsBuildLock) {
+        eventsCacheJson?.let { if (eventsCacheKey == variant) return it }
+        val game = decodedGameCached(context) ?: return null
+        val event = preparedEventData(context)?.blob ?: return null
+        val text = preparedTextBlob(context, "zh-Hans") ?: return null
+        val records = try {
+            RawStaticDataIo.parseMemoryText(text.blob)
+        } catch (t: Throwable) {
+            LogFile.error(LogDomain.HTTP, "raw memorytext parse failed: zh-Hans", t)
+            return null
+        }
+        val payload = try {
+            EventParser.build(game, event, records)
+        } catch (t: Throwable) {
+            LogFile.error(LogDomain.HTTP, "events projection build failed", t)
+            return null
+        }
+        eventsCacheKey = variant
+        eventsCacheJson = payload
+        return payload
     }
-    val payload = try {
-        EventParser.build(game, event, records)
-    } catch (t: Throwable) {
-        LogFile.error(LogDomain.HTTP, "events projection build failed", t)
-        return null
-    }
-    eventsCacheKey = variant
-    eventsCacheJson = payload
-    return payload
 }
 
 /** 与既有 `static-data/tables/<NAME>.json` schema 完全一致。 */
-private fun generateTableJson(name: String, table: RawStaticData.RawTable, text: List<String>?): String {
-    val offsets = RawStaticData.TEXT_ID_FIELDS[name] ?: intArrayOf()
-    // body 是去掉 6 字节表头（u32 count + u16 size）的记录区；记录偏移基于 body。
-    val body = table.body
-    val recordSize = table.recordSize
-    val sb = StringBuilder(table.recordCount * 48 + 128)
+private fun generateTableJson(name: String, table: RawStaticData.RawTable, text: List<String>?): String {    val sb = StringBuilder(table.recordCount * 48 + 128)
     sb.append("{\"table\":")
     RawStaticDataIo.appendQuoted(sb, name)
     sb.append(",\"index\":").append(table.index)
     sb.append(",\"record_count\":").append(table.recordCount)
-    sb.append(",\"record_size\":").append(recordSize)
+    sb.append(",\"record_size\":").append(table.recordSize)
     sb.append(",\"records\":[")
     for (record in 0 until table.recordCount) {
         if (record > 0) sb.append(',')
-        val start = record * recordSize
-        val end = start + recordSize
-        sb.append("{\"hex\":\"")
-        sb.append(RawStaticDataIo.toHex(body, start, end))
-        sb.append("\",\"u16\":[")
-        var p = start
-        var first = true
-        while (p + 1 < end) {
-            if (!first) sb.append(',')
-            first = false
-            sb.append(RawStaticDataIo.readU16(body, p))
-            p += 2
-        }
-        sb.append(']')
-        for (field in offsets) {
-            val pos = start + field
-            if (pos + 1 >= end) continue
-            val textId = RawStaticDataIo.readU16(body, pos)
-            if (text != null && textId in text.indices && text[textId].isNotEmpty()) {
-                sb.append(",\"text_").append(field).append("\":")
-                RawStaticDataIo.appendQuoted(sb, text[textId])
-            }
-        }
-        sb.append('}')
+        appendRecordJson(sb, table, record, text)
     }
     sb.append("]}")
     return sb.toString()
+}
+
+/**
+ * 单条记录 JSON（`{"hex":"..","u16":[..],"text_<offset>"..}`）。
+ * 表 JSON 与 map detail 的 raw 字段共用，保证与旧 catalog JSON 记录逐字段一致：
+ * u16 按记录内 u16 对平铺；text_<offset> 只在文本命中且非空时注入。
+ */
+internal fun appendRecordJson(sb: StringBuilder, table: RawStaticData.RawTable, record: Int, text: List<String>?) {
+    // body 是去掉 6 字节表头（u32 count + u16 size）的记录区；记录偏移基于 body。
+    val body = table.body
+    val start = record * table.recordSize
+    val end = start + table.recordSize
+    sb.append("{\"hex\":\"")
+    sb.append(RawStaticDataIo.toHex(body, start, end))
+    sb.append("\",\"u16\":[")
+    var p = start
+    var first = true
+    while (p + 1 < end) {
+        if (!first) sb.append(',')
+        first = false
+        sb.append(RawStaticDataIo.readU16(body, p))
+        p += 2
+    }
+    sb.append(']')
+    for (field in RawStaticData.TEXT_ID_FIELDS[table.name] ?: intArrayOf()) {
+        val pos = start + field
+        if (pos + 1 >= end) continue
+        val textId = RawStaticDataIo.readU16(body, pos)
+        if (text != null && textId in text.indices && text[textId].isNotEmpty()) {
+            sb.append(",\"text_").append(field).append("\":")
+            RawStaticDataIo.appendQuoted(sb, text[textId])
+        }
+    }
+    sb.append('}')
 }
 
 /** 与既有 `static-data/text/<lang>.json` schema 一致：字符串数组。 */

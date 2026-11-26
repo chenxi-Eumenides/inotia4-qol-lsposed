@@ -12,33 +12,44 @@ import java.io.File
  * - 基线：模块 assets `static-raw/base/`（manifest.json，tables/text 的 .bin 与 maps 的 .qmap）。
  * - 运行时：`QolPaths.root()/static-data/raw/`：active.json、variants/<variant>.json、
  *   blobs/<sha256>（变体独有 blob）、decoded/<source-sha>（解码源缓存）、
- *   .schema（迁移标记）。不再有 json/ JSON 投影缓存。
+ *   native/（Phase 2B：materialize 给 native static_raw 的 root，见 RawStaticDataFrames）。
  *
  * 语义：
  * - 变体身份 = sha256(game.dat + memorytext_zhhans + memorytext_en + eventdata 源)，不解码。
  * - 资源按内容 hash 复用：命中基线 hash 时 source=base 不复制；否则写 blobs/<hash>。
- * - 表/文本/eventdata 的解码与切表只在游戏帧内执行（RawStaticDataFrames）；
+ * - 表/文本/eventdata/地图的解码与切表只在游戏帧内执行（RawStaticDataFrames）；
  *   启动后台与 HTTP 线程不做游戏 LZMA 解码。
- * - tableJson/textJson/eventsJson 只从已准备的 raw 产物生成 JSON，调用线程直接返回，
- *   不落盘缓存、不注入 native core.data；未准备时返回 null（HTTP 层转 503）。
+ * - tableJson/textJson/eventsJson/mapJson 等只从已准备的 raw 产物生成 JSON，调用线程
+ *   直接返回，不落盘缓存、不注入 native core.data；未准备时返回 null（HTTP 层转 503）。
  * - raw 失败时返回 null 并记 warn。内置 `assets/static-fallback` 仅保留
  *   tables/QUESTS.json（派生任务数据，raw 无对应切表）；其余路径 raw 失败即 null。
- * - start() 做一次性升级迁移（.schema 标记）：清掉旧整表 JSON 派生缓存
- *   （maps、reverse、tables、text、.ready* 标记、raw/json 投影缓存），
- *   防止旧缓存冒充 raw 产物。
  */
 object RawStaticData {
     private const val BASE = "static-raw/base"
     private const val RAW_DIR = "static-data/raw"
-    private const val GAME_RES = "common/game_res"
+
+    /** 游戏 assets 内地图/容器资源目录（RawStaticDataFrames MAPS 阶段列表地图 id 用）。 */
+    internal const val GAME_RES = "common/game_res"
     private const val GAME_DAT = "game.dat.jpg"
     private const val TEXT_ZH = "memorytext_zhhans.dat.jpg"
     private const val TEXT_EN = "memorytext_en.dat.jpg"
     private const val EVENT_DATA = "eventdata.dat.jpg"
     private const val DECODE_RETRY_MS = 5_000L
 
-    /** 表名 → excel 容器内切表序号。 */
-    val TABLE_INDEX: Map<String, Int> = linkedMapOf(
+    /**
+     * 表名 → excel 容器内切表序号：基线 manifest 的全部 tables/ 条目（100 张），
+     * 首次访问时懒加载。基线 manifest 缺失（纯运行时路径）时回退旧 catalog 30 张
+     * 硬编码（[FALLBACK_TABLE_INDEX]），保证 HTTP catalog/帧准备仍有可服务集合。
+     */
+    internal val TABLE_INDEX: Map<String, Int>
+        get() = synchronized(lock) {
+            tableIndexCache ?: loadTableIndex().also { tableIndexCache = it }
+        }
+
+    @Volatile private var tableIndexCache: Map<String, Int>? = null
+
+    /** 基线 manifest 缺失时的回退表集合（旧 catalog 30 张）。 */
+    private val FALLBACK_TABLE_INDEX: Map<String, Int> = linkedMapOf(
         "CHARCLASSBASE" to 0, "ATTRINITBASE" to 4, "MAXLEVELBASE" to 82,
         "ITEMDATABASE" to 13, "ITEMCLASSBASE" to 14, "ITEMSTATICBASE" to 20,
         "ITEMDESCBASE" to 88, "ITEMRARITYGRADEBASE" to 17, "ITEMGRADEBASE" to 18,
@@ -50,6 +61,22 @@ object RawStaticData {
         "QUESTINFOBASE" to 65, "QUESTGROUPBASE" to 64, "QUESTREWARDBASE" to 70,
         "NPCINFOBASE" to 51, "NPCDESCBASE" to 53, "ITEMOPTINFOBASE" to 23,
     )
+
+    /** 从基线 manifest 读表集合（表名按 manifest 键序，即离线生成序）。 */
+    private fun loadTableIndex(): Map<String, Int> {
+        val ctx = appContext ?: return FALLBACK_TABLE_INDEX
+        val assets = baseManifest()?.optJSONObject("assets") ?: return FALLBACK_TABLE_INDEX
+        val out = LinkedHashMap<String, Int>()
+        for (key in assets.keys()) {
+            if (!key.startsWith("tables/")) continue
+            val entry = assets.optJSONObject(key) ?: continue
+            val name = key.removePrefix("tables/")
+            val index = entry.optInt("table_index", -1)
+            if (name.isNotEmpty() && index >= 0) out[name] = index
+        }
+        if (out.isEmpty()) return FALLBACK_TABLE_INDEX
+        return out
+    }
 
     /** 表名 → 注入 text_<offset> 的记录内 u16 偏移。 */
     internal val TEXT_ID_FIELDS = mapOf(
@@ -65,27 +92,16 @@ object RawStaticData {
         "ITEMDESCBASE" to intArrayOf(2),
     )
 
-    /** QUESTS 无 raw 切表（离线富化 JSON，assets 保留）；catalog 列表按旧顺序插在 QUESTREWARDBASE 之后。 */
-    private const val CATALOG_EXTRA_TABLE = "QUESTS"
-
-    /** catalog 表列表：30 张 raw 表（TABLE_INDEX 顺序）+ QUESTS，与旧 static-data/manifest.json 的 31 项顺序一致。 */
-    internal val CATALOG_TABLES: List<String> = buildList {
-        for (name in TABLE_INDEX.keys) {
-            add(name)
-            if (name == "QUESTREWARDBASE") add(CATALOG_EXTRA_TABLE)
-        }
-    }
+    /**
+     * catalog 表列表：基线 manifest 的全部 raw 表（TABLE_INDEX 顺序，100 张）。
+     * QUESTS 不在其中：它是离线派生富化数据（assets static-fallback），无 raw 切表，
+     * 仅供 StaticData 派生任务读取，不再出现在公开 catalog。
+     */
+    internal val CATALOG_TABLES: List<String>
+        get() = TABLE_INDEX.keys.toList()
 
     /** lang → memorytext 源资产。 */
     internal val TEXT_LANG_SOURCES = mapOf("zh-Hans" to TEXT_ZH, "en" to TEXT_EN)
-
-    /** 升级迁移清理的旧派生缓存（相对 static-data/ 根）；raw/ 与 QolPaths 其他目录不动。 */
-    private val LEGACY_CACHE_ENTRIES = listOf(
-        "maps", "reverse", "tables", "text", ".ready", ".ready-maps", ".ready-events",
-        // raw/json/<hash>/ 是已删除的 JSON 投影缓存（Phase 1 起不再生成，按需清理一次）。
-        "raw/json",
-    )
-    private const val SCHEMA_MARKER = ".schema"
 
     @Volatile private var appContext: Context? = null
     private val lock = Any()
@@ -95,7 +111,6 @@ object RawStaticData {
     private var variantId: String? = null
     private var active: JSONObject? = null
 
-    private var excelTables: Array<ByteArray>? = null
     private val textCache = HashMap<String, List<String>>()
     private val decodeFailures = HashMap<String, Long>()
     /** 基线地图单文件索引（避免逐图 assets 打开）；缺省时回退单文件 qmap。 */
@@ -116,49 +131,9 @@ object RawStaticData {
 
     class RawText(val lang: String, val hash: String, val blob: ByteArray)
 
+    /** 挂载 application context（基线 manifest 懒加载用）；不做迁移与解码。 */
     fun start(context: Context) {
-        val app = context.applicationContext ?: context
-        appContext = app
-        migrateLegacyCache(app)
-    }
-
-    /**
-     * 一次性升级迁移：`raw/.schema` 标记缺失时清掉旧整表 JSON 派生缓存
-     * （maps、reverse、tables、text、.ready* 标记、raw/json 投影缓存）。旧缓存会让
-     * requestMaps 误判 ready、StaticData 回退读到过期数据；只删 static-data/ 内
-     * 这些派生条目，raw/ 与 QolPaths 其他目录不动。清理失败只 warn，不影响启动；
-     * marker 写失败时下次启动重试（删除不存在条目为幂等操作）。
-     */
-    private fun migrateLegacyCache(context: Context) {
-        try {
-            val dir = rawDir(context) ?: return
-            if (File(dir, SCHEMA_MARKER).isFile) return
-            val root = dir.parentFile ?: return
-            var removed = 0
-            var allRemoved = true
-            for (name in LEGACY_CACHE_ENTRIES) {
-                val target = File(root, name)
-                if (!target.exists()) continue
-                val done = if (target.isDirectory) target.deleteRecursively() else target.delete()
-                if (done) {
-                    removed++
-                } else {
-                    allRemoved = false
-                    LogFile.warn(LogDomain.HTTP, "legacy static-data cache removal failed: $name")
-                }
-            }
-            // 清理不完整时不能写 marker，否则旧缓存会永久残留并被误判 ready。
-            if (!allRemoved) {
-                LogFile.warn(LogDomain.HTTP, "legacy static-data cache migration incomplete")
-                return
-            }
-            if (!RawStaticDataIo.atomicWrite(File(dir, SCHEMA_MARKER), "1".toByteArray(Charsets.UTF_8))) {
-                LogFile.warn(LogDomain.HTTP, "raw schema marker write failed")
-            }
-            LogFile.info(LogDomain.HTTP, "legacy static-data cache migrated: removed=$removed")
-        } catch (t: Throwable) {
-            LogFile.warn(LogDomain.HTTP, "legacy static-data cache migration skipped: ${t.message}")
-        }
+        appContext = context.applicationContext ?: context
     }
 
     // -----------------------------------------------------------------
@@ -207,13 +182,12 @@ object RawStaticData {
         return sb.toString()
     }
 
-    /** 单条注入 native catalog（maps 票据路径注入 MAPINFOBASE JSON 用；Phase 2 随 maps 迁移删除）。 */
-    internal fun setAsset(path: String, payload: String): Boolean =
-        NativeBridge.nativeCoreDataSetAsset(path, payload.toByteArray(Charsets.UTF_8))
-
     // -----------------------------------------------------------------
     // 帧准备产物读取（只读已准备 raw，绝不触发解码）
     // -----------------------------------------------------------------
+
+    /** maps 批准备是否已完成（RawStaticDataFrames MAPS 阶段设置；HTTP 404/503 判定用）。 */
+    @Volatile internal var mapsPrepared = false
 
     /** 表名是否属于 raw catalog（未知表 HTTP 应答 404，已知表未准备应答 503）。 */
     internal fun knownTable(nameArg: String): Boolean = nameArg.uppercase() in TABLE_INDEX
@@ -252,6 +226,80 @@ object RawStaticData {
     /** 已准备的 eventdata raw blob。 */
     internal fun preparedEventData(context: Context): RawEvent? =
         manifestBlob(context, "eventdata")?.let { RawEvent(it.first, it.second) }
+
+    /**
+     * 已准备的单图 raw：只读 manifest 条目 + blob（base 命中读 assets，变体读 blobs），
+     * 不读地图源资产、不解码；maps 帧准备未完成或该图失败时返回 null。
+     * 与 [map] 不同：本函数绝不触发解码，HTTP 线程可安全调用。
+     */
+    internal fun preparedMapLocked(context: Context, mapId: Int): RawMap? {
+        if (mapId < 0) return null
+        synchronized(lock) {
+            val key = "maps/m$mapId"
+            val entry = activeManifest(context)?.optJSONObject("assets")?.optJSONObject(key)
+                ?: return null
+            val hash = entry.optString("hash")
+            if (hash.isEmpty()) return null
+            val blob = blobFor(context, key, hash, baseSuffix = ".qmap") ?: return null
+            return RawMap(
+                mapId, hash, entry.optString("source_hash"), blob,
+                entry.optInt("width"), entry.optInt("height"),
+                entry.optInt("blocking_count"), entry.optInt("exit_count"),
+            )
+        }
+    }
+
+    /** 地图 id 是否存在（运行时或基线 manifest 登记）；未知 id HTTP 应答 404。 */
+    internal fun knownMap(context: Context, mapId: Int): Boolean {
+        if (mapId < 0) return false
+        val key = "maps/m$mapId"
+        synchronized(lock) {
+            if (activeManifest(context)?.optJSONObject("assets")?.optJSONObject(key) != null) return true
+        }
+        return baseManifest()?.optJSONObject("assets")?.optJSONObject(key) != null
+    }
+
+    /** native static_raw root 目录（`raw/native/`）；不可用时 null。 */
+    internal fun nativeRootDir(context: Context): File? = rawDir(context)?.let { File(it, "native") }
+
+    /**
+     * native root materialize 清单：relPath → 期望 blob hash（仅已准备条目）。
+     * 覆盖 catalog 表（tables/<NAME>.bin）、zh-Hans 文本与全部已准备地图，与
+     * static_raw.h 的 root 布局一致；帧驱动 materialize 与快路径校验共用。
+     */
+    internal fun nativeRootEntries(context: Context): LinkedHashMap<String, String> {
+        synchronized(lock) {
+            val out = LinkedHashMap<String, String>()
+            val assets = activeManifest(context)?.optJSONObject("assets") ?: return out
+            for (name in TABLE_INDEX.keys) {
+                val hash = assets.optJSONObject("tables/$name")?.optString("hash")
+                if (!hash.isNullOrEmpty()) out["tables/$name.bin"] = hash
+            }
+            val zh = assets.optJSONObject("text/zh-Hans")?.optString("hash")
+            if (!zh.isNullOrEmpty()) out["text/zh-Hans.bin"] = zh
+            for (key in assets.keys()) {
+                if (!key.startsWith("maps/m")) continue
+                val mapId = key.removePrefix("maps/m").toIntOrNull() ?: continue
+                val hash = assets.optJSONObject(key)?.optString("hash")
+                if (!hash.isNullOrEmpty()) out["maps/m$mapId.qmap"] = hash
+            }
+            return out
+        }
+    }
+
+    /** native root 单个 relPath 的已准备 blob；relPath 不在布局内或未准备返回 null。 */
+    internal fun nativeRootBlob(context: Context, relPath: String): ByteArray? {
+        val key = when {
+            relPath.startsWith("tables/") && relPath.endsWith(".bin") ->
+                relPath.removePrefix("tables/").removeSuffix(".bin")
+            relPath == "text/zh-Hans.bin" -> "text/zh-Hans"
+            relPath.startsWith("maps/m") && relPath.endsWith(".qmap") ->
+                relPath.removePrefix("maps/m").removeSuffix(".qmap").toIntOrNull()
+                    ?.let { "maps/m$it" } ?: return null
+            else -> return null
+        }
+        return manifestBlob(context, key, if (key.startsWith("maps/")) ".qmap" else ".bin")?.second
+    }
 
     /**
      * 解码后的 game.dat 容器缓存（decoded/<source-sha>，不触发解码）。
@@ -294,16 +342,21 @@ object RawStaticData {
     }
 
     /**
-     * 游戏帧内解码 game.dat 并缓存切表容器（LZMA 原子步骤，约 90ms）。
-     * 成功 true；失败由帧驱动按帧重试（decodedSource 有 5s 冷却窗口）。
+     * 游戏帧内解码 game.dat 容器（LZMA 原子步骤，约 90ms），decoded/<source-sha> 缓存
+     * 写入后返回容器字节。容器由帧驱动持有到 TABLES 阶段结束并释放：不设进程级常驻
+     * 字段（全量切表数组约数 MB，长期驻留无消费方）。失败返回 null，帧驱动按帧重试
+     * （decodedSource 有 5s 冷却窗口）。
      */
-    internal fun prepareGameTables(context: Context): Boolean = excelTables(context).isNotEmpty()
+    internal fun decodeGameContainer(context: Context): ByteArray? =
+        decodedSource(context, "$GAME_RES/$GAME_DAT")
 
     /**
-     * 游戏帧内切出单表 raw：blob 写 blobs/<hash> 或复用基线，登记 manifest；
+     * 从帧驱动持有的容器切出单表 raw：blob 写 blobs/<hash> 或复用基线，登记 manifest；
      * 只写 raw，不生成 JSON。已登记且 blob 可读时幂等返回 true。
+     * [container] 为帧准备 GAME 阶段 [decodeGameContainer] 的产物，同一进程内不变。
      */
-    internal fun prepareTableRaw(context: Context, nameArg: String): Boolean {
+    internal fun prepareTableRaw(context: Context, nameArg: String, container: ByteArray?): Boolean {
+        if (container == null) return false
         val name = nameArg.uppercase()
         val index = TABLE_INDEX[name] ?: return false
         synchronized(lock) {
@@ -313,7 +366,7 @@ object RawStaticData {
                 val hash = entry.optString("hash")
                 if (hash.isNotEmpty() && blobFor(context, key, hash) != null) return true
             }
-            return generateTable(context, name, index) != null
+            return generateTable(context, name, index, container) != null
         }
     }
 
@@ -383,12 +436,13 @@ object RawStaticData {
     )
 
     /**
-     * 单图 raw（QMAP1）：manifest `maps/m<id>` 命中则按 hash 取 blob；缺失时读源
-     * （`common/game_res/m<id>.dat.jpg`）算 container sha——与基线 `container_hash` 相同则
-     * 直接用基线 qmap（不解码源），否则解码、编码 QMAP1、写 `blobs/<hash>`。
+     * 单图 raw（QMAP1）：manifest `maps/m<id>` 命中且 container_hash 与当前源一致则按 hash
+     * 取 blob；缺失时读源（`common/game_res/m<id>.dat.jpg`）算 container sha——与基线
+     * `container_hash` 相同则直接用基线 qmap（不解码源），否则解码、编码 QMAP1、写
+     * `blobs/<hash>`。
      *
-     * persist=false 供批量任务（MapTask）使用：只更新内存 manifest，不逐图落盘；
-     * 批处理结束时调用 [persistActive] 统一写一次（variants + active）。
+     * 只在游戏帧内调用（RawStaticDataFrames MAPS 阶段）：可能触发游戏 LZMA 解码；
+     * persist=false 供 MAPS 阶段使用，只更新内存 manifest，阶段结束统一 [persistActive]。
      */
     fun map(context: Context, mapId: Int, persist: Boolean = true): RawMap? {
         if (mapId < 0) return null
@@ -474,7 +528,7 @@ object RawStaticData {
 
     /**
      * 把内存 active manifest 落盘（variants/<id>.json + active.json 各一次原子写）。
-     * 批量任务（MapTask）结束时机调用；active 未加载时为空操作。
+     * RawStaticDataFrames MAPS 阶段结束时机调用；active 未加载时为空操作。
      */
     fun persistActive(context: Context) {
         synchronized(lock) {
@@ -544,13 +598,12 @@ object RawStaticData {
         return bytes
     }
 
-    private fun generateTable(context: Context, name: String, index: Int): RawTable? {
-        val tables = excelTables(context)
-        if (index >= tables.size) {
-            LogFile.warn(LogDomain.HTTP, "raw table index out of range: $name index=$index total=${tables.size}")
+    private fun generateTable(context: Context, name: String, index: Int, container: ByteArray): RawTable? {
+        // 从容器按表序单表切片（copyOfRange 仅复制该表区间）；表数与序号来自 excel 头。
+        val blob = RawStaticDataIo.excelTableSlice(container, index) ?: run {
+            LogFile.warn(LogDomain.HTTP, "raw table index out of range: $name index=$index")
             return null
         }
-        val blob = tables[index]
         val parsed = RawStaticDataIo.parseTableRecords(blob) ?: run {
             LogFile.warn(LogDomain.HTTP, "raw table records invalid: $name")
             return null
@@ -666,20 +719,6 @@ object RawStaticData {
 
     private fun markDecodeFailure(assetPath: String) {
         synchronized(decodeFailures) { decodeFailures[assetPath] = System.currentTimeMillis() }
-    }
-
-    /** excel 容器解码 + 切表（进程内缓存一份）。 */
-    private fun excelTables(context: Context): Array<ByteArray> {
-        excelTables?.let { return it }
-        val decoded = decodedSource(context, "$GAME_RES/$GAME_DAT") ?: return emptyArray()
-        val tables = try {
-            RawStaticDataIo.parseExcelTables(decoded)
-        } catch (t: Throwable) {
-            LogFile.error(LogDomain.HTTP, "raw excel parse failed: game.dat", t)
-            return emptyArray()
-        }
-        excelTables = tables
-        return tables
     }
 
     /**
@@ -823,4 +862,7 @@ object RawStaticData {
     // eventsJson 投影内存缓存（变体 id → payload）：6MB 字符串重建成本高，重复请求直接复用。
     @Volatile internal var eventsCacheKey: String? = null
     @Volatile internal var eventsCacheJson: String? = null
+
+    /** eventsJson single-flight：并发首请求只在锁内构建一次。 */
+    internal val eventsBuildLock = Any()
 }

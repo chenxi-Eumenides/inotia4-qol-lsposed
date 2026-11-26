@@ -1,6 +1,5 @@
 package com.inotia4.qol.dynamic
 
-import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -141,17 +140,15 @@ object EventParser {
      */
     @JvmStatic
     fun build(gameDat: ByteArray, eventData: ByteArray, textRecords: List<String>): String {
-        val tables = parseExcelTables(gameDat)
-
         // 对应 build_event_command_flags + command_flag_lookup；bits/verified_bits 等
         // 附加字段只进入 event_command_flags.json，不参与 events.json payload。
-        val flagMap = buildEventCommandFlagMap(tables)
+        val flagMap = buildEventCommandFlagMap(gameDat)
 
-        val evtInfo = getGameTable(tables, TABLE_INDEX_EVTINFOBASE, "EVTINFOBASE")
-        val evtCond = getGameTable(tables, TABLE_INDEX_EVTCONDBASE, "EVTCONDBASE")
-        val choiceLookup = buildChoiceLookup(tables, textRecords)
-        val npcNameMap = buildNpcNameMap(tables, textRecords)
-        val monsterNameMap = buildMonsterNameMap(tables, textRecords)
+        val evtInfo = getGameTable(gameDat, TABLE_INDEX_EVTINFOBASE, "EVTINFOBASE")
+        val evtCond = getGameTable(gameDat, TABLE_INDEX_EVTCONDBASE, "EVTCONDBASE")
+        val choiceLookup = buildChoiceLookup(gameDat, textRecords)
+        val npcNameMap = buildNpcNameMap(gameDat, textRecords)
+        val monsterNameMap = buildMonsterNameMap(gameDat, textRecords)
 
         if (eventData.size < 6) {
             throw IllegalArgumentException("eventdata blob is too small")
@@ -342,27 +339,25 @@ object EventParser {
     // 容器解析（对应 inotia_resources.py 的 parse_excel_tables / parse_table_records）
     // ---------------------------------------------------------------------------
 
-    private fun parseExcelTables(blob: ByteArray): Array<ByteArray> {
+    /**
+     * excel 容器按表序读取单张表：只解析头部偏移并复制该表区间，不做全量切表
+     * （事件投影只需要 6 张表，全量 copyOfRange 是无谓的大内存瞬时开销）。
+     */
+    private fun excelTableSlice(blob: ByteArray, tableIndex: Int): ByteArray {
         if (blob.size < 5) {
             throw IllegalArgumentException("excel blob too small")
         }
         val tableCount = readU16(blob, 0)
         val headerSize = 2 + (tableCount + 1) * 3
-        if (headerSize > blob.size) {
-            throw IllegalArgumentException("excel header extends beyond blob size")
+        if (headerSize > blob.size || tableIndex < 0 || tableIndex >= tableCount) {
+            throw IllegalArgumentException("excel table index out of range: $tableIndex/$tableCount")
         }
-        val offsets = IntArray(tableCount + 1) { index -> readU24(blob, 2 + index * 3) }
-        if (offsets[0] != 0) {
-            throw IllegalArgumentException("excel table offsets do not start at zero")
+        val from = headerSize + readU24(blob, 2 + tableIndex * 3)
+        val to = headerSize + readU24(blob, 2 + (tableIndex + 1) * 3)
+        if (from < 0 || to < from || to > blob.size) {
+            throw IllegalArgumentException("excel table slice out of bounds: $tableIndex")
         }
-        return Array(tableCount) { index ->
-            val from = headerSize + offsets[index]
-            val to = headerSize + offsets[index + 1]
-            // Python 切片语义：索引越过 blob 末尾时静默截断/返回空，不抛异常。
-            val safeFrom = from.coerceIn(0, blob.size)
-            val safeTo = to.coerceIn(safeFrom, blob.size)
-            blob.copyOfRange(safeFrom, safeTo)
-        }
+        return blob.copyOfRange(from, to)
     }
 
     /** 对应 parse_table_records：空表或畸形返回 null。 */
@@ -377,9 +372,10 @@ object EventParser {
         return ParsedTable(count, recordSize, tableBlob.copyOfRange(6, tableBlob.size))
     }
 
-    /** 对应 get_game_table：必需表为空或畸形时抛异常。 */
-    private fun getGameTable(tables: Array<ByteArray>, tableIndex: Int, tableName: String): ParsedTable {
-        val parsed = parseTableRecords(tables[tableIndex])
+    /** 对应 get_game_table：必需表为空、畸形或表序越界时抛异常。 */
+    private fun getGameTable(container: ByteArray, tableIndex: Int, tableName: String): ParsedTable {
+        val tableBlob = excelTableSlice(container, tableIndex)
+        val parsed = parseTableRecords(tableBlob)
         if (parsed == null) {
             throw IllegalArgumentException("$tableName is empty or malformed")
         }
@@ -391,10 +387,10 @@ object EventParser {
     // ---------------------------------------------------------------------------
 
     private fun buildNpcNameMap(
-        tables: Array<ByteArray>,
+        container: ByteArray,
         textRecords: List<String>,
     ): Map<Int, JSONObject> {
-        val table = getGameTable(tables, TABLE_INDEX_NPCINFOBASE, "NPCINFOBASE")
+        val table = getGameTable(container, TABLE_INDEX_NPCINFOBASE, "NPCINFOBASE")
         val npcMap = HashMap<Int, JSONObject>()
         for ((npcId, record) in iterRecordSlices(table.recordCount, table.recordSize, table.body)) {
             val nameTextId = readU16(record, 0)
@@ -413,10 +409,10 @@ object EventParser {
     }
 
     private fun buildMonsterNameMap(
-        tables: Array<ByteArray>,
+        container: ByteArray,
         textRecords: List<String>,
     ): Map<Int, JSONObject> {
-        val table = getGameTable(tables, TABLE_INDEX_MONDATABASE, "MONDATABASE")
+        val table = getGameTable(container, TABLE_INDEX_MONDATABASE, "MONDATABASE")
         val monsterMap = HashMap<Int, JSONObject>()
         for ((monsterId, record) in iterRecordSlices(table.recordCount, table.recordSize, table.body)) {
             val nameTextId = readU16(record, 0)
@@ -436,10 +432,10 @@ object EventParser {
 
     /** 对应 build_choice_relations，返回 choice_id -> choice 条目。 */
     private fun buildChoiceLookup(
-        tables: Array<ByteArray>,
+        container: ByteArray,
         textRecords: List<String>,
     ): Map<Int, JSONObject> {
-        val table = getGameTable(tables, TABLE_INDEX_CHOICEBASE, "CHOICEBASE")
+        val table = getGameTable(container, TABLE_INDEX_CHOICEBASE, "CHOICEBASE")
         val lookup = HashMap<Int, JSONObject>()
         for ((choiceId, record) in iterRecordSlices(table.recordCount, table.recordSize, table.body)) {
             val promptTextId = readU16(record, 0)
@@ -535,8 +531,8 @@ object EventParser {
     // ---------------------------------------------------------------------------
 
     /** EVTCMDBASE opcode -> flag 字节查找表（build_event_command_flags 的内部部分）。 */
-    private fun buildEventCommandFlagMap(tables: Array<ByteArray>): Map<Int, Int> {
-        val table = getGameTable(tables, TABLE_INDEX_EVTCMDBASE, "EVTCMDBASE")
+    private fun buildEventCommandFlagMap(container: ByteArray): Map<Int, Int> {
+        val table = getGameTable(container, TABLE_INDEX_EVTCMDBASE, "EVTCMDBASE")
         val flagMap = HashMap<Int, Int>()
         for ((opcode, record) in iterRecordSlices(table.recordCount, table.recordSize, table.body)) {
             flagMap[opcode] = readU8(record, 0)
@@ -656,213 +652,4 @@ object EventParser {
         return out
     }
 
-    /**
-     * 主线程分帧事件构建器。
-     *
-     * 每次 [step] 最多构建一个事件；表/flag/choice/npc/monster/eventdata 初始化各占一个
-     * 初始化阶段，避免单帧集中做大量工作。调用方用 deadline 控制预算。
-     */
-    class Session private constructor(
-        private val gameDat: ByteArray,
-        private val eventData: ByteArray,
-        private val textRecords: List<String>,
-    ) {
-        private enum class Stage {
-            SETUP_TABLES, SETUP_FLAGS, SETUP_CHOICE, SETUP_NPC, SETUP_MONSTER,
-            SETUP_EVENTDATA, EVENTS, FINAL, DONE,
-        }
-
-        private var stage = Stage.SETUP_TABLES
-        private var tables: Array<ByteArray> = emptyArray()
-        private var flagMap: Map<Int, Int> = emptyMap()
-        private var evtInfo: ParsedTable? = null
-        private var evtCond: ParsedTable? = null
-        private var choiceLookup: Map<Int, JSONObject> = emptyMap()
-        private var npcNameMap: Map<Int, JSONObject> = emptyMap()
-        private var monsterNameMap: Map<Int, JSONObject> = emptyMap()
-        private var dataCount = 0
-        private var dataSize = 0
-        private var dataBody = ByteArray(0)
-        private var eventRecords: List<Pair<Int, ByteArray>> = emptyList()
-        private var eventPos = 0
-        private val opcodeCounts = HashMap<Int, Int>()
-        private val verifiedKindCounts = HashMap<String, Int>()
-        private var eventsWithCommands = 0
-        private val eventsJson = StringBuilder(6 * 1024 * 1024)
-        private var finalJson: String? = null
-
-        fun step(deadline: Long): Boolean {
-            when (stage) {
-                Stage.SETUP_TABLES -> {
-                    tables = EventParser.parseExcelTables(gameDat)
-                    stage = Stage.SETUP_FLAGS
-                    return false
-                }
-                Stage.SETUP_FLAGS -> {
-                    flagMap = EventParser.buildEventCommandFlagMap(tables)
-                    stage = Stage.SETUP_CHOICE
-                    return false
-                }
-                Stage.SETUP_CHOICE -> {
-                    choiceLookup = EventParser.buildChoiceLookup(tables, textRecords)
-                    stage = Stage.SETUP_NPC
-                    return false
-                }
-                Stage.SETUP_NPC -> {
-                    npcNameMap = EventParser.buildNpcNameMap(tables, textRecords)
-                    stage = Stage.SETUP_MONSTER
-                    return false
-                }
-                Stage.SETUP_MONSTER -> {
-                    monsterNameMap = EventParser.buildMonsterNameMap(tables, textRecords)
-                    stage = Stage.SETUP_EVENTDATA
-                    return false
-                }
-                Stage.SETUP_EVENTDATA -> {
-                    evtInfo = EventParser.getGameTable(tables, 59, "EVTINFOBASE")
-                    evtCond = EventParser.getGameTable(tables, 60, "EVTCONDBASE")
-                    if (eventData.size < 6) {
-                        throw IllegalArgumentException("eventdata blob is too small")
-                    }
-                    dataCount = EventParser.readU32(eventData, 0)
-                        .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                    dataSize = EventParser.readU16(eventData, 4)
-                    if (dataSize != 10) {
-                        throw IllegalArgumentException("unexpected eventdata record size: $dataSize")
-                    }
-                    dataBody = eventData.copyOfRange(6, eventData.size)
-                    eventRecords = EventParser.iterRecordSlices(
-                        evtInfo!!.recordCount, evtInfo!!.recordSize, evtInfo!!.body,
-                    )
-                    stage = Stage.EVENTS
-                    return false
-                }
-                Stage.EVENTS -> {
-                    while (eventPos < eventRecords.size &&
-                        SystemClock.uptimeMillis() < deadline
-                    ) {
-                        val (eventIndex, eventRecord) = eventRecords[eventPos++]
-                        val event = buildEventObject(eventIndex, eventRecord)
-                        if (eventsJson.isNotEmpty()) eventsJson.append(',')
-                        eventsJson.append(event.toString())
-                    }
-                    if (eventPos >= eventRecords.size) stage = Stage.FINAL else return false
-                }
-                Stage.FINAL -> {
-                    finalJson = buildPayload()
-                    stage = Stage.DONE
-                    return true
-                }
-                Stage.DONE -> return true
-            }
-            return false
-        }
-
-        fun result(): String = finalJson ?: throw IllegalStateException("event session not finished")
-
-        private fun buildEventObject(eventIndex: Int, eventRecord: ByteArray): JSONObject {
-            val conditionStart = EventParser.readU16(eventRecord, 0)
-            val conditionCountValue = EventParser.readU8(eventRecord, 2)
-            val dataStart = EventParser.readU16(eventRecord, 3)
-            val commandCount = EventParser.readU16(eventRecord, 5)
-            val flags = EventParser.readU8(eventRecord, 7)
-            val info = evtInfo!!
-            val cond = evtCond!!
-
-            val conditions = JSONArray()
-            val actualConditionCount =
-                minOf(conditionCountValue, maxOf(0, cond.recordCount - conditionStart))
-            for (localIndex in 0 until actualConditionCount) {
-                val conditionId = conditionStart + localIndex
-                val record = EventParser.getRecordSlice(cond.body, cond.recordSize, conditionId)
-                    ?: break
-                val condition = EventParser.decodeConditionRecord(conditionId, record)
-                condition.put("event_index", eventIndex)
-                condition.put("event_local_index", localIndex)
-                conditions.put(condition)
-            }
-
-            val commands = JSONArray()
-            val actualCommandCount = minOf(commandCount, maxOf(0, dataCount - dataStart))
-            for (sequence in 0 until actualCommandCount) {
-                val commandIndex = dataStart + sequence
-                val record = EventParser.getRecordSlice(dataBody, dataSize, commandIndex) ?: break
-                val opcode = EventParser.readU8(record, 0)
-                val arg0 = EventParser.readU8(record, 1)
-                val arg1 = EventParser.readU16(record, 2)
-                val param = EventParser.readU32(record, 4)
-                val textId = EventParser.readU16(record, 8)
-                val text = EventParser.getText(textRecords, textId)
-                val verifiedKind = EventParser.EVENT_OPCODE_KINDS[opcode]
-
-                val command = JSONObject()
-                command.put("sequence", sequence)
-                command.put("command_index", commandIndex)
-                command.put("opcode", opcode)
-                EventParser.putNullable(command, "cmd_flags", flagMap[opcode])
-                command.put("arg0", arg0)
-                command.put("arg1", arg1)
-                command.put("param", param)
-                command.put("text_id", textId)
-                command.put("text", text)
-                command.put("plain_text", if (text.isNotEmpty()) EventParser.stripTextMarkup(text) else "")
-                EventParser.putNullable(command, "verified_kind", verifiedKind)
-                if (opcode == 2) {
-                    command.put(
-                        "speaker",
-                        EventParser.resolveEventSpeaker(arg0, arg1, npcNameMap, monsterNameMap),
-                    )
-                }
-                if (opcode == 52) {
-                    command.put("choice_id", arg0)
-                    EventParser.putNullable(command, "choice", choiceLookup[arg0])
-                }
-                commands.put(command)
-                opcodeCounts.merge(opcode, 1, Int::plus)
-                if (verifiedKind != null) verifiedKindCounts.merge(verifiedKind, 1, Int::plus)
-            }
-            if (commands.length() > 0) eventsWithCommands++
-
-            return JSONObject()
-                .put("event_index", eventIndex)
-                .put("condition_start", conditionStart)
-                .put("condition_count", conditionCountValue)
-                .put("data_start", dataStart)
-                .put("command_count", commandCount)
-                .put("flags", flags)
-                .put("conditions", conditions)
-                .put("commands", commands)
-                .put("preview_text", EventParser.eventPreviewText(commands))
-        }
-
-        private fun buildPayload(): String {
-            val info = evtInfo!!
-            val cond = evtCond!!
-            val sb = StringBuilder(eventsJson.length + 512)
-            sb.append("{\"description\":\"Reverse-engineered event metadata, conditions, and command streams\",")
-            sb.append("\"language\":\"zh-Hans\",")
-            sb.append("\"source_files\":[\"game.dat.jpg\",\"eventdata.dat.jpg\",\"memorytext_zhhans.dat.jpg\"],")
-            sb.append("\"event_table_count\":").append(info.recordCount).append(',')
-            sb.append("\"event_record_size\":").append(info.recordSize).append(',')
-            sb.append("\"condition_record_count\":").append(cond.recordCount).append(',')
-            sb.append("\"condition_record_size\":").append(cond.recordSize).append(',')
-            sb.append("\"eventdata_record_count\":").append(dataCount).append(',')
-            sb.append("\"eventdata_record_size\":").append(dataSize).append(',')
-            sb.append("\"opcode_counts\":")
-                .append(EventParser.intCountsToJsonObject(opcodeCounts)).append(',')
-            sb.append("\"verified_kind_counts\":")
-                .append(EventParser.stringCountsToJsonObject(verifiedKindCounts)).append(',')
-            sb.append("\"events_with_commands\":").append(eventsWithCommands).append(',')
-            sb.append("\"events\":[").append(eventsJson).append("]}")
-            return sb.toString()
-        }
-
-        companion object {
-            fun create(
-                gameDat: ByteArray,
-                eventData: ByteArray,
-                textRecords: List<String>,
-            ): Session = Session(gameDat, eventData, textRecords)
-        }
-    }
 }

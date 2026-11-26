@@ -143,8 +143,36 @@ exit_count * { u8 x, u8 y, u8 target_x, u8 target_y, u8 target_map_id }
 ```
 
 - 单地图按 `container_hash`（assets 压缩文件）先行复用；未命中才解码并计算
-  `source_hash`。`maps/tiles.json`、`maps/exits.json` 只作为全量投影，由帧任务生成。
-- 单地图读取不生成全量 maps JSON。
+  `source_hash`。基线 `container_hash` 命中直接复用基线 qmap，不解码源。
+- Phase 2B 起 maps 与 tables/text 同语义：`mapJson`/`mapExitsJson`/`mapListJson`/
+  `mapDetailJson` 在 HTTP 线程从已准备 raw（manifest blob）直接生成单图响应；
+  `maps/tiles.json`、`maps/exits.json` 全量投影与票据路径删除，不写 `reverse/`
+  与任何 map 缓存。未准备返回 503，未知 map id（基线/运行时 manifest 均未登记）
+  返回 404。无出口的已准备图返回空 `exits` 数组（旧 exits.json 只收录有出口图，
+  该场景旧端点 404）。
+- 地图列表/详情从已准备 MAPINFOBASE raw 生成，schema 与旧 native core.data
+  响应逐字段一致（list 的 map_id 为 u16[0] 即 text_id；detail 0-415 按记录下标，
+  其余按 text_id 反向匹配）。
+
+### native raw root（Phase 2B）
+
+帧准备完成后 materialize 到 `qol/static-data/raw/native/` 并激活：
+
+```
+qol/static-data/raw/native/
+  .files.json               # materialize 清单（relPath → 期望 blob hash）
+  tables/<NAME>.bin         # 基线 manifest 全部 100 张 raw 表
+  text/zh-Hans.bin
+  maps/m<id>.qmap           # 416 图
+```
+
+- 由 `RawStaticDataFrames` 的 NATIVE_FILES/NATIVE_ACTIVATE 阶段在游戏帧内落盘
+  （25ms 软预算跨帧）并调用 `nativeSetStaticRawRoot` 激活 native `static.data`；
+  失败按帧重试。
+- 快路径：`.files.json` 与当前 manifest 哈希一致且文件齐全时零重写；
+  激活调用每次进程启动仍执行（native 侧 set_root 清缓存）。
+- native 消费方（world_teleport 的 map_info/tiles、save_backup map names）经
+  static_raw root 读取，不再依赖 catalog 注入的全局 maps JSON。
 
 ### 事件
 
@@ -162,32 +190,59 @@ exit_count * { u8 x, u8 y, u8 target_x, u8 target_y, u8 target_map_id }
 
 ## 组件边界
 
-- `RawStaticData`：raw manifest/blob/JSON 投影、直接表/文本读取、变体懒建。
-- `DynamicStaticData`：帧驱动、票据任务与批量任务（maps/events）；HTTP 单表通过 `StaticDataTicketStore` 投递到帧队列。
-- `StaticData`：读取入口，优先 `RawStaticData`，最后才回退内置 JSON。
-- `CoreDataAssets`：只初始化 native catalog（begin 0/0 + finish），导入 `manifest.json`；不再全量导入。
-- 运行时 `static-data/raw/.schema` 做一次性升级迁移；旧 maps/events 缓存带 `.variant` 标记，
-  进程重启/变体切换时只重新注入 native 或重新生成，不把旧文件误判 ready。
-- `DynamicStaticData.start` 启动帧驱动，MAPINFOBASE 失败后每 120 帧重试（最多 8 次）；
-  缓存 maps 且变体一致时 `restoreCachedMaps` 在 native catalog 初始化后恢复 tiles/exits，
-  不等待 HTTP 首次请求。
-- `DataController`：所有静态数据读请求立即返回 ticket；生成/注入由帧票据任务或批任务完成。
-- `ModuleRuntimeBootstrap`：调用 `RawStaticData.start`；启动期只尝试 MAPINFOBASE（map names 回退/重试），不解析全量表。
+- `RawStaticData`：raw manifest/blob 定位、变体懒建、prepared-only 直读
+  （preparedTable/preparedMap/knownMap）与 native root materialize 清单。
+- `RawStaticDataFrames`：游戏帧准备状态机——GAME/TEXT/EVENT（每帧至多一个 LZMA
+  原子阶段）、TABLES/MAPS 游标分片、native root materialize 与激活；里程碑
+  （PROGRESS_TABLES/PROGRESS_ALL）由 `StaticDataFrames` 消费。
+- `StaticDataFrames`：native `infra::scheduler` logic-pre 帧驱动入口（JNI 绑定
+  `com/inotia4/qol/StaticDataFrames#onGameFrame(J)V`）；表准备里程碑帧内排队
+  map names / item / quest 派生刷新，每帧至多推进一个派生任务。
+- `RawStaticDataJson`/`RawMapJson`：HTTP 线程 JSON 直读投影（tables/text/events/maps），
+  只读已准备 raw，不解码、不落盘、不注入 native、不走票据；events 构建有
+  single-flight 锁。
+- `EventParser`：story-events 投影器，按表序（47/51/59/60/61/63）从 game.dat
+  容器单表切片读取，不做全量切表。
+- `StaticData`：读取入口，读 `tables/<NAME>.json`、`text/<lang>.json` 与
+  QUESTS 派生回退（`static-fallback`）；maps 全局投影读取路径已删除。
+- `CoreDataAssets`：只初始化 native catalog（begin 0/0 + finish），导入
+  `manifest.json`；不再全量导入。
+- `DataController`：全部静态数据读端点 HTTP 线程直接返回；raw 未准备 503
+  `static data not ready`，未知表/语言/地图 404。
+- `ModuleRuntimeBootstrap`：调用 `RawStaticData.start` 与 `StaticDataFrames.start`；
+  启动后台不做任何解码，不恢复任何缓存。
 
-## 删除/迁移
+## 删除/迁移（Phase 2B 完成）
 
-- 删除 `DynamicStaticData` 的 BaseTask/TableTask/LazyTableTask/TextTask 与懒组。
-- 删除 `.ready`/`.ready-maps`/`.ready-events` 整体签名逻辑。
-- 删除 `CoreDataAssets` 的全量资产遍历导入。
-- `StaticData` 不再依赖 `DynamicStaticData.read` 的表队列。
+- 删除 `DynamicStaticData`（MapTask、maps deferred 票据、`restoreCachedMaps`、
+  injectCachedMaps、`.variant`/ready marker、maps/events 磁盘缓存、requestMaps*）
+  与 `StaticDataTicketStore` 静态票据表；帧驱动迁移至 `StaticDataFrames`。
+- 删除 maps/reverse/tables/text/json 旧缓存的一次性迁移逻辑与 `.schema` 标记
+  （无运行时读取方，旧缓存残留无害）。
+- 删除 `ConfigApiService.applyTiles`/`ModuleRuntimeBootstrap.refreshTiles`/
+  `refreshWorldMapExits`（全局 tiles/exits JSON 依赖）；`nativeSetTilesData`、
+  `nativeSetWorldMapExits` JNI 面保留（native 侧 Phase 2C 迁移时一并处理）。
+- 保留 QUESTS 派生（`static-fallback/tables/QUESTS.json` + buildQuestStaticData）；
+  QUESTS 不在公开 catalog（Phase 2B 起 catalog 为基线 manifest 全部 100 张 raw 表）。
 - 保留 `MapParser`、`EventParser` 作为 JSON 投影器。
 - 旧 `apk/static-data/json` 仅作为离线参考，不再作为运行时必需输入。
 
+## 剩余（Phase 2C）
+
+- native `plugins/core.data/plugin.cpp` 的 HTTP 路由（maps/table/text/events
+  catalog JSON 依赖与 maps/tiles.json 兼容回退）迁移到 raw 直读；
+  `gamebridge_data.cpp` 的 `nativeSetTilesData` 入口与 catalog JSON 注入面收缩。
+
 ## 验收
 
-- 冷启动不解析全量表；仅 native catalog 初始化 + MAPINFOBASE 例外（失败回退内置 JSON）。
-- 单表 HTTP 立即返回 ticket；票据 done 后 result 为完整 JSON，不再使用 HTTP pending 语义。
-- 变体相同表/地图/文本复用基线，不写新 blob。
+- 冷启动只在游戏帧内解码（每帧至多一个 LZMA 原子阶段，切表/地图按游标分片）；
+  不解析全量表 JSON，无启动后台解码。
+- 单表/文本/story-events/maps（list/detail/tiles/exits）HTTP 直接返回，无 ticket；
+  raw 未准备 503 `static data not ready`，未知表/语言/地图 404。
+- 变体相同表/地图/文本复用基线，不写新 blob；同变体重启走免解码快路径，
+  native root materialize 零重写。
 - 变体变化表只生成新 blob，不重写其他资源。
-- maps/events 批量生成，首请求返回 ticket，完成经 tickets 回取。
-- `static-data` 运行时缓存不再需要 16MB 全量 JSON 导入。
+- 帧准备完成后 native root（tables/100 + text/zh-Hans + maps/416）materialize 并
+  调用 `nativeSetStaticRawRoot` 激活；日志可见 `static raw root activated`。
+- 不再生成/读取 `maps/tiles.json`、`maps/exits.json`、`reverse/events.json` 文件；
+  `static-data` 运行时缓存不再需要 16MB 全量 JSON 导入。

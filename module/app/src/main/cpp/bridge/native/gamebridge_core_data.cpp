@@ -97,7 +97,8 @@ Java_com_inotia4_qol_NativeBridge_nativeCoreDataCancel(JNIEnv*, jclass) {
 }
 
 // Phase 2A：注入 raw 静态数据 root（static-raw 布局见 static_raw.h）。
-// Kotlin materialize 接线在 Phase 2；本入口仅落 JNI 面，当前无 Kotlin 调用方。
+// Kotlin 在游戏帧完成 raw 准备并 materialize 到 raw/native/ 后调用本入口激活
+// （RawStaticDataFrames NATIVE_ACTIVATE 阶段，失败按帧重试）。
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_inotia4_qol_NativeBridge_nativeSetStaticRawRoot(JNIEnv* env, jclass, jstring path) {
     bool valid = true;
@@ -175,7 +176,7 @@ Java_com_inotia4_qol_NativeBridge_nativeDecodeGameResource(JNIEnv* env, jclass,
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_inotia4_qol_NativeBridge_nativeDynamicFrameStart(JNIEnv* env, jclass) {
     if (g_dynamic_frame_task != 0) return JNI_TRUE;
-    jclass local = env->FindClass("com/inotia4/qol/DynamicStaticData");
+    jclass local = env->FindClass("com/inotia4/qol/StaticDataFrames");
     if (local == nullptr) {
         env->ExceptionClear();
         return JNI_FALSE;

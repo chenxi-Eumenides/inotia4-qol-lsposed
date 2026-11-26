@@ -19,26 +19,19 @@ object ModuleRuntimeBootstrap {
 
         StaticData.attach(context)
         injectModuleAssets(context, moduleApkPath)
-        // Phase 1：启动期只挂载帧驱动 context 与 native catalog（manifest 注入），
-        // 不解码、不切表、不解析 JSON；表/文本/eventdata 准备由游戏帧
-        // （RawStaticDataFrames）执行，派生数据在准备完成后的帧内刷新。
+        // Phase 2B：启动期只挂载 context 与 native catalog（manifest 注入），不解码、
+        // 不切表、不解析 JSON；表/文本/eventdata/地图准备与 native raw root 的
+        // materialize/激活全部由游戏帧（RawStaticDataFrames，经 StaticDataFrames 驱动）
+        // 完成，派生数据在表准备里程碑帧内刷新。
         RawStaticData.start(context)
-        DynamicStaticData.start(context)
+        StaticDataFrames.start(context)
         try {
             CoreDataAssets.initialize(context)
         } catch (t: Throwable) {
             LogFile.error(LogDomain.HTTP, "core.data catalog init failed", t)
         }
-        // 缓存 maps 且变体标记一致时，进程重启后恢复 native 资产（不解析）；否则留给
-        // 首次 HTTP 请求按需生成。native world_teleport 等消费方不经过 DataController。
-        try {
-            DynamicStaticData.restoreCachedMaps(context)
-        } catch (t: Throwable) {
-            LogFile.warn(LogDomain.HTTP, "dynamic cached maps restore failed")
-        }
         // save_backup 备份列表依赖 native map names（被动状态，仅 Kotlin set 时更新，
-        // 面板打开不触发拉取）。Phase 1 起启动后台不做任何游戏 LZMA 解码：raw 表/文本/
-        // eventdata 的准备（RawStaticDataFrames）与 map names / item / quest 派生数据
+        // 面板打开不触发拉取）。启动后台不做任何游戏 LZMA 解码：raw 准备与派生数据
         // 刷新全部在游戏帧内完成，f=0 时不依赖 LZMA 就绪。
         ModuleSaveStore.initialize(context)
         NativeBridge.nativeSaveBackupInit(
@@ -85,15 +78,6 @@ object ModuleRuntimeBootstrap {
         }
     }
 
-    /** 基础表替换后刷新世界地图出口。 */
-    fun refreshWorldMapExits() {
-        try {
-            NativeBridge.nativeSetWorldMapExits(StaticData.buildMapExitsJson())
-        } catch (t: Throwable) {
-            LogFile.error(LogDomain.HTTP, "world facts set map exits failed", t)
-        }
-    }
-
     /** 基础表替换后刷新物品静态数据。 */
     fun refreshItemStatic() {
         try {
@@ -110,11 +94,6 @@ object ModuleRuntimeBootstrap {
         } catch (t: Throwable) {
             LogFile.error(LogDomain.HTTP, "quest set static data failed", t)
         }
-    }
-
-    /** maps 替换后刷新 core.data 瓦片及地图消费方。 */
-    fun refreshTiles() {
-        com.inotia4.qol.service.ApiServices.config.applyTiles()
     }
 
     /** AndServer scans module APK assets even when its listener is enabled later. */

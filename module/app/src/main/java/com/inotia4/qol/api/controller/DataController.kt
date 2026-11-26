@@ -1,10 +1,14 @@
 package com.inotia4.qol.api.controller
 
-import com.inotia4.qol.DynamicStaticData
+import android.content.Context
 import com.inotia4.qol.RawStaticData
 import com.inotia4.qol.StaticData
-import com.inotia4.qol.StaticDataTicketStore
 import com.inotia4.qol.raw.eventsJson
+import com.inotia4.qol.raw.mapDetailJson
+import com.inotia4.qol.raw.mapExitsJson
+import com.inotia4.qol.raw.mapInfoTable
+import com.inotia4.qol.raw.mapJson
+import com.inotia4.qol.raw.mapListJson
 import com.inotia4.qol.raw.tableJson
 import com.inotia4.qol.raw.textJson
 import com.inotia4.qol.service.info.NativeHttpQuery
@@ -20,33 +24,41 @@ import org.json.JSONObject
 /**
  * 静态数据读取（api-reference §7.4）。
  *
- * Phase 1 起单表/文本/story-events 在 HTTP 线程由 RawStaticData JSON 直读直接返回
- * （raw 帧准备未完成时统一 503 `static data not ready`，未知表/语言 404）；
- * 不再登记票据、不写 json/ 投影缓存、不注入 native。
+ * 全部读端点在 HTTP 线程由 RawStaticData raw 直读直接返回：不登记票据、不排队帧任务、
+ * 不写全局 maps/reverse JSON、不注入 native core.data。raw 帧准备未完成时统一
+ * 503 `static data not ready`；未知表/语言/地图 404。
  *
- * maps 端点保留票据路径（Phase 2 迁移）：list/detail 的帧内 action 先生成并注入
- * MAPINFOBASE JSON（native map handler 消费），tiles/exits 走批投影 deferred 票据；
- * `GET /api/system/tickets/{id}` 回取，download/help/download 占位端点保持原同步语义。
+ * download/help 占位端点保持原同步语义（native core.data 501，不依赖静态 map 数据）。
  */
 @RestController
 class DataController {
 
     @GetMapping("/api/world/maps/list")
-    fun mapList(): String = mapTicket { NativeHttpQuery.get("/api/world/maps/list") }
+    fun mapList(): String {
+        val context = StaticData.context() ?: throw notReady()
+        return RawStaticData.mapListJson(context) ?: throw notReady()
+    }
 
     @GetMapping("/api/world/maps/{map_id}")
-    fun mapDetail(@PathVariable("map_id") mapId: Int): String =
-        mapTicket { NativeHttpQuery.get("/api/world/maps/$mapId") }
+    fun mapDetail(@PathVariable("map_id") mapId: Int): String {
+        val context = StaticData.context() ?: throw notReady()
+        return RawStaticData.mapDetailJson(context, mapId)
+            ?: throw if (RawStaticData.mapInfoTable(context) != null) notFound() else notReady()
+    }
 
     @GetMapping("/api/world/maps/{map_id}/tiles")
-    fun mapTiles(@PathVariable("map_id") mapId: Int): String =
-        deferred(DynamicStaticData.requestMapsForTicket("/api/world/maps/$mapId/tiles"))
+    fun mapTiles(@PathVariable("map_id") mapId: Int): String {
+        val context = StaticData.context() ?: throw notReady()
+        return RawStaticData.mapJson(context, mapId) ?: throw mapStateError(context, mapId)
+    }
 
     @GetMapping("/api/world/maps/{map_id}/exits")
-    fun mapExits(@PathVariable("map_id") mapId: Int): String =
-        deferred(DynamicStaticData.requestMapsForTicket("/api/world/maps/$mapId/exits"))
+    fun mapExits(@PathVariable("map_id") mapId: Int): String {
+        val context = StaticData.context() ?: throw notReady()
+        return RawStaticData.mapExitsJson(context, mapId) ?: throw mapStateError(context, mapId)
+    }
 
-    /** 固定 catalog（30 张 raw 表 + QUESTS，与旧 manifest.json 的 31 项顺序一致）。 */
+    /** catalog 列表：基线 manifest 全部 raw 表（Phase 2B 起 100 张；QUESTS 为离线派生数据，不在 catalog）。 */
     @GetMapping("/api/system/tables")
     fun list(): String {
         val sb = StringBuilder(512)
@@ -123,19 +135,12 @@ class DataController {
     @GetMapping("/api/system/download")
     fun downloadAll(): String = NativeHttpQuery.get("/api/system/download")
 
-    /** maps 端点票据（Phase 2 迁移前保留）：帧内生成并注入 MAPINFOBASE 后透传 native 查询。 */
-    private fun mapTicket(action: () -> String): String = ticket {
-        val json = StaticData.read("tables/MAPINFOBASE.json")
-            ?: throw ApiException(StatusCode.SC_SERVICE_UNAVAILABLE, NOT_READY_MESSAGE)
-        RawStaticData.setAsset("tables/MAPINFOBASE.json", json)
-        action()
-    }
-
-    /** 登记票据并立即返回受理响应；[action] 由帧队列在游戏主线程执行。 */
-    private fun ticket(action: () -> String): String =
-        deferred(StaticDataTicketStore.submit(action))
-
-    private fun deferred(id: Long): String = "{\"ok\":true,\"ticket\":$id}"
+    /**
+     * 单图 tiles/exits 未就绪时的错误归类：maps 帧准备未完成（含该图待准备）或 id 已知但
+     * 单图 blob 暂不可读 → 503；maps 已准备完且 id 不在基线/运行时 manifest → 404。
+     */
+    private fun mapStateError(context: Context, mapId: Int): ApiException =
+        if (!RawStaticData.mapsPrepared || RawStaticData.knownMap(context, mapId)) notReady() else notFound()
 
     private fun notReady(): ApiException = ApiException(StatusCode.SC_SERVICE_UNAVAILABLE, NOT_READY_MESSAGE)
 
