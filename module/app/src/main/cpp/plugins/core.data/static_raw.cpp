@@ -11,11 +11,13 @@ namespace qol::features::core_data::static_raw {
 namespace {
 
 constexpr char kQmapMagic[] = "QMAP1";
-constexpr size_t kQmapHeaderSize = 11;  // magic 5 + u8 w + u8 h + u16 blocking
+// QMAP1 头部 = magic 5 + u8 w + u8 h + u16 blocking = 9 字节（不含 exit_count）；
+// exit_count 位于 9+4096，出口区自 9+4096+2 起。
+constexpr size_t kQmapHeaderSize = 9;
 constexpr size_t kQmapExitBytes = 5;
 // QMAP1 上限：header + 4096 矩阵 + u16 exit_count * 5 ≈ 332KB；再大即视为损坏文件。
 constexpr uint32_t kMaxQmapBytes =
-    static_cast<uint32_t>(kQmapHeaderSize) + contracts::kStaticMapTileSize +
+    static_cast<uint32_t>(kQmapHeaderSize) + 2u + contracts::kStaticMapTileSize +
     65535u * static_cast<uint32_t>(kQmapExitBytes);
 constexpr uint32_t kMaxTableBytes = 16 * 1024 * 1024;
 constexpr uint32_t kMaxTextBytes = 8 * 1024 * 1024;
@@ -32,7 +34,7 @@ struct MapEntry {
 };
 
 // 懒加载缓存：qmap 按 id 切片解析；两个 blob 整体缓存（MAPINFOBASE 4.5KB、zh-Hans <1MB）。
-// 失败结果同样缓存（g_blobs_loaded 置位且 blob 为空），root 未切换时不重复读损坏 root。
+// 只有成功加载才置 g_blobs_loaded；失败不缓存，后续调用重试（文件可能晚于 root 生成）。
 std::unordered_map<int32_t, MapEntry> g_maps;
 std::string g_mapinfo_blob;
 std::string g_text_blob;
@@ -79,13 +81,15 @@ std::string join_path(const std::string& relative) {
 }
 
 bool parse_qmap(const std::string& bytes, MapEntry* out) {
-    if (bytes.size() < kQmapHeaderSize) return false;
+    // exit_count 位于 9+4096：先校验头部+矩阵完整，再解引用该偏移，短文件不得越界读。
+    const size_t exit_count_offset =
+        kQmapHeaderSize + contracts::kStaticMapTileSize;
+    if (bytes.size() < exit_count_offset + 2) return false;
     const uint8_t* p = reinterpret_cast<const uint8_t*>(bytes.data());
     if (std::memcmp(p, kQmapMagic, 5) != 0) return false;
-    const uint16_t exit_count = le16(p + 9 + contracts::kStaticMapTileSize);
-    const size_t expected =
-        kQmapHeaderSize + contracts::kStaticMapTileSize +
-        static_cast<size_t>(exit_count) * kQmapExitBytes;
+    const uint16_t exit_count = le16(p + exit_count_offset);
+    const size_t expected = exit_count_offset + 2 +
+                            static_cast<size_t>(exit_count) * kQmapExitBytes;
     if (bytes.size() < expected) return false;
     out->width = p[5];
     out->height = p[6];
@@ -94,7 +98,8 @@ bool parse_qmap(const std::string& bytes, MapEntry* out) {
     for (size_t i = 0; i < exit_count; ++i) {
         // QMAP1 exit 字节序为 {x, y, target_x, target_y, target_map_id}；
         // 契约结构体字段序为 {x, y, target_map_id, target_x, target_y}。
-        const uint8_t* e = p + kQmapHeaderSize + contracts::kStaticMapTileSize + i * kQmapExitBytes;
+        const uint8_t* e =
+            p + exit_count_offset + 2 + i * kQmapExitBytes;
         out->exits[i] = {e[0], e[1], e[4], e[2], e[3]};
     }
     return true;
@@ -116,17 +121,19 @@ const MapEntry* find_map_locked(int32_t id) {
 }
 
 bool ensure_blobs_locked() {
-    if (g_blobs_loaded) return !g_mapinfo_blob.empty() && !g_text_blob.empty();
+    if (g_blobs_loaded) return true;
     if (!g_root_set) return false;
-    g_blobs_loaded = true;  // 失败同样缓存：root 未切换时不重复读盘，错误在调用点返回。
     if (!read_file(join_path("tables/MAPINFOBASE.bin"), kMaxTableBytes, &g_mapinfo_blob) ||
         g_mapinfo_blob.size() < 6 ||
         !read_file(join_path("text/zh-Hans.bin"), kMaxTextBytes, &g_text_blob) ||
         g_text_blob.size() < 4) {
+        // 失败不置 g_blobs_loaded：root 可能先设置、文件后生成（materialize 写入顺序），
+        // 每次调用重试直到成功；root 切换仍走 set_root 清缓存。
         g_mapinfo_blob.clear();
         g_text_blob.clear();
         return false;
     }
+    g_blobs_loaded = true;
     return true;
 }
 

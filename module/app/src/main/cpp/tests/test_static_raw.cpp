@@ -5,6 +5,8 @@
 #include "plugins/core.data/static_raw.h"
 
 #include <sys/stat.h>
+#include <dirent.h>
+#include <unistd.h>
 
 #include <array>
 #include <atomic>
@@ -104,6 +106,21 @@ std::string make_root(const char* name) {
         ++g_fail;
     }
     return root;
+}
+
+// 递归删除：上一轮运行的残留文件会破坏「文件缺失/后补」类用例的前置状态。
+void remove_tree(const std::string& path) {
+    DIR* dir = ::opendir(path.c_str());
+    if (dir != nullptr) {
+        while (dirent* entry = ::readdir(dir)) {
+            const std::string name = entry->d_name;
+            if (name == "." || name == "..") continue;
+            const std::string child = path + "/" + name;
+            remove_tree(child);
+        }
+        ::closedir(dir);
+    }
+    if (::unlink(path.c_str()) != 0) ::rmdir(path.c_str());
 }
 
 // MAPINFOBASE 合成：2 条记录，record_size=4（u16 文本 id + 2 字节填充）。
@@ -274,6 +291,70 @@ void test_root_switch_clears_cache(const std::string& good, const std::string& b
     CHECK(raw::map_name(0, &name) && !name.empty());
 }
 
+// 截断 qmap 边界：exit_count 位于 9+4096，解析必须先保证该偏移可读且出口区完整。
+void test_truncated_qmaps(const std::string& root) {
+    raw::set_root(root);
+    const std::string full = make_qmap(35, 25, 0, {{1, 2, 3, 4, 5}, {10, 20, 30, 40, 50}});
+    CHECK(full.size() == 9 + 4096 + 2 + 10);
+    struct Case {
+        int32_t id;
+        size_t size;
+        const char* what;
+    };
+    // 11：header+exit_count 低 2 字节（< 9+4096+2，读 exit_count 前被拦）；
+    // 4106：矩阵缺 1 字节；4108：exit_count 完整但出口区只 1 字节；
+    // 4115/4116：出口区缺 2/1 字节。全部必须返回 false。
+    const Case cases[] = {
+        {8, 11, "header short"},
+        {9, 4106, "matrix truncated"},
+        {10, 4108, "exits truncated"},
+        {11, 4115, "exits truncated by 2"},
+        {12, 4116, "exits truncated by 1"},
+    };
+    for (const Case& c : cases) {
+        CHECK(write_file(root + "/maps/m" + std::to_string(c.id) + ".qmap",
+                         full.substr(0, c.size)));
+    }
+    int32_t w = 0;
+    int32_t h = 0;
+    for (const Case& c : cases) {
+        CHECK(!raw::map_info(c.id, &w, &h));  // c.what
+        uint8_t tiles[kTileBytes] = {};
+        uint32_t size = 0;
+        CHECK(!raw::map_tiles(c.id, tiles, sizeof(tiles), &size));
+        uint32_t count = 0;
+        CHECK(!raw::map_exits(c.id, nullptr, 0, &count));
+        CHECK(count == 0);  // 解析失败不得写 count
+    }
+}
+
+// 文件晚于 root 生成：blob 读取失败不永久缓存，补齐后同一 root 上可重试成功。
+void test_late_files(const std::string& map_late, const std::string& blob_late) {
+    // qmap 后补：blob 就绪、地图缺失 -> 补写 qmap 后直接可读。
+    CHECK(write_file(map_late + "/tables/MAPINFOBASE.bin", make_mapinfo_blob()));
+    CHECK(write_file(map_late + "/text/zh-Hans.bin", make_text_blob()));
+    raw::set_root(map_late);
+    int32_t w = 0;
+    int32_t h = 0;
+    CHECK(raw::ready());
+    CHECK(!raw::map_info(3, &w, &h));
+    CHECK(write_file(map_late + "/maps/m3.qmap",
+                     make_qmap(35, 25, 0, {{1, 2, 3, 4, 5}, {10, 20, 30, 40, 50}})));
+    CHECK(raw::map_info(3, &w, &h) && w == 35 && h == 25);
+
+    // blob 后补：地图就绪、blob 缺失 -> 补写后 ready 与 map_name 恢复。
+    CHECK(write_file(blob_late + "/maps/m3.qmap",
+                     make_qmap(35, 25, 0, {{1, 2, 3, 4, 5}, {10, 20, 30, 40, 50}})));
+    raw::set_root(blob_late);
+    std::string name;
+    CHECK(!raw::ready());
+    CHECK(!raw::map_name(0, &name));
+    CHECK(write_file(blob_late + "/tables/MAPINFOBASE.bin", make_mapinfo_blob()));
+    CHECK(write_file(blob_late + "/text/zh-Hans.bin", make_text_blob()));
+    CHECK(raw::ready());
+    CHECK(raw::map_name(0, &name) && name == kExpectedMap0Name);
+}
+
 void test_malformed_blobs(const std::string& small_record, const std::string& thin_text) {
     // record_size < 2：装不下文本 id 的 u16。blob 本身可加载（>=6 字节），ready 仍为 true。
     raw::set_root(small_record);
@@ -436,6 +517,7 @@ void test_base_assets_match_legacy_json(const std::string& root) {
 }  // namespace
 
 int main() {
+    remove_tree("/tmp/static_raw_tests");
     const std::string good = make_root("good");
     CHECK(write_file(good + "/tables/MAPINFOBASE.bin", make_mapinfo_blob()));
     CHECK(write_file(good + "/text/zh-Hans.bin", make_text_blob()));
@@ -471,10 +553,16 @@ int main() {
         CHECK(write_file(thin_text + "/text/zh-Hans.bin", blob));
     }
 
+    const std::string truncated = make_root("truncated");
+    const std::string map_late = make_root("map_late");
+    const std::string blob_late = make_root("blob_late");
+
     test_not_ready();
     test_synthetic_root(good);
     test_root_switch_clears_cache(good, bad);
     test_malformed_blobs(small_record, thin_text);
+    test_truncated_qmaps(truncated);
+    test_late_files(map_late, blob_late);
     test_concurrent_access(good);
 #ifdef HAVE_BASE_ASSETS
 #ifdef HAVE_LEGACY_JSON
