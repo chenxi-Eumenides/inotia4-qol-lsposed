@@ -237,7 +237,7 @@ object RawStaticData {
      * 与 [map] 不同：本函数绝不触发解码，HTTP 线程可安全调用。
      */
     internal fun preparedMapLocked(context: Context, mapId: Int): RawMap? {
-        if (mapId < 0) return null
+        if (mapId < 0 || !mapsPrepared) return null
         synchronized(lock) {
             val key = "maps/m$mapId"
             val entry = peekActiveManifest(context)?.optJSONObject("assets")?.optJSONObject(key)
@@ -1110,11 +1110,14 @@ object RawStaticData {
         }
     }
 
-    private fun readJsonObject(file: File): JSONObject? = try {
-        JSONObject(file.readText(Charsets.UTF_8))
-    } catch (t: Throwable) {
-        LogFile.error(LogDomain.HTTP, "raw manifest unreadable: ${file.name}", t)
-        null
+    private fun readJsonObject(file: File): JSONObject? {
+        if (!file.isFile) return null
+        return try {
+            JSONObject(file.readText(Charsets.UTF_8))
+        } catch (t: Throwable) {
+            LogFile.error(LogDomain.HTTP, "raw manifest unreadable: ${file.name}", t)
+            null
+        }
     }
 
     /** 基线 manifest：模块 assets 缺失时为 null（全部资源走运行时路径）。 */

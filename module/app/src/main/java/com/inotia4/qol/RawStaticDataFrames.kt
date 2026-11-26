@@ -127,7 +127,6 @@ internal object RawStaticDataFrames {
                         // 里程碑当帧发出：派生后台任务立即开始，HTTP 端点立即可读
                         // active manifest；maps 完整性由 fastPath 单独判定，缺图时后续
                         // 只跑 MAPS，不重解码/切表；完整时 pass0 直接激活。
-                        if (fastPath) RawStaticData.mapsPrepared = true
                         stage = Stage.VARIANT
                         return PROGRESS_TABLES
                     }
@@ -136,14 +135,10 @@ internal object RawStaticDataFrames {
                 Stage.NATIVE_FILES -> {
                     if (!stepNativeFiles(context, frame, deadline)) return PROGRESS_NONE
                     stage = if (nativePass == 0) {
-                        if (fastPath) {
-                            // fastPath：pass0 清单来自 active manifest（当前变体已准备
-                            // 数据，非基线回退），materialize 完成即激活——inventory 等
-                            // native 消费方立即就绪，不等 pass1。
-                            Stage.NATIVE_ACTIVATE
-                        } else if (tablesOnlyFastPath) {
-                            // 表与文本已由 CHECK 证明当前变体就绪；pass0 materialize
-                            // 后仅补地图，不重跑 GAME/TEXT/TABLES。
+                        if (fastPath || tablesOnlyFastPath) {
+                            // 快路径先 materialize active/base 文件，但必须等 MAPS
+                            // 逐图校验当前 container_hash 后才激活 native root；
+                            // 避免地图独立更新时把旧 QMAP 提前暴露给传送。
                             Stage.MAPS_LIST
                         } else {
                             // 非 fastPath：pass0 只 materialize 不激活，变体地图就绪前
@@ -174,8 +169,7 @@ internal object RawStaticDataFrames {
                         // active.json 缺失但 variants/<id>.json 完整的重装场景）。
                         fastPath = RawStaticData.preparedFastPathConfirmed(context)
                         if (fastPath) {
-                            RawStaticData.mapsPrepared = true
-                            stage = Stage.NATIVE_FILES
+                            stage = Stage.MAPS_LIST
                             return PROGRESS_TABLES
                         }
                         // active maps 不完整但当前变体的表/文本/eventdata 已完整：跳过
@@ -188,9 +182,10 @@ internal object RawStaticDataFrames {
                             return PROGRESS_NONE
                         }
                     }
-                    // 快路径的 blob 完整性由 HTTP preparedTable/preparedMap 读取时校验；
-                    // 非快路径刚写完并校验过，native 激活不阻塞在这些 517 文件校验上。
-                    stage = Stage.NATIVE_FILES
+                    // fastPath 已确认的清单仍需 MAPS 逐图校验 container_hash 后才
+                    // 激活；未确认时必须进入 GAME 解码重准备，不能回到 NATIVE_FILES
+                    // 形成循环。
+                    stage = if (fastPath) Stage.MAPS_LIST else Stage.GAME
                 }
                 Stage.GAME -> {
                     val container = RawStaticData.decodeGameContainer(context)
