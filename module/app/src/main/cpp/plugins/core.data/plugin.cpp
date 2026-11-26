@@ -15,6 +15,7 @@
 #include "contracts/http.h"
 #include "contracts/static_data.h"
 #include "json.h"
+#include "static_raw.h"
 
 namespace qol::features::core_data {
 namespace {
@@ -53,8 +54,8 @@ void write_log(int level, const char* message) {
 }
 contracts::QolStaticDataApi g_static_data_api{};
 
-// maps/tiles.json 体积较大且 static.data 调用只读，首次调用时整体解码一次后复用，
-// 避免每次 map_info/map_tiles 都复制并解析原始资产。
+// raw root（static_raw）缺失时的兼容回退：maps/tiles.json 体积较大且只在 raw 未命中时
+// 整体解码一次后复用；raw 命中的读取不经过此缓存。
 struct CachedMap {
     int32_t width = contracts::kStaticMapTileDim;
     int32_t height = contracts::kStaticMapTileDim;
@@ -489,6 +490,16 @@ const contracts::HttpEndpointDescriptor kHttpEndpoints[] = {
 };
 
 QolResult static_map_name(int32_t map_id, char* out, uint32_t capacity, uint32_t* out_size) {
+    if (out_size == nullptr) return invalid_argument("null output size");
+    // raw 命中即返回，不再读 JSON；未命中回退 catalog JSON（本阶段兼容）。
+    std::string name;
+    if (static_raw::map_name(map_id, &name)) {
+        if (name.size() > capacity || (name.size() > 0 && out == nullptr))
+            return contracts::error(kQolErrBlocked, "static output buffer too small", 29);
+        *out_size = static_cast<uint32_t>(name.size());
+        if (!name.empty()) std::memcpy(out, name.data(), name.size());
+        return contracts::ok();
+    }
     std::string source;
     JsonValue root;
     const JsonValue* records = nullptr;
@@ -498,17 +509,27 @@ QolResult static_map_name(int32_t map_id, char* out, uint32_t capacity, uint32_t
         return contracts::error(kQolErrNotFound, "map not found", 13);
     const JsonValue& record = records->items[static_cast<size_t>(map_id)];
     if (record.type != JsonValue::Type::kObject) return contracts::error(kQolErrNotFound, "map not found", 13);
-    const std::string name = record.opt_string("text_0");
-    if (out_size == nullptr) return invalid_argument("null output size");
-    *out_size = static_cast<uint32_t>(name.size());
+    name = record.opt_string("text_0");
     if (name.size() > capacity || (name.size() > 0 && out == nullptr))
         return contracts::error(kQolErrBlocked, "static output buffer too small", 29);
+    *out_size = static_cast<uint32_t>(name.size());
     if (!name.empty()) std::memcpy(out, name.data(), name.size());
     return contracts::ok();
 }
 
 QolResult static_map_exits(int32_t map_id, contracts::QolStaticMapExit* out,
                            uint32_t capacity, uint32_t* out_count) {
+    if (out_count == nullptr) return invalid_argument("null output count");
+    // raw 命中即返回；命中但容量不足时不得回退 JSON（raw 是唯一事实来源，JSON 会误报 NotFound）。
+    uint32_t raw_count = 0;
+    if (static_raw::map_exits(map_id, out, capacity, &raw_count)) {
+        *out_count = raw_count;
+        return contracts::ok();
+    }
+    if (raw_count != 0) {
+        *out_count = raw_count;
+        return contracts::error(kQolErrBlocked, "static output buffer too small", 29);
+    }
     std::string source;
     JsonValue root;
     if (!copy_asset("maps/exits.json", &source) || !parse_json(source, &root) ||
@@ -519,7 +540,6 @@ QolResult static_map_exits(int32_t map_id, contracts::QolStaticMapExit* out,
     const JsonValue* exits = map == nullptr ? nullptr : map->find("exits");
     if (exits == nullptr || exits->type != JsonValue::Type::kArray)
         return contracts::error(kQolErrNotFound, "map exits not found", 19);
-    if (out_count == nullptr) return invalid_argument("null output count");
     *out_count = static_cast<uint32_t>(exits->items.size());
     if (exits->items.size() > capacity || (!exits->items.empty() && out == nullptr))
         return contracts::error(kQolErrBlocked, "static output buffer too small", 29);
@@ -552,6 +572,12 @@ QolResult static_map_exits(int32_t map_id, contracts::QolStaticMapExit* out,
 
 QolResult static_map_info(int32_t map_id, contracts::QolStaticMapInfo* out) {
     if (out == nullptr) return invalid_argument("null map info");
+    int32_t raw_width = 0;
+    int32_t raw_height = 0;
+    if (static_raw::map_info(map_id, &raw_width, &raw_height)) {
+        *out = {map_id, raw_width, raw_height};
+        return contracts::ok();
+    }
     if (!ensure_map_cache()) return contracts::error(kQolErrNotReady, "static tiles unavailable", 25);
     std::lock_guard<std::mutex> lock(g_map_cache_mutex);
     const auto found = g_map_cache.find(map_id);
@@ -566,6 +592,11 @@ QolResult static_map_tiles(int32_t map_id, uint8_t* out_tiles, uint32_t capacity
     if (out_tiles == nullptr || out_size == nullptr ||
         capacity < contracts::kStaticMapTileSize)
         return invalid_argument("invalid map tiles output");
+    uint32_t raw_size = 0;
+    if (static_raw::map_tiles(map_id, out_tiles, capacity, &raw_size)) {
+        *out_size = raw_size;
+        return contracts::ok();
+    }
     if (!ensure_map_cache()) return contracts::error(kQolErrNotReady, "static tiles unavailable", 25);
     std::lock_guard<std::mutex> lock(g_map_cache_mutex);
     const auto found = g_map_cache.find(map_id);

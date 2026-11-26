@@ -8,6 +8,7 @@
 #include "infra/log/qol_log.h"
 #include "infra/scheduler.h"
 #include "plugins/core.data/plugin.h"
+#include "plugins/core.data/static_raw.h"
 
 // gamebridge.cpp 定义（JNI_OnLoad 缓存）。
 JavaVM* g_jvm();
@@ -93,6 +94,17 @@ Java_com_inotia4_qol_NativeBridge_nativeCoreDataFinish(JNIEnv*, jclass) {
 extern "C" JNIEXPORT void JNICALL
 Java_com_inotia4_qol_NativeBridge_nativeCoreDataCancel(JNIEnv*, jclass) {
     qol::features::core_data::cancel_asset_import();
+}
+
+// Phase 2A：注入 raw 静态数据 root（static-raw 布局见 static_raw.h）。
+// Kotlin materialize 接线在 Phase 2；本入口仅落 JNI 面，当前无 Kotlin 调用方。
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_inotia4_qol_NativeBridge_nativeSetStaticRawRoot(JNIEnv* env, jclass, jstring path) {
+    bool valid = true;
+    const std::string root = read_asset_path(env, path, &valid);
+    if (!valid || root.empty()) return JNI_FALSE;
+    qol::features::core_data::static_raw::set_root(root);
+    return JNI_TRUE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

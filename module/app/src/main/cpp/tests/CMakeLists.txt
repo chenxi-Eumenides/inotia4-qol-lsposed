@@ -2102,6 +2102,7 @@ add_executable(core_data_plugin_tests
     test_core_data_plugin.cpp
     ${CPP_DIR}/plugins/core.data/plugin.cpp
     ${CPP_DIR}/plugins/core.data/json.cpp
+    ${CPP_DIR}/plugins/core.data/static_raw.cpp
     ${CPP_DIR}/host/http_registry.cpp
     ${CPP_DIR}/host/http_dispatch.cpp
 )
@@ -2110,6 +2111,21 @@ target_compile_features(core_data_plugin_tests PRIVATE cxx_std_17)
 set_target_properties(core_data_plugin_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 target_link_libraries(core_data_plugin_tests PRIVATE Threads::Threads)
 add_test(NAME core_data_plugin_tests COMMAND core_data_plugin_tests)
+
+# Phase 2A：static_raw 宿主读取器（blob/qmap 边界 + root 切换清缓存 + 基线资产与旧 JSON 对拍）。
+add_executable(static_raw_tests
+    test_static_raw.cpp
+    ${CPP_DIR}/plugins/core.data/static_raw.cpp
+    ${CPP_DIR}/plugins/core.data/json.cpp
+)
+target_include_directories(static_raw_tests PRIVATE ${CPP_DIR})
+target_compile_features(static_raw_tests PRIVATE cxx_std_17)
+set_target_properties(static_raw_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_link_libraries(static_raw_tests PRIVATE Threads::Threads)
+target_compile_definitions(static_raw_tests PRIVATE
+    QOL_STATIC_RAW_TEST_ASSETS_DIR="${CPP_DIR}/../assets/static-raw/base"
+    QOL_STATIC_RAW_TEST_JSON_DIR="${CPP_DIR}/../../../../../apk/static-data/json")
+add_test(NAME static_raw_tests COMMAND static_raw_tests)
 
 # P5-4-3：system_facts query handler 与真实 events diff builder 的
 # 注册/快照/身份降级/注销接缝。

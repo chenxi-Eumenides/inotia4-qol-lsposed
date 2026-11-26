@@ -95,6 +95,8 @@ object NativeBridge {
     external fun nativeCoreDataFinish(): Boolean
     external fun nativeCoreDataCancel()
     external fun nativeCoreDataSetAsset(path: String, bytes: ByteArray): Boolean
+    // Phase 2A raw root 注入：仅声明，materialize 接线在 Phase 2。
+    external fun nativeSetStaticRawRoot(path: String): Boolean
     external fun nativeDecodeGameResource(container: ByteArray): ByteArray?
     external fun nativeDynamicFrameStart(): Boolean
     external fun nativeDynamicFrameStop(): Boolean
