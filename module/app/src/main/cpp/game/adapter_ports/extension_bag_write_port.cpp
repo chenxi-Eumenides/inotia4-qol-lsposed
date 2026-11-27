@@ -374,7 +374,8 @@ QolResult write_extension_original_bag_item(int32_t bag, void** out_item) {
         return error_result(kQolErrInvalidArgument, kInvalidArgument);
     }
     if (g_base == 0) return not_ready();
-    auto* table = reinterpret_cast<void**>(g_base + G_BAG_TABLE_VMA);
+    auto* table_slot = reinterpret_cast<void***>(g_base + G_BAG_TABLE_VMA);
+    void** table = table_slot != nullptr ? *table_slot : nullptr;
     if (table == nullptr) return not_ready();
     *out_item = table[bag];
     return contracts::ok();
@@ -385,7 +386,8 @@ QolResult write_extension_set_original_bag_item(int32_t bag, void* item) {
         return error_result(kQolErrInvalidArgument, kInvalidArgument);
     }
     if (g_base == 0) return not_ready();
-    auto* table = reinterpret_cast<void**>(g_base + G_BAG_TABLE_VMA);
+    auto* table_slot = reinterpret_cast<void***>(g_base + G_BAG_TABLE_VMA);
+    void** table = table_slot != nullptr ? *table_slot : nullptr;
     if (table == nullptr) return not_ready();
     table[bag] = item;
     return contracts::ok();
