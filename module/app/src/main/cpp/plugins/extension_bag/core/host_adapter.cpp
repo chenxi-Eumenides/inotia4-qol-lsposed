@@ -503,7 +503,32 @@ bool extension_handle_backpack_equip() {
         source_bag = -1;
         source_slot = -1;
     }
-    if (item == nullptr) return false;
+    if (item == nullptr && ::qol::extension_bag::access::host().item_facts != nullptr &&
+        ::qol::extension_bag::access::host().item_facts->detail_item_context != nullptr) {
+        // UIDesc 数据未暴露时，用详情上下文定位原版槽位，避免把原版袋物品
+        // 交给原版按钮后无法核对来源。
+        qol::contracts::QolItemDetailContext detail{};
+        if (qol::contracts::succeeded(
+                ::qol::extension_bag::access::host().item_facts->detail_item_context(&detail)) &&
+            detail.bag >= 0 && detail.bag < virtual_bag::kOriginalTransactionBagCount &&
+            detail.slot >= 0 && detail.slot < virtual_bag::kSlotCount) {
+            void* slot_item = nullptr;
+            if (inventory_slot_locked(detail.bag, detail.slot, &slot_item)) {
+                item = slot_item;
+                source_bag = detail.bag;
+                source_slot = detail.slot;
+            }
+        }
+    }
+    if (item == nullptr) {
+        QOL_LOG_WARN(QolDomain::kExtensionBag,
+                     "backpack equip probe rejected item_unavailable native_empty=%d",
+                     native_bag_slot_available() ? 1 : 0);
+        return false;
+    }
+    QOL_LOG_INFO(QolDomain::kExtensionBag,
+                 "backpack equip probe resolved item=%p src=%d/%d", item, source_bag,
+                 source_slot);
     const bool module_source = module_slot_of_item_locked(item, &source_bag, &source_slot);
     if (module_source &&
         (!virtual_bag::valid_index(source_bag) || source_slot < 0 ||
