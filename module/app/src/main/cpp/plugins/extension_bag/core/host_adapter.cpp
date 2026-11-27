@@ -165,6 +165,13 @@ bool equip_original_backpack_to_native_locked(::qol::extension_bag::ReentryLock&
 }
 }  // namespace
 
+bool extension_equip_original_backpack_to_native_locked(
+    ::qol::extension_bag::ReentryLock& lock, void* item, int native_slot, int* source_bag,
+    int* source_slot) {
+    return equip_original_backpack_to_native_locked(lock, item, native_slot, source_bag,
+                                                    source_slot);
+}
+
 // P3 袋解除（对齐原版 UIEquip_ButtonUnequipExe desc_type=1 语义）：
 // 非空 → kNotEmpty（弹窗 7，b8084）；原版袋 0..4 全满 → kNoSpace（弹窗 6，
 // b809c）；成功 = 按袋类型重建 count-1 背包物品入库（源袋优先、显式跳过
