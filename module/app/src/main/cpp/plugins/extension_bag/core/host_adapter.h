@@ -10,10 +10,6 @@ ExtensionBagEquipResult equip_extension_bag_item_locked(::qol::extension_bag::Re
 bool equip_module_item_on_character_locked(::qol::extension_bag::ReentryLock& lock,
                                             void* character, void* item, int source_bag,
                                             int source_slot);
-// 原版袋背包物品写回原版空袋槽；成功/已回滚返回 true，源物品未移除返回 false。
-bool extension_equip_original_backpack_to_native_locked(
-    ::qol::extension_bag::ReentryLock& lock, void* item, int native_slot, int* source_bag,
-    int* source_slot);
 void finish_extension_equip_ui_locked(int internal_bag, void* moving_control);
 int first_empty_extension_bag_locked();
 bool extension_confirm_use_item(void* item);

@@ -171,23 +171,17 @@ bool handle_bag_drop_release_locked(::qol::extension_bag::ReentryLock& lock, int
             return moved;
         }
         const int original_target_bag = original_bag_button_index(x, y);
-        if (original_target_bag >= 1 && original_target_bag <= 4) {
+        if (original_target_bag >= 0 && original_target_bag <= 4) {
             void* data = extension_bag_ui_data(moving_control);
             void* item = data != nullptr ? *reinterpret_cast<void**>(data) : nullptr;
             if (item_type_is(item, qol::contracts::QolItemType::kBackpack)) {
-                int source_bag = -1;
-                int source_slot = -1;
-                if (extension_equip_original_backpack_to_native_locked(
-                        lock, item, original_target_bag, &source_bag, &source_slot)) {
-                    reset_drag_state_locked(moving_control);
+                const int target = first_empty_extension_bag_locked();
+                if (target >= 0) {
                     QOL_LOG_INFO(QolDomain::kExtensionBag,
-                                 "backpack original drop equipped target=%d src=%d/%d",
-                                 original_target_bag, source_bag, source_slot);
-                    return true;
+                                 "backpack original drop routed to extension target=%d original=%d",
+                                 target, original_target_bag);
+                    return try_equip_on_extension_tab_drop_locked(lock, target, moving_control);
                 }
-                QOL_LOG_WARN(QolDomain::kExtensionBag,
-                             "backpack original drop rejected target=%d src=%d/%d",
-                             original_target_bag, source_bag, source_slot);
             }
         }
         QOL_LOG_WARN(QolDomain::kExtensionBag, "drop reject original->extension no extension tab hit x=%lld y=%lld",
