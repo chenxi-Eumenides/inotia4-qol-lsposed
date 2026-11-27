@@ -433,12 +433,27 @@ bool extension_handle_backpack_equip() {
     if (!module_source && ::qol::extension_bag::access::host().inventory_extras != nullptr &&
         ::qol::extension_bag::access::host().inventory_extras->read.empty_bag_slot != nullptr) {
         int32_t native_empty = -1;
-        const QolResult empty_result = ::qol::extension_bag::access::host()
-                                           .inventory_extras->read.empty_bag_slot(&native_empty);
+        const auto* extras = ::qol::extension_bag::access::host().inventory_extras;
+        const QolResult empty_result = extras->read.empty_bag_slot(&native_empty);
+        uint32_t word = 0;
+        const bool capacity_ready =
+            native_empty >= 1 && native_empty <= 4 &&
+            ::qol::extension_bag::access::host().write_port != nullptr &&
+            ::qol::extension_bag::access::host().write_port->ui.bag_capacity_word != nullptr &&
+            qol::contracts::succeeded(
+                ::qol::extension_bag::access::host().write_port->ui.bag_capacity_word(
+                    native_empty, &word)) &&
+            ((word & 0x1FFFFFFu) == 4 || (word & 0x1FFFFFFu) == 8 ||
+             (word & 0x1FFFFFFu) == 12 || (word & 0x1FFFFFFu) == 16);
         QOL_LOG_INFO(QolDomain::kExtensionBag,
-                     "backpack equip probe native_empty=%d ok=%d src=%d/%d",
-                     native_empty, qol::contracts::succeeded(empty_result) ? 1 : 0, source_bag,
-                     source_slot);
+                     "backpack equip probe native_empty=%d ok=%d capacity_ready=%d src=%d/%d",
+                     native_empty, qol::contracts::succeeded(empty_result) ? 1 : 0,
+                     capacity_ready ? 1 : 0, source_bag, source_slot);
+        // 旧存档的空袋槽已经是合法袋对象，原版按钮路径可正常装备；新存档
+        // 的空槽容量字为 0，原版路径删源后不会建袋，必须走扩展袋事务。
+        if (capacity_ready) return false;
+        QOL_LOG_WARN(QolDomain::kExtensionBag,
+                     "backpack native slot uninitialized, route to extension bag");
     }
     if (module_source && native_bag_slot_available()) {
         const auto* extras = ::qol::extension_bag::access::host().inventory_extras;
