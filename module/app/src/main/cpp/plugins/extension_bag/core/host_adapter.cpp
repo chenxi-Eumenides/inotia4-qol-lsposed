@@ -31,8 +31,10 @@
 #include "plugins/extension_bag/core/tabs.h"
 #include "plugins/extension_bag/core/host_adapter.h"
 #include "plugins/extension_bag/model/store_sell_rules.h"
+#include "plugins/extension_bag/model/bag_catalog.h"
 #include "plugins/extension_bag/usecases/set_bag_count.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -63,6 +65,104 @@ struct UnequipHostCapacityGuard {
         }
     }
 };
+
+// 原版袋物品的 native 装备回退：v1.4.5 原版按钮路径删源后未写入目标袋，
+// 由模块用同一 payload 重建对象并写入 empty_bag_slot() 返回的原版袋槽。
+// 返回 true 表示路径已处理（成功或已回滚），调用方不得再交给原版按钮，
+// 避免二次删除。返回 false 仅当源物品尚未被移除。
+bool equip_original_backpack_to_native_locked(::qol::extension_bag::ReentryLock& lock,
+                                              void* item, int native_slot, int* out_source_bag,
+                                              int* out_source_slot) {
+    if (!lock.owns_lock() || item == nullptr || native_slot < 1 || native_slot > 4) return false;
+    int source_bag = -1;
+    int source_slot = -1;
+    for (int bag = 0; bag < virtual_bag::kOriginalTransactionBagCount && source_bag < 0; ++bag) {
+        for (int slot = 0; slot < virtual_bag::kSlotCount; ++slot) {
+            void* current = nullptr;
+            if (inventory_slot_locked(bag, slot, &current) && current == item) {
+                source_bag = bag;
+                source_slot = slot;
+                break;
+            }
+        }
+    }
+    if (out_source_bag != nullptr) *out_source_bag = source_bag;
+    if (out_source_slot != nullptr) *out_source_slot = source_slot;
+    if (source_bag < 0 || source_slot < 0) return false;
+
+    std::array<uint8_t, virtual_bag::kSerializedItemBuffer> payload{};
+    int payload_size = 0;
+    if (!serialize_item_payload_locked(item, &payload, &payload_size)) return false;
+
+    if (!remove_item_direct_unlocked(lock, source_bag, source_slot, item,
+                                     "backpack native equip")) {
+        return false;
+    }
+
+    const auto restore_source = [&]() {
+        uint32_t rollback_handle = 0;
+        void* rebuilt = load_item_payload_tracked_locked(
+            payload.data(), payload_size, "backpack native equip rollback", &rollback_handle);
+        if (rebuilt != nullptr && extension_save_item_on_empty(rebuilt, source_bag)) {
+            handover_tracked_item_locked(rollback_handle, rebuilt,
+                                         "backpack native equip rollback handover");
+            return true;
+        }
+        if (rebuilt != nullptr) {
+            release_tracked_item_locked(rollback_handle, rebuilt,
+                                        "backpack native equip rollback release");
+        }
+        return false;
+    };
+
+    uint32_t native_handle = 0;
+    void* native_item = load_item_payload_tracked_locked(
+        payload.data(), payload_size, "backpack native equip", &native_handle);
+    if (native_item == nullptr) {
+        const bool restored = restore_source();
+        QOL_LOG_WARN(QolDomain::kExtensionBag,
+                     "backpack native equip failed stage=load restored=%d src=%d/%d slot=%d",
+                     restored ? 1 : 0, source_bag, source_slot, native_slot);
+        return true;
+    }
+    const auto* write_api = extension_bag_write_api();
+    if (write_api == nullptr || write_api->ui.set_original_bag_item == nullptr ||
+        write_api->ui.bag_capacity_word == nullptr ||
+        !qol::contracts::succeeded(
+            write_api->ui.set_original_bag_item(native_slot, native_item))) {
+        release_tracked_item_locked(native_handle, native_item,
+                                    "backpack native equip set failed");
+        const bool restored = restore_source();
+        QOL_LOG_WARN(QolDomain::kExtensionBag,
+                     "backpack native equip failed stage=set restored=%d src=%d/%d slot=%d",
+                     restored ? 1 : 0, source_bag, source_slot, native_slot);
+        return true;
+    }
+    uint32_t word = 0;
+    const int capacity = qol::contracts::succeeded(
+                             write_api->ui.bag_capacity_word(native_slot, &word))
+                             ? static_cast<int>(word & 0x1FFFFFFu)
+                             : 0;
+    if (capacity != 4 && capacity != 8 && capacity != 12 && capacity != 16) {
+        (void)write_api->ui.set_original_bag_item(native_slot, nullptr);
+        release_tracked_item_locked(native_handle, native_item,
+                                    "backpack native equip capacity rollback");
+        const bool restored = restore_source();
+        QOL_LOG_WARN(QolDomain::kExtensionBag,
+                     "backpack native equip failed stage=capacity restored=%d src=%d/%d slot=%d",
+                     restored ? 1 : 0, source_bag, source_slot, native_slot);
+        return true;
+    }
+    handover_tracked_item_locked(native_handle, native_item, "backpack native equip handover");
+    if (write_api->ui.refresh_bag_area != nullptr) (void)write_api->ui.refresh_bag_area();
+    if (write_api->ui.refresh_item_area != nullptr) (void)write_api->ui.refresh_item_area();
+    extension_description_set_off();
+    clear_original_desc_locked();
+    QOL_LOG_INFO(QolDomain::kExtensionBag,
+                 "backpack native equip ok slot=%d src=%d/%d capacity=%d",
+                 native_slot, source_bag, source_slot, capacity);
+    return true;
+}
 }  // namespace
 
 // P3 袋解除（对齐原版 UIEquip_ButtonUnequipExe desc_type=1 语义）：
@@ -440,7 +540,25 @@ bool extension_handle_backpack_equip() {
                      native_empty, qol::contracts::succeeded(empty_result) ? 1 : 0, source_bag,
                      source_slot);
     }
-    if (!module_source && native_bag_slot_available()) return false;
+    if (!module_source && native_bag_slot_available()) {
+        const auto* extras = ::qol::extension_bag::access::host().inventory_extras;
+        int32_t native_slot = -1;
+        if (extras != nullptr && extras->read.empty_bag_slot != nullptr &&
+            qol::contracts::succeeded(extras->read.empty_bag_slot(&native_slot)) &&
+            native_slot >= 1 && native_slot <= 4) {
+            int source_bag = -1;
+            int source_slot = -1;
+            if (equip_original_backpack_to_native_locked(lock, item, native_slot, &source_bag,
+                                                         &source_slot)) {
+                return true;
+            }
+            QOL_LOG_WARN(QolDomain::kExtensionBag,
+                         "backpack native equip rejected src=%d/%d slot=%d",
+                         source_bag, source_slot, native_slot);
+        }
+        // 原版袋物品无法由模块安全接管时保持原版路径；此时不删除源物品。
+        return false;
+    }
     if (module_source && native_bag_slot_available()) {
         const auto* extras = ::qol::extension_bag::access::host().inventory_extras;
         const auto* write_port = ::qol::extension_bag::access::host().write_port;
