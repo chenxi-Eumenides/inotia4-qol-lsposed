@@ -705,6 +705,25 @@ std::string import_bundle_file(const std::string& path, int slot) {
             SAVE_BACKUP_LOG_ERROR("fail op=verify reason=checksum_mismatch");
             return result_error("backup checksum mismatch");
         }
+        // c18q 诊断：bundle 是否携带 C18Q 宝石伴生段（i4sum/gems/prefix），以及目标
+        // 身份是否为 c18q。只读，不影响导入路径。
+        SB_LOG("diag import bundle_version=%u slot=%d c18q_managed=%d i4sum=%d gems=%d prefix=%zu",
+               static_cast<unsigned>(parsed.bundle_version), slot, parsed.c18q_managed ? 1 : 0,
+               parsed.has_c18q_i4sum ? 1 : 0, parsed.has_c18q_gems ? 1 : 0,
+               parsed.c18q_prefix.size());
+        bool diag_target_series_c18q = false;
+        {
+            const auto diag_ctx = save_backup::state::snapshot();
+            qol::contracts::QolGameIdentity diag_identity{};
+            if (diag_ctx.game != nullptr && diag_ctx.game->game_identity.read != nullptr &&
+                qol::contracts::succeeded(diag_ctx.game->game_identity.read(&diag_identity)) &&
+                diag_identity.series_name != nullptr) {
+                diag_target_series_c18q = std::strcmp(diag_identity.series_name, "c18q") == 0;
+            }
+        }
+        if (!parsed.c18q_managed && diag_target_series_c18q) {
+            SB_LOG("diag import c18q_companions_absent reason=legacy_bundle");
+        }
         // module_state：新备份显式 0/1；旧备份无字段时按 module 是否为空推断。
         long long module_state_raw = -1;
         const bool has_module_state =
@@ -1178,6 +1197,23 @@ std::string import_bundle_file(const std::string& path, int slot) {
             if (!snapshot_c18q_target(stale)) return fail_c18q("rollback backup failed");
         }
 
+        // c18q 诊断：写回前后用 lstat 记录目标文件存在性与 prefix 数量。
+        auto diag_c18q_targets = [&]() {
+            struct stat diag_stat{};
+            const int diag_i4sum_exists =
+                ::lstat(i4sum_target.c_str(), &diag_stat) == 0 ? 1 : 0;
+            const int diag_gems_exists =
+                ::lstat(gems_target.c_str(), &diag_stat) == 0 ? 1 : 0;
+            const size_t diag_prefix_count =
+                qol::features::save_backup::list_c18q_prefix_files(data_dir, slot).size();
+            SB_LOG("diag import c18q_target slot=%d i4sum_exists=%d gems_exists=%d prefix_count=%zu",
+                   slot, diag_i4sum_exists, diag_gems_exists, diag_prefix_count);
+        };
+        SB_LOG("diag import c18q_write slot=%d i4sum=%d gems=%d prefix=%zu data_dir_empty=%d",
+               slot, parsed.has_c18q_i4sum ? 1 : 0, parsed.has_c18q_gems ? 1 : 0,
+               parsed.c18q_prefix.size(), data_dir.empty() ? 1 : 0);
+        diag_c18q_targets();
+
         // 修改阶段：i4sum → gems → prefix（先清后写）。remove_file 对不存在的目标成功且
         // 不计数；接管语义下「bundle 缺失 + 目标本就不存在」是无操作。
         size_t c18q_written = 0;
@@ -1218,6 +1254,9 @@ std::string import_bundle_file(const std::string& path, int slot) {
         }
         SB_LOG("save backup import: slot%d c18q companions wrote=%zu removed=%zu prefix=%zu",
                slot, c18q_written, c18q_removed, parsed.c18q_prefix.size());
+        SB_LOG("diag import c18q_written slot=%d written=%zu removed=%zu", slot, c18q_written,
+               c18q_removed);
+        diag_c18q_targets();
         return {};
     };
 

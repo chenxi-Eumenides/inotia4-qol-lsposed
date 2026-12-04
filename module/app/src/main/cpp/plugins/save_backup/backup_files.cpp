@@ -300,6 +300,8 @@ bool collect_c18q(int slot, SlotSnapshot& out, std::string& err) {
     }
     SAVE_BACKUP_LOG_DEBUG("save backup export slot=%d: c18q collected i4sum=%d gems=%d prefix=%zu",
            slot, out.c18q.has_i4sum ? 1 : 0, out.c18q.has_gems ? 1 : 0, out.c18q.prefix.size());
+    SAVE_BACKUP_LOG_INFO("diag export c18q slot=%d i4sum=%d gems=%d prefix=%zu",
+           slot, out.c18q.has_i4sum ? 1 : 0, out.c18q.has_gems ? 1 : 0, out.c18q.prefix.size());
     return true;
 }
 

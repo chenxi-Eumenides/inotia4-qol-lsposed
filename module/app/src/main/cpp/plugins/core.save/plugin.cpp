@@ -597,12 +597,17 @@ int32_t logic_clock_frame(int64_t frame, void*) {
 // hook:SAVE_Save handler。游戏可见 int = 原版真实返回（invoked=1）；
 // 协调器未执行原版（prepare 失败/旁路拒绝）返回 0（invoked=0，fail-closed）。
 int save_save_wrapper() {
-    if (!main_thread_now()) return 0;
+    if (!main_thread_now()) {
+        CS_LOG_INFO(kCoreSaveLogDomain, "diag save_return_zero reason=not_main_thread");
+        return 0;
+    }
     contracts::QolSlotSession session{-1, 0, 0};
     const bool ready = contracts::succeeded(slot_data_api().session(&session)) &&
                        session.state == static_cast<uint32_t>(
                            contracts::QolSlotSessionState::kReady) &&
                        save_coordinator_installed();
+    CS_LOG_INFO(kCoreSaveLogDomain, "diag save_enter caller=%p slot=%d state=%u ready=%d",
+                __builtin_return_address(0), session.slot, session.state, ready ? 1 : 0);
     if (!ready) {
         // c18q 诊断（DEBUG，默认关闭）：0x129f24 NOP 与源码注释不一致，待确认变体在
         // session 非 ready 时 SAVE_Save 的真实行为。两行区分事实：本行=wrapper 被调用，
@@ -611,12 +616,22 @@ int save_save_wrapper() {
         ::qol::features::core_save::core_save_log(
             0, __FILE__, __LINE__, "dispatch op=save_notready slot=%d state=%u", session.slot,
             session.state);
+        CS_LOG_INFO(kCoreSaveLogDomain, "diag save_notready slot=%d state=%u", session.slot,
+                    session.state);
         // session 非 ready：SAVE_Save 只在读档转换窗口内有合法语境（SAVE_LoadCharacterAll
         // 内部 bl）。按 loading 旁路矩阵经 Adapter 探针判定；拒绝/无凭据一律 0。
-        if (g_save_tx == nullptr || g_save_tx->probe_loading_bypass == nullptr) return 0;
+        if (g_save_tx == nullptr || g_save_tx->probe_loading_bypass == nullptr) {
+            CS_LOG_INFO(kCoreSaveLogDomain, "diag save_return_zero reason=probe_api_unavailable");
+            return 0;
+        }
         contracts::QolSlotOperationLease lease{};
         int32_t target = -1;
-        if (!save_transition_bypass_lease(&lease, &target)) return 0;
+        if (!save_transition_bypass_lease(&lease, &target)) {
+            CS_LOG_INFO(kCoreSaveLogDomain,
+                        "diag save_notready reject reason=bypass_lease_failed");
+            CS_LOG_INFO(kCoreSaveLogDomain, "diag save_return_zero reason=bypass_lease_failed");
+            return 0;
+        }
         uint64_t token = 0;
         (void)save_transition_pending_observation(&token, nullptr);
         contracts::QolSaveOriginalResult original{};
@@ -624,14 +639,22 @@ int save_save_wrapper() {
         const auto probed = g_save_tx->probe_loading_bypass(g_save_tx->adapter_ctx, &lease, target);
         if (!contracts::succeeded(probed)) {
             g_resume_failure_reason = "bypass_probe_failed";
+            CS_LOG_INFO(kCoreSaveLogDomain,
+                        "diag save_notready reject reason=bypass_probe_failed");
+            CS_LOG_INFO(kCoreSaveLogDomain, "diag save_return_zero reason=bypass_probe_failed");
             return 0;
         }
         // 旁路放行：直接经 Adapter trampoline 执行原版（与普通保存共用受控入口；
         // Adapter 在此窗口标记 joint in-flight，拒绝嵌套事务）。
         const auto invoked = g_save_tx->call_original_save(g_save_tx->adapter_ctx, &lease, target,
                                                            &original);
+        CS_LOG_INFO(kCoreSaveLogDomain, "diag save_original invoked=%d result_valid=%d result=%d",
+                    static_cast<int>(original.invoked), static_cast<int>(original.result_valid),
+                    original.original_result);
         if (!contracts::succeeded(invoked) || original.invoked == 0) {
             g_resume_failure_reason = "save_not_invoked";
+            CS_LOG_INFO(kCoreSaveLogDomain, "diag save_notready reject reason=save_not_invoked");
+            CS_LOG_INFO(kCoreSaveLogDomain, "diag save_return_zero reason=save_not_invoked");
             return 0;
         }
         ::qol::features::core_save::core_save_log(
@@ -641,8 +664,10 @@ int save_save_wrapper() {
     }
     // 普通保存：经宿主 save_route 派发进入唯一协调器（owner 停用后派发被摘除）。
     if (g_sdk == nullptr || g_sdk->save_route == nullptr ||
-        g_sdk->save_route->dispatch == nullptr)
+        g_sdk->save_route->dispatch == nullptr) {
+        CS_LOG_INFO(kCoreSaveLogDomain, "diag save_return_zero reason=route_unavailable");
         return 0;
+    }
     contracts::QolSaveNativeCall call{};
     call.size = sizeof(call);
     call.kind = static_cast<uint32_t>(contracts::QolSaveCallKind::kSave);
@@ -653,9 +678,19 @@ int save_save_wrapper() {
     status.size = sizeof(status);
     const auto routed =
         g_sdk->save_route->dispatch(g_sdk->save_route->host_ctx, g_owner, &call, &status);
+    CS_LOG_INFO(kCoreSaveLogDomain, "diag save_route code=%d invoked=%d result_valid=%d result=%d",
+                routed.code, static_cast<int>(status.original.invoked),
+                static_cast<int>(status.original.result_valid),
+                status.original.original_result);
     // 游戏可见 int = 原版真实返回；原版未执行（invoked=0）或派发失败返回 0。
-    if (routed.code == kQolErrNotFound) return 0;  // binding 已摘除：不执行。
-    if (status.original.invoked == 0) return 0;
+    if (routed.code == kQolErrNotFound) {
+        CS_LOG_INFO(kCoreSaveLogDomain, "diag save_return_zero reason=route_not_bound");
+        return 0;  // binding 已摘除：不执行。
+    }
+    if (status.original.invoked == 0) {
+        CS_LOG_INFO(kCoreSaveLogDomain, "diag save_return_zero reason=original_not_invoked");
+        return 0;
+    }
     return status.original.result_valid != 0 ? status.original.original_result : 0;
 }
 
@@ -749,11 +784,17 @@ void select_char_back_wrapper() {
 // 标记 load_failed，由紧随的 ProcessMapChange settle 同帧收敛；失败尾跳不回本 wrapper
 // 时由下一 settle（file attempt 已标记）或看门狗收敛。
 int save_load_entry_wrapper() {
-    if (g_backup_save_load == nullptr) return 0;
+    CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_enter caller=%p",
+                __builtin_return_address(0));
+    if (g_backup_save_load == nullptr) {
+        CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_exit result=0");
+        return 0;
+    }
     const int result = g_backup_save_load();
     if (result != 1 && main_thread_now()) {
         save_transition_note_load_attempt_failed();
     }
+    CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_exit result=%d", result);
     return result;
 }
 
@@ -787,9 +828,16 @@ int save_load_file_return_impl(int result) {
 }
 
 int save_load_file_wrapper() {
-    if (g_backup_save_load_file == nullptr) return 0;
+    CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_file_enter caller=%p",
+                __builtin_return_address(0));
+    if (g_backup_save_load_file == nullptr) {
+        CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_file_exit result=0");
+        return 0;
+    }
     save_load_file_begin_impl();
-    return save_load_file_return_impl(g_backup_save_load_file());
+    const int result = save_load_file_return_impl(g_backup_save_load_file());
+    CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_file_exit result=%d", result);
+    return result;
 }
 
 // hook:SAVE_LoadCharacterAll handler：入口建立成功候选（SAVE_LoadCharacterAll 只在
@@ -819,6 +867,8 @@ bool save_load_characters_candidate_impl() {
 }
 
 void save_load_character_all_wrapper() {
+    CS_LOG_INFO(kCoreSaveLogDomain, "diag load_characters_enter caller=%p",
+                __builtin_return_address(0));
     if (g_backup_load_character_all == nullptr) return;
     if (!main_thread_now()) {
         g_backup_load_character_all();
@@ -829,6 +879,8 @@ void save_load_character_all_wrapper() {
     uint32_t pending_kind = 0;
     if (!save_transition_pending_info(&pending_token, &pending_target, &pending_kind) ||
         pending_kind != static_cast<uint32_t>(TransitionKind::kResume)) {
+        CS_LOG_INFO(kCoreSaveLogDomain,
+                    "diag load_characters_passthrough reason=no_pending_resume");
         g_backup_load_character_all();
         return;
     }
@@ -846,6 +898,7 @@ void save_load_character_all_wrapper() {
         CS_LOG_WARN(kCoreSaveLogDomain,
                     "skip op=load_characters slot=%d token=%llu reason=bypass_scope_occupied",
                     pending_target, static_cast<unsigned long long>(pending_token));
+        CS_LOG_INFO(kCoreSaveLogDomain, "diag load_characters_skip reason=bypass_zero");
         return;
     }
     CS_LOG_INFO(kCoreSaveLogDomain, "open bypass scope slot=%d token=%llu entry=load_character_all",
@@ -853,7 +906,9 @@ void save_load_character_all_wrapper() {
     g_backup_load_character_all();
     // 成功候选只在原版挂接正常返回后建立（角色已实际挂接）；提前返回/异常不经过此处，
     // 候选不置位（void 返回无法区分内部失败，fail-closed 交给门/settle）。
-    save_load_characters_candidate_impl();
+    const bool candidate_marked = save_load_characters_candidate_impl();
+    CS_LOG_INFO(kCoreSaveLogDomain, "diag load_characters_returned candidate=%d",
+                candidate_marked ? 1 : 0);
     if (hooks.save_load_bypass_end != nullptr) hooks.save_load_bypass_end(bypass);
     CS_LOG_INFO(kCoreSaveLogDomain, "close bypass scope slot=%d token=%llu entry=load_character_all",
                 pending_target, static_cast<unsigned long long>(pending_token));
@@ -929,6 +984,7 @@ void process_map_change_setstate0_wrapper() {
         // session 保持非 ready，保存被拒。
         CS_LOG_WARN(kCoreSaveLogDomain,
                     "skip op=setstate_play reason=original_unavailable entry=play_gate");
+        CS_LOG_INFO(kCoreSaveLogDomain, "diag play_gate_skip reason=original_unavailable");
         return;
     }
     uint64_t order_token = 0;
@@ -938,8 +994,12 @@ void process_map_change_setstate0_wrapper() {
         order_kind != static_cast<uint32_t>(TransitionKind::kResume)) {
         order_token = 0;  // 新档 selection 不产生 play 顺序日志（门照常调用并回 Idle）。
     }
+    CS_LOG_INFO(kCoreSaveLogDomain, "diag play_gate_enter token=%llu slot=%d kind=%u",
+                static_cast<unsigned long long>(order_token), order_slot, order_kind);
     play_order_log_setstate(false, order_token);
     hooks.gamestate_set_state_0();
+    CS_LOG_INFO(kCoreSaveLogDomain, "diag play_gate_setstate_return token=%llu",
+                static_cast<unsigned long long>(order_token));
     play_order_log_setstate(true, order_token);
     if (hooks.save_try_confirm_on_play_entry != nullptr) {
         const uint32_t confirmed = hooks.save_try_confirm_on_play_entry();
@@ -950,6 +1010,8 @@ void process_map_change_setstate0_wrapper() {
                                      : "idle";
             CS_LOG_INFO(kCoreSaveLogDomain, "op=play_order confirm=%s code=%u token=%llu", result,
                         confirmed, static_cast<unsigned long long>(order_token));
+            CS_LOG_INFO(kCoreSaveLogDomain, "diag play_gate_confirm code=%u token=%llu", confirmed,
+                        static_cast<unsigned long long>(order_token));
         }
     }
 }
