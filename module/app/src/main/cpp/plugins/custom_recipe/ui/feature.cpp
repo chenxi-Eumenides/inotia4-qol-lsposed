@@ -40,6 +40,8 @@ void set_recipe_write_port(const contracts::QolCustomRecipeWritePort* port) {
     g_recipe_write_port = port;
 }
 
+const contracts::QolCraftUiWritePort* write_port() { return g_write_port; }
+
 const contracts::ItemFactsApi* item_facts() { return g_item_facts; }
 
 void log_message(int32_t level, const char* format, ...) {
@@ -55,6 +57,11 @@ void log_message(int32_t level, const char* format, ...) {
                               : static_cast<uint32_t>(length);
     (void)g_sdk->log.write(level, static_cast<int32_t>(QolDomain::kCustomRecipe),
                           "plugins/custom_recipe/ui", message, size);
+}
+
+bool craft_set_mix_type(uint32_t mix_type) {
+    if (g_write_port == nullptr || g_write_port->set_mix_type == nullptr) return false;
+    return contracts::succeeded(g_write_port->set_mix_type(mix_type));
 }
 
 uint32_t craft_mix_type() {
@@ -276,6 +283,33 @@ void craft_refresh_inventory_items() {
     }
 }
 
+bool craft_read_current_bag(int32_t* out) {
+    if (g_write_port == nullptr || g_write_port->read_current_bag == nullptr || out == nullptr) {
+        return false;
+    }
+    return contracts::succeeded(g_write_port->read_current_bag(out));
+}
+
+bool craft_set_current_bag(int32_t bag) {
+    if (g_write_port == nullptr || g_write_port->set_current_bag == nullptr) return false;
+    return contracts::succeeded(g_write_port->set_current_bag(bag));
+}
+
+void craft_refresh_inventory_preserving_bag() {
+    int32_t saved = -1;
+    if (!craft_read_current_bag(&saved) || saved < 0) {
+        craft_refresh_inventory_items();  // 读不到袋：退化为直接刷新
+        return;
+    }
+    craft_refresh_inventory_items();
+    craft_set_current_bag(saved);
+    int32_t now = -1;
+    if (craft_read_current_bag(&now) && now != saved) {
+        // 刷新的重置未被写回完全恢复：再刷新一次让选中袋内容与数量同步。
+        craft_refresh_inventory_items();
+    }
+}
+
 void craft_init_mixing_state() {
     if (g_write_port != nullptr && g_write_port->init_mixing_state != nullptr) {
         (void)g_write_port->init_mixing_state();
@@ -331,6 +365,67 @@ int craft_panel_state() {
     return value;
 }
 
+bool craft_prepare_page_recipe_list(uint32_t visible, uint32_t* out_text_ids,
+                                    uint32_t capacity) {
+    if (g_write_port == nullptr || g_write_port->prepare_page_recipe_list == nullptr ||
+        out_text_ids == nullptr || capacity == 0) {
+        return false;
+    }
+    return contracts::succeeded(
+        g_write_port->prepare_page_recipe_list(visible, out_text_ids, capacity));
+}
+
+bool craft_toggle_page_recipe_list() {
+    if (g_write_port == nullptr || g_write_port->toggle_page_recipe_list == nullptr) {
+        return false;
+    }
+    return contracts::succeeded(g_write_port->toggle_page_recipe_list());
+}
+
+bool craft_set_page_recipe_list_open(bool open) {
+    if (g_write_port == nullptr || g_write_port->set_page_recipe_list_open == nullptr) {
+        return false;
+    }
+    return contracts::succeeded(g_write_port->set_page_recipe_list_open(open ? 1 : 0));
+}
+
+bool craft_page_recipe_list_is_open() {
+    if (g_write_port == nullptr || g_write_port->page_recipe_list_is_open == nullptr) {
+        return false;
+    }
+    uint8_t open = 0;
+    if (!contracts::succeeded(g_write_port->page_recipe_list_is_open(&open))) return false;
+    return open != 0;
+}
+
+bool craft_page_recipe_row_index(void* control, int32_t* out_index) {
+    if (g_write_port == nullptr || g_write_port->page_recipe_row_index == nullptr ||
+        control == nullptr || out_index == nullptr) {
+        return false;
+    }
+    return contracts::succeeded(g_write_port->page_recipe_row_index(control, out_index));
+}
+
+void craft_end_page_recipe_list() {
+    if (g_write_port == nullptr || g_write_port->end_page_recipe_list == nullptr) return;
+    (void)g_write_port->end_page_recipe_list();
+}
+
+bool craft_set_upgrade_material_slot(uint32_t item_id, uint16_t need) {
+    if (g_write_port == nullptr || g_write_port->set_upgrade_material_slot == nullptr) {
+        return false;
+    }
+    return contracts::succeeded(g_write_port->set_upgrade_material_slot(item_id, need));
+}
+
+uint32_t craft_stuff_slot_count() {
+    uint32_t value = 0;
+    if (g_craft_facts != nullptr && g_craft_facts->read_only.stuff_slot_count != nullptr) {
+        (void)g_craft_facts->read_only.stuff_slot_count(&value);
+    }
+    return value;
+}
+
 TextScopeGuard::TextScopeGuard(int32_t scope)
     : sdk_(g_sdk), previous_scope_(t_current_text_scope), pushed_(false) {
     if (sdk_ == nullptr || sdk_->text_scope.push == nullptr || sdk_->text_scope.pop == nullptr) {
@@ -355,7 +450,7 @@ bool log_budget_take() {
 void finish_three_slot_craft() {
     craft_init_mixing_state();
     craft_reset_stuff_item_control();
-    craft_refresh_inventory_items();
+    craft_refresh_inventory_preserving_bag();
     craft_play_sound(kSoundCraftSuccess);
     craft_show_text(kTextCraftSuccess);
 }
@@ -370,8 +465,9 @@ void reset_stuff_and_refresh() {
     // 清空填入格 → 刷新背包网格。
     // `UIMix_ResetStuffItemControl` 已被本模块以函数入口 hook 接管（补「清空后选中第一个
     // 空格」，见 reset_stuff_execute），所以这里调完就会自动恢复选中落点。
+    // 刷新用保留袋版本：原生 RefreshInvenItem 会把袋签重置回原版袋 0。
     craft_reset_stuff_item_control();
-    craft_refresh_inventory_items();
+    craft_refresh_inventory_preserving_bag();
 }
 
 bool is_stuff_ctrl(void* ctrl) {

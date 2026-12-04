@@ -355,11 +355,28 @@ std::string build_units_json() { return "{\"units\":[]}"; }
 std::string build_enemies_json() { return "{\"enemies\":[]}"; }
 std::string build_interactives_json() { return "{\"interactives\":[]}"; }
 std::string build_drops_json() { return "{\"drops\":[]}"; }
+// host_adapter_tests 链接 craft_port.cpp 但不链接 craft.cpp：v1.5 的覆盖视图端口
+// 仅做适配器转发测试，行为桩在这里补链接符号。
+bool craft_prepare_page_recipe_list(uint32_t, uint32_t*, uint32_t) { return false; }
+bool craft_toggle_page_recipe_list() { return false; }
+bool craft_set_page_recipe_list_open(bool) { return false; }
+bool craft_page_recipe_list_is_open() { return false; }
+bool craft_set_mix_type(uint32_t) { return false; }
+bool craft_set_upgrade_material_slot(uint32_t, uint32_t) { return false; }
+bool craft_page_recipe_row_index(void*, int32_t*) { return false; }
+void craft_end_page_recipe_list() {}
+// v1.5 尾部：原生 chrome 备份/恢复（craft_port.cpp 转发调用的链接符号）。
+void craft_capture_native_chrome() {}
+void craft_restore_native_chrome() {}
 }  // namespace qol::game
 
 // The craft write adapter forwards its typed random op to the resolved MATH_GetRandom symbol;
 // host tests never resolve it (the fake port answers), so the link-time symbol is provided here.
 int (*fn_math_get_random)(int, int) = nullptr;
+
+// craft_port.cpp 的 capture_native_chrome 以 g_uimix 判定 NotReady；host_adapter_tests
+// 不链接 game_access.cpp（g_uimix 定义处），这里补链接符号（nullptr = 未就绪路径）。
+void* g_uimix = nullptr;
 
 // host_adapter_tests exercises adapter forwarding only; the production feature registry
 // (host/plugin_registry.cpp) is not linked here, so the new-model reconciler seam is stubbed.

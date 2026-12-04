@@ -15,12 +15,14 @@ namespace {
 
 int g_resolves = 0;
 int g_acquires = 0;
+int g_acquire_generation = 0;  // 模拟宿主 popup_state_acquire 写入的身份代
 int g_restores = 0;
 int g_process_calls = 0;
 int g_last_process = -1;
 int g_last_state_id = -1;
 bool g_acquire_ok = true;
 bool g_resolve_ok = true;
+bool g_restore_ok = true;  // false = 模拟宿主 identity 守卫拒绝（不消耗、不清条目）
 bool g_snapshot_ok = true;
 int g_snapshot_reads = 0;
 bool g_a_active = false;
@@ -41,7 +43,9 @@ int g_logs = 0;
 int g_pop_calls = 0;
 char g_last_log[256] = {};
 bool g_delay_pop = false;
+bool g_sticky_delay_pop = false;  // pop 永不提交（看门狗/墙钟场景）
 uint32_t g_event_result = 0;
+uint64_t g_now_ms = 1000;  // 模拟单调时钟
 const QolPopupStateHooks* g_acquired_hooks = nullptr;
 bool g_sync_enter_on_push = false;
 PopupHost* g_deactivate_during_event = nullptr;
@@ -55,20 +59,27 @@ bool resolve_popup(void*, const char*, QolPopupStateEntry* entry) {
     return true;
 }
 
-bool acquire_popup(void*, QolPopupStateEntry*, const QolPopupStateHooks* hooks) {
+bool acquire_popup(void*, QolPopupStateEntry* entry, const QolPopupStateHooks* hooks) {
     ++g_acquires;
     if (!g_acquire_ok) return false;
     assert(hooks != nullptr);
     g_acquired_hooks = hooks;
+    ++g_acquire_generation;  // 每次成功占用一代：close/reopen 后身份不同
+    if (entry != nullptr) entry->generation = static_cast<uint64_t>(g_acquire_generation);
     return true;
 }
 
+// 拒绝路径模拟宿主 SDK restore 的 identity 守卫：不写回、不清条目、不计成功 restore。
 bool restore_popup(void*, QolPopupStateEntry* entry) {
+    if (!g_restore_ok || entry == nullptr || entry->slot == nullptr) return false;
     ++g_restores;
     entry->slot = nullptr;
     entry->state_id = -1;
+    entry->generation = 0;
     return true;
 }
+
+uint64_t now_millis(void*) { return g_now_ms; }
 
 bool popup_stack_snapshot(void*, uint32_t* count, uintptr_t* top_enter_vma) {
     ++g_snapshot_reads;
@@ -92,8 +103,8 @@ bool set_process_info(void*, int32_t process, int32_t state_id) {
         g_popup_top = 0x9999;
     } else if (process == 3) {
         ++g_pop_calls;
-        if (g_delay_pop) {
-            g_delay_pop = false;
+        if (g_sticky_delay_pop || g_delay_pop) {
+            g_delay_pop = false;  // 粘滞延迟：pop 发出但游戏帧不提交，栈保持 owned 快照
         } else if (g_pending_count != 0) {
             g_popup_count = g_pending_count;
             g_popup_top = g_pending_top;
@@ -154,7 +165,7 @@ void reset_fakes() {
     g_acquired_hooks = nullptr;
     g_sync_enter_on_push = false;
     g_deactivate_during_event = nullptr;
-    g_acquire_ok = g_resolve_ok = true;
+    g_acquire_ok = g_resolve_ok = g_restore_ok = true;
     g_snapshot_ok = true;
     g_snapshot_reads = 0;
     g_a_active = g_b_active = g_c_active = false;
@@ -166,13 +177,17 @@ void reset_fakes() {
     g_pop_calls = 0;
     g_last_log[0] = '\0';
     g_delay_pop = false;
+    g_sticky_delay_pop = false;
+    g_now_ms = 1000;
+    g_acquire_generation = 0;
     g_open_a = g_open_b = g_open_c = g_close_a = g_close_b = g_close_c = 0;
     std::memset(g_slots, 0, sizeof(g_slots));
 }
 
 PopupHost make_host() {
     return PopupHost("TEST_POPUP", {nullptr, resolve_popup, acquire_popup, restore_popup,
-                                     set_process_info, popup_stack_snapshot, host_log});
+                                     set_process_info, popup_stack_snapshot, host_log,
+                                     nullptr, nullptr, nullptr, nullptr, now_millis});
 }
 
 }  // namespace
@@ -357,9 +372,10 @@ int main() {
     assert(g_restores == 1 && !strict_snapshot.close_pending_for_test());
 
     reset_fakes();
-    // P3b 逃生路径：快照持续失配 → close 无限重排队（缺陷 β）；close 管线可观察进度
-    // 连续 kCloseStallFrameLimit 帧不变后强制收尾：补 close + 补发一次 pop +
-    // 释放 popup entry + 清空状态机，超限原因与上限值写入日志。
+    // P3b 逃生路径一：close 时游戏栈与 owned 快照持续失配 → close 无限重排队；停滞连续
+    // kCloseStallFrameLimit 帧后强制收尾：补 close + 尽力释放 popup entry + 清空状态机。
+    // 补 pop 前必须确认自有 popup 仍在栈顶：count>owned（被游戏 popup 覆盖）→ 隔离态
+    // 不补 pop，避免把游戏自有面板误弹掉。
     auto stall_escape = make_host();
     assert(stall_escape.open(kPanelA, true));
     g_popup_count = 3;
@@ -376,14 +392,38 @@ int main() {
     assert(stall_pumps == PopupHost::kCloseStallFrameLimit + 1);
     assert(!stall_escape.active_for_test() && !stall_escape.close_pending_for_test());
     assert(g_close_a == 1);
-    assert(g_pop_calls == 1 && g_last_process == 3);  // pop 恰补发一次
+    assert(g_pop_calls == 0 && g_last_process == 1);  // 目标不是栈顶：不补 pop（隔离态）
     assert(g_restores == 1);                          // popup entry 尽力释放
     assert(std::strstr(g_last_log, "close force-complete") != nullptr &&
            std::strstr(g_last_log, "panel=panel.a") != nullptr &&
-           std::strstr(g_last_log, "limit=120") != nullptr);
+           std::strstr(g_last_log, "limit=120") != nullptr &&
+           std::strstr(g_last_log, "pop=0") != nullptr);
     // 收尾后状态干净：继续泵帧无额外 close/pop。
     assert(stall_escape.pump(true));
-    assert(g_close_a == 1 && g_pop_calls == 1 && !stall_escape.close_pending_for_test());
+    assert(g_close_a == 1 && g_pop_calls == 0 && !stall_escape.close_pending_for_test());
+
+    reset_fakes();
+    // P3b 逃生路径二：pop 已发出但游戏持续不提交（栈一直等于 owned 快照）→ 帧停滞
+    // 看门狗强制收尾；pop 已发不重发，entry 释放，状态机清空。
+    auto pop_stall = make_host();
+    assert(pop_stall.open(kPanelA, true));
+    g_sticky_delay_pop = true;
+    assert(pop_stall.close("panel.a", true));
+    assert(!pop_stall.active_for_test() && pop_stall.close_pending_for_test());
+    assert(g_close_a == 1 && g_pop_calls == 1);
+    stall_pumps = 0;
+    while (pop_stall.close_pending_for_test() &&
+           stall_pumps < PopupHost::kCloseStallFrameLimit * 2) {
+        assert(pop_stall.pump(true));
+        ++stall_pumps;
+    }
+    assert(stall_pumps == PopupHost::kCloseStallFrameLimit + 1);
+    assert(!pop_stall.close_pending_for_test() && g_restores == 1);
+    assert(g_pop_calls == 1 && g_last_process == 3);  // pop 恰发一次，不重复
+    assert(std::strstr(g_last_log, "close force-complete") != nullptr &&
+           std::strstr(g_last_log, "limit=120") != nullptr);
+    assert(pop_stall.pump(true));
+    assert(g_pop_calls == 1 && !pop_stall.close_pending_for_test());
 
     reset_fakes();
     auto deactivate_after_close = make_host();
@@ -479,4 +519,146 @@ int main() {
     g_a_active = false;
     failed_enter.dispatchers_for_test()->enter();
     assert(g_close_a == 1 && !failed_enter.active_for_test());
+
+    reset_fakes();
+    // 缺陷现场回归（04:47:40 item_editor）：pop 已提交，但游戏在下层换了自己的面板
+    // （count==基线深度、top≠基线）。旧实现要求 count+top 精确等于基线 → 120 帧 stall
+    // 强制收尾；现在按「自有 popup 已退出」立即 restore，try_complete_close_now 同帧收口。
+    auto top_swapped = make_host();
+    assert(top_swapped.open(kPanelA, true));
+    assert(top_swapped.close("panel.a", true));  // pop 已发并提交：count 2→1
+    g_popup_count = 1;
+    g_popup_top = 0x14b330;
+    assert(top_swapped.try_complete_close_now());
+    assert(g_restores == 1 && !top_swapped.close_pending_for_test());
+    assert(g_pop_calls == 1);  // 不补发 pop：游戏新面板不被误弹
+    assert(g_popup_count == 1 && g_popup_top == 0x14b330);
+    assert(top_swapped.open(kPanelA, true));  // 收尾后可立即重开（新 acquire）
+    assert(g_acquires == 2);
+
+    reset_fakes();
+    // 同一现场的帧泵路径：一次 pump 即收口，不等 120 帧。
+    auto top_swapped_pump = make_host();
+    assert(top_swapped_pump.open(kPanelA, true));
+    assert(top_swapped_pump.close("panel.a", true));
+    g_popup_count = 1;
+    g_popup_top = 0x14c720;
+    assert(top_swapped_pump.pump(true));
+    assert(g_restores == 1 && !top_swapped_pump.close_pending_for_test());
+    assert(g_pop_calls == 1);
+
+    reset_fakes();
+    // close 后游戏开新 popup（superseded 启发式）：count 相同且 top 与 owned/baseline
+    // 都不同，或 count 增大 → 立即收尾，不补 pop，游戏新 popup 保持打开。
+    auto superseded_same_depth = make_host();
+    assert(superseded_same_depth.open(kPanelA, true));
+    assert(superseded_same_depth.close("panel.a", true));
+    g_popup_count = 2;
+    g_popup_top = 0xABCD;
+    assert(superseded_same_depth.pump(true));
+    assert(g_restores == 1 && !superseded_same_depth.close_pending_for_test());
+    assert(g_pop_calls == 1 && g_popup_top == 0xABCD);
+
+    reset_fakes();
+    auto superseded_count_grown = make_host();
+    assert(superseded_count_grown.open(kPanelA, true));
+    assert(superseded_count_grown.close("panel.a", true));
+    g_popup_count = 3;
+    g_popup_top = 0x7777;
+    assert(superseded_count_grown.pump(true));
+    assert(g_restores == 1 && !superseded_count_grown.close_pending_for_test());
+    assert(g_pop_calls == 1);
+
+    reset_fakes();
+    // count 归零（转场清栈）：自有 popup 必已退出，一次 pump 收口。
+    auto stack_cleared = make_host();
+    assert(stack_cleared.open(kPanelA, true));
+    assert(stack_cleared.close("panel.a", true));
+    g_popup_count = 0;
+    g_popup_top = 0;
+    assert(stack_cleared.pump(true));
+    assert(g_restores == 1 && !stack_cleared.close_pending_for_test());
+    assert(g_pop_calls == 1);
+
+    reset_fakes();
+    // restore 失败保留 dangling：不清状态、provider 输入被禁用、失败详情（state_id/
+    // generation/count/top）写入 W 日志；恢复后重试收敛并解除隔离。
+    auto dangling = make_host();
+    assert(dangling.open(kPanelA, true));
+    assert(dangling.close("panel.a", true));  // pop 已发并提交
+    g_restore_ok = false;
+    assert(dangling.pump(true));  // 基线确认第 1 帧（尚未尝试 restore）
+    assert(dangling.pump(true));  // 第 2 帧 → restore 被拒 → dangling
+    assert(g_restores == 0 && dangling.close_pending_for_test());
+    assert(dangling.dangling_dispatch_for_test());
+    const int event_slots_before = g_slots[4];
+    assert(dangling.dispatchers_for_test()->event(0, 0, 0) == 0);  // 输入被禁用
+    assert(g_slots[4] == event_slots_before);
+    assert(std::strstr(g_last_log, "fail restore") != nullptr &&
+           std::strstr(g_last_log, "state_id=9") != nullptr &&
+           std::strstr(g_last_log, "gen=") != nullptr);
+    g_restore_ok = true;
+    assert(dangling.try_complete_close_now());  // 恢复后立即收口（打开/输入前的快速路径）
+    assert(g_restores == 1 && !dangling.close_pending_for_test());
+    assert(!dangling.dangling_dispatch_for_test());
+
+    reset_fakes();
+    // identity 失效不 restore：宿主守卫一直拒绝时，close_pending_/entry 占用不被静默
+    // 清空（fail-closed），看门狗窗口反复重试而不误写回；身份恢复后才能收口。
+    auto identity_watchdog = make_host();
+    assert(identity_watchdog.open(kPanelA, true));
+    g_restore_ok = false;
+    assert(identity_watchdog.close("panel.a", true));
+    int identity_pumps = 0;
+    while (identity_watchdog.close_pending_for_test() &&
+           identity_pumps < PopupHost::kCloseStallFrameLimit * 3) {
+        assert(identity_watchdog.pump(true));
+        ++identity_pumps;
+    }
+    assert(identity_watchdog.close_pending_for_test() &&
+           identity_watchdog.dangling_dispatch_for_test());
+    assert(g_restores == 0 && g_popup_count == 1);
+    g_restore_ok = true;
+    assert(identity_watchdog.try_complete_close_now());
+    assert(g_restores == 1 && !identity_watchdog.close_pending_for_test());
+    assert(!identity_watchdog.dangling_dispatch_for_test());
+
+    reset_fakes();
+    // 墙钟预算：pop 延迟不提交时等待被墙钟截止（游戏栈变化可重置帧停滞进度但不能
+    // 无限延长），超时走 force_complete_close 且不重发 pop。
+    auto deadline = make_host();
+    assert(deadline.open(kPanelA, true));
+    g_sticky_delay_pop = true;
+    assert(deadline.close("panel.a", true));
+    assert(deadline.close_pending_for_test() && g_pop_calls == 1);
+    g_now_ms += PopupHost::kCloseWallClockBudgetMs + 1;
+    assert(deadline.pump(true));
+    assert(!deadline.close_pending_for_test() && g_restores == 1);
+    assert(g_pop_calls == 1 && g_last_process == 3);  // 看门狗不重发 pop
+    assert(std::strstr(g_last_log, "close force-complete") != nullptr &&
+           std::strstr(g_last_log, "wall_clock_deadline") != nullptr);
+
+    reset_fakes();
+    // close 后立即 reopen 同一面板：新 acquire 带新身份代，再次 close 正常收敛。
+    auto reopen = make_host();
+    assert(reopen.open(kPanelA, true));
+    assert(reopen.close("panel.a", true));
+    assert(reopen.try_complete_close_now());  // pop 提交后立即收尾
+    assert(g_restores == 1 && g_acquires == 1);
+    assert(reopen.open(kPanelA, true));
+    assert(g_acquires == 2 && g_acquire_generation == 2);  // 新占用 = 新身份代
+    assert(reopen.close("panel.a", true));
+    for (int i = 0; i < 5 && reopen.close_pending_for_test(); ++i) (void)reopen.pump(true);
+    assert(!reopen.close_pending_for_test() && g_restores == 2);
+    assert(g_pop_calls == 2);
+
+    reset_fakes();
+    // 转场中 deactivate 另一 owner：close 在途时只返回未完成，不干扰本 owner 收敛。
+    auto cross_owner = make_host();
+    assert(cross_owner.open(kPanelA, true));
+    assert(cross_owner.close("panel.a", true));  // owner.a 关闭在途（pop 已发）
+    assert(!cross_owner.deactivate_provider("owner.b", true));
+    assert(cross_owner.close_pending_for_test() && g_close_b == 0);
+    for (int i = 0; i < 5 && cross_owner.close_pending_for_test(); ++i) (void)cross_owner.pump(true);
+    assert(!cross_owner.close_pending_for_test() && g_restores == 1 && g_close_b == 0);
 }

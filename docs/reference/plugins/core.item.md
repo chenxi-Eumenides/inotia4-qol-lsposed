@@ -37,7 +37,7 @@
 
 | Capability | 版本 | 用途 |
 |---|---:|---|
-| `item.facts` | 4.0 | 物品类别、权威 `item_type`、库存 view/count/编码、禁售和报价等事实。 |
+| `item.facts` | 4.1 | 物品类别、权威 `item_type`、库存 view/count/编码、禁售和报价等事实；4.1 尾追加静态名称查询。 |
 | `item.state` | 1.1 | raw/enriched 库存状态 JSON 与尺寸查询。 |
 | `item.payload` | 1.1 | 从物品句柄/base payload 应用类型化字段修改，生成新 payload（不修改源对象）；新增纯字节 build/decode。 |
 | `item.use` | 1.0 | `CHAR_UseItemEx` 使用后通知：订阅/注销回调，事件只含角色、物品、flag、result。 |

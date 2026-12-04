@@ -11,6 +11,7 @@
 #include <cstring>
 #include <type_traits>
 
+#include "contracts/synthesis_panel.h"
 #include "contracts/ui_choice.h"
 #include "contracts/ui_confirmation.h"
 #include "contracts/game_ports/choice_port.h"
@@ -580,7 +581,7 @@ void test_plugin_manifest() {
 #endif
     CHECK(d.http_query_count == 0 && d.http_queries == nullptr);
     CHECK(d.http_route_metadata_count == 0 && d.http_route_metadata == nullptr);
-    CHECK(d.provides_count == 5);  // ui_components + ui_panels + ui_choice + ui_confirmation + text_layer
+    CHECK(d.provides_count == 6);  // + synthesis_panel
     CHECK(std::strcmp(d.provides[2].id, qol::contracts::kUiChoiceCapabilityId) == 0);
     CHECK(d.provides[2].version.major == qol::contracts::kUiChoiceVersionMajor);
     CHECK(d.provides[2].version.minor == qol::contracts::kUiChoiceVersionMinor);
@@ -588,6 +589,8 @@ void test_plugin_manifest() {
     CHECK(d.provides[2].iface != nullptr);
     CHECK(std::strcmp(d.provides[3].id, qol::contracts::kUiConfirmationCapabilityId) == 0);
     CHECK(d.provides[3].iface != nullptr);
+    CHECK(std::strcmp(d.provides[5].id, qol::contracts::kSynthesisPanelCapabilityId) == 0);
+    CHECK(d.provides[5].iface != nullptr);
     CHECK(d.port_count == 2 && d.ports != nullptr);  // QOL_PORT_CHOICE + QOL_PORT_ITEM
     CHECK(d.ports[0].id == qol::contracts::QolPortId::QOL_PORT_CHOICE);
     CHECK(d.ports[0].range.major == qol::contracts::kQolPortChoiceVersion.major);

@@ -34,7 +34,7 @@ contracts::QolOwnerToken g_owner{};
 const char* g_plugin_id = nullptr;
 
 // QolTargetVariant.id = GameSeries 序数（0=Unknown、1=Original、2=Overhaul、3=Monster、
-// 4=C18、5=Fantasy、6=Rampage）。
+// 4=C18、5=Fantasy、6=Rampage、7=C18Q）。
 constexpr uint32_t kQolSeriesRampage = 6;
 
 bool rampage_variant() {

@@ -18,17 +18,26 @@
 // v3 把 warehouseBlob 的每项编码扩展为带 flags（明文/密文标志）。
 //   item = u16 suffixLen | suffix | u32 dataLen | u8 flags | data
 // v4 在仓库段后增加可选 normalized C18 native bag image 段。
-// parse_bundle 接受 v1/v2/v3/v4，旧版本段布局与 checksum 语义保持不变。
+// v5 在 C18 段后追加 C18Q 伴生段（固定结构，managed=false 时三段为空）：
+//   u8 flags | u8[3] reserved(=0) |
+//   u32 i4sumLen | i4sum | u32 gemsLen | gems |
+//   u32 prefixCount | [u16 nameLen | name | u32 dataLen | data]...
+// flags：bit0=i4sum managed、bit1=gems managed、bit2=prefix managed；managed=true
+// 时三位全置（导入时缺失也要清理目标旧文件），managed=false 恒为 0，其余取值拒绝。
+// parse_bundle 接受 v1-v5，旧版本段布局与 checksum 语义保持不变。
 
 namespace save_backup {
 
 constexpr uint32_t kBundleMagic = 0x51534231u;  // "QSB1"
-constexpr uint16_t kBundleVersion = 4;          // 当前版本（增加 C18 native bag image）
+constexpr uint16_t kBundleVersion = 5;          // 当前版本（增加 C18Q 伴生段）
+constexpr uint16_t kBundleVersionV5 = 5;        // C18Q 伴生段（i4sum/gems/prefix）
+constexpr uint16_t kBundleVersionV4 = 4;        // C18 native bag image 段
 constexpr uint16_t kBundleVersionV3 = 3;        // 仓库段带 flags
 constexpr uint16_t kBundleVersionV2 = 2;        // 旧备份（有仓库段、无 flags），parse 仍接受
 constexpr uint16_t kBundleVersionV1 = 1;        // 更旧备份（无仓库段），parse 仍接受
 // 头(18) + origLen(4) + moduleLen(4) + metaLen(2) + crc(4)；v1 最小值。
-// v2/v3/v4 最小值更大（warehouseLen，v3 flags，v4 C18 length），由逐段边界检查自然拒绝过小输入。
+// v2-v5 最小值更大（warehouseLen、v3 flags、v4 C18 长度、v5 C18Q 固定 16 字节），
+// 由逐段边界检查自然拒绝过小输入。
 constexpr size_t kMinBundleBytes = 32;
 
 // ---- 个人仓库（monster 改版 save{slot}.dat.wh4-*）序列化上限 ----
@@ -36,6 +45,19 @@ constexpr size_t kMaxWarehouseFiles = 64;
 constexpr size_t kMaxWarehouseSuffixBytes = 64;
 constexpr size_t kMaxWarehouseDataBytes = 4 * 1024 * 1024;
 constexpr size_t kMaxWarehouseBlobBytes = 8 * 1024 * 1024;
+
+// ---- C18Q 伴生文件（save{N}.dat.i4sum / i4_gems_{N}.dat / prefix 文件族）序列化上限 ----
+constexpr size_t kMaxC18QFileBytes = 4 * 1024 * 1024;
+constexpr size_t kMaxC18QPrefixFiles = 16;
+constexpr size_t kMaxC18QPrefixNameBytes = 64;
+
+// v5 C18Q 段 flags 位。managed=true 必须三位全置：三类伴生文件作为整体接管，导入时
+// 即使 bundle 内某类为空也要清理目标旧文件；单独置位或出现未知位一律视为损坏。
+constexpr uint8_t kC18QFlagI4SumManaged = 1u << 0;
+constexpr uint8_t kC18QFlagGemsManaged = 1u << 1;
+constexpr uint8_t kC18QFlagPrefixManaged = 1u << 2;
+constexpr uint8_t kC18QFlagsManagedAll =
+    kC18QFlagI4SumManaged | kC18QFlagGemsManaged | kC18QFlagPrefixManaged;
 
 // C18 native bag image：record bytes 保持 opaque，只根据 loader 使用的前五个 8-byte 值
 // 判断空记录。旧版每槽 192 条，新版每槽 96 条，record 固定 0x230 bytes。
@@ -127,6 +149,26 @@ struct WarehouseFile {
 // v3 warehouseBlob flags 位定义。
 constexpr uint8_t kWarehouseFlagPlain = 1u << 0;
 
+// C18Q 伴生文件：name 为文件名本体（不含目录，如 "prefix1.dat"、".a.bind"），
+// data 为原始文件字节。合法 name 见 valid_c18q_prefix_name()。
+struct C18QCompanionFile {
+    std::string name;
+    std::vector<uint8_t> data;
+};
+
+// C18Q 三类伴生数据（v5 段）。managed=false 时 i4sum/gems/prefix 必须全空
+//（flags=0，bundle 中三段编码为空）；managed=true 允许任一类为空
+//（表示“接管该类但本槽无文件”，导入时仍按 managed 语义清理目标旧文件）。
+// has_i4sum/has_gems 是导出侧簿记（0 字节文件也存在），不参与字节编码。
+struct C18QCompanions {
+    bool managed = false;
+    bool has_i4sum = false;
+    std::vector<uint8_t> i4sum;
+    bool has_gems = false;
+    std::vector<uint8_t> gems;
+    std::vector<C18QCompanionFile> prefix;
+};
+
 // bundle 解析产物（逐段边界 + CRC 校验通过后）。
 struct ParsedBundle {
     uint16_t bundle_version = 0;
@@ -144,6 +186,15 @@ struct ParsedBundle {
     // Raw v4 C18 segment is retained so checksum verification covers the encoded source image.
     std::vector<uint8_t> c18_native_bag_blob;
     bool has_c18_native_bag = false;
+    // v5 C18Q 伴生段：c18q_blob 保存 flags..prefix 的原始字节，供 checksum 覆盖；
+    // v1-v4 备份这些字段恒为默认值（managed=false、各段为空）。
+    bool c18q_managed = false;
+    bool has_c18q_i4sum = false;
+    std::vector<uint8_t> c18q_i4sum;
+    bool has_c18q_gems = false;
+    std::vector<uint8_t> c18q_gems;
+    std::vector<C18QCompanionFile> c18q_prefix;
+    std::vector<uint8_t> c18q_blob;
     std::string meta_json;
     long long size_bytes = 0;
 };
@@ -183,6 +234,30 @@ bool valid_warehouse_suffix(const std::string& s);
 // "warehouse limit exceeded"（数量/总量）、"warehouse file too large"（单项）、
 // "warehouse name invalid"（suffix 非法）。
 bool validate_warehouse(const std::vector<WarehouseFile>& files, std::string& error);
+
+// ---- C18Q 伴生段编解码（v5）----
+
+// 合法 prefix 文件名：长度 1..kMaxC18QPrefixNameBytes、字符仅 [A-Za-z0-9._-]
+//（白名单同时排除路径分隔符）、不含 ".."、以 ".dat" 或 ".bind" 结尾。
+bool valid_c18q_prefix_name(const std::string& name);
+
+// 导出前容量/一致性校验：managed=false 时三段必须全空；managed=true 时 i4sum/gems/
+// 单个 prefix 文件 ≤ kMaxC18QFileBytes、prefix 数量 ≤ kMaxC18QPrefixFiles、name 合法
+// 且不重复。失败返回 false。
+bool validate_c18q_companions(const C18QCompanions& c18q);
+
+// v5 编码为 C18Q 段原始字节（flags..prefix，含 reserved）。校验失败返回空 vector；
+// 成功结果最小 16 字节（managed=false 时为 flags=0 + reserved + 三个空段长度的固定结构）。
+// 导出侧应先编码一次，把结果同时传给 compute_checksum 与 build_bundle，保证
+// checksum 与 bundle 内段字节逐字节一致。
+std::vector<uint8_t> encode_c18q_companions(const C18QCompanions& c18q);
+
+// v5 解码：越界、reserved 非 0、未知 flags 位（合法值仅 0 与三位全置）、非法 name、
+// 超限、重复 name、managed=false 却携带数据一律返回 false（fail-closed）。
+// consumed 为 null 时段必须恰好占满 size；非 null 时允许段后存在其他内容
+//（bundle 内 C18Q 段后跟 metaJson）并写出实际消费的字节数。
+bool decode_c18q_companions(const uint8_t* data, size_t size, C18QCompanions& out,
+                            size_t* consumed = nullptr);
 
 // wh4 容器解密回调：buf 为可写副本（长度 len）、key 为设备密钥；返回 1 表示双校验和通过
 // （本机密钥可解），0 表示不可用。与游戏 ENCRYPT_Process2(buf, len, mode=1, key) 语义一致。
@@ -288,18 +363,22 @@ std::string build_meta_json(int source_slot, long long export_time_ms, int map_i
 
 // 备份内容校验：v2 起为 sha256(plain ‖ module ‖ warehouse_blob)[0:12]（v2 引入仓库段时即如此，
 // v3 只改段内编码）；v1 无仓库段，warehouse_blob 为空，等价于 sha256(plain ‖ module)[0:12]；
-// v4 再追加 C18 normalized image blob。
+// v4 再追加 C18 normalized image blob；v5 最后追加 C18Q 伴生段原始字节。
 std::string compute_checksum(uint16_t bundle_version, const std::vector<uint8_t>& plain,
                              const std::vector<uint8_t>& module,
                              const std::vector<uint8_t>& warehouse_blob,
-                             const std::vector<uint8_t>& c18_native_bag_blob = {});
+                             const std::vector<uint8_t>& c18_native_bag_blob = {},
+                             const std::vector<uint8_t>& c18q_blob = {});
 
-// v2 组装：warehouse_blob 位于 module 与 meta_json 之间（空 blob 表示无仓库）。
+// v5 组装：C18Q 伴生段位于 C18 image 段与 meta_json 之间（c18q 为 null 时写入
+// flags=0 + 三个空段的固定 16 字节结构）。导出侧应先用 encode_c18q_companions()
+// 编码并把同一结果传给 compute_checksum，保证 checksum 与段字节一致。
 bool build_bundle(int source_slot, long long export_time_ms, const std::vector<uint8_t>& plain,
                   const std::vector<uint8_t>& module,
                   const std::vector<uint8_t>& warehouse_blob, const std::string& meta_json,
                   std::vector<uint8_t>& out,
-                  const C18NativeBagImage* c18_native_bag = nullptr);
+                  const C18NativeBagImage* c18_native_bag = nullptr,
+                  const C18QCompanions* c18q = nullptr);
 
 // 逐段边界校验 + crc32 验证；失败返回 false（调用方跳过/报错）。
 bool parse_bundle(const uint8_t* bytes, size_t size, ParsedBundle& out);

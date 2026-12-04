@@ -241,7 +241,7 @@ void test_capability_cache_invalidation() {
 
 int main() {
     CHECK(qol::contracts::kItemFactsVersion.major == 4 &&
-          qol::contracts::kItemFactsVersion.minor == 0);
+          qol::contracts::kItemFactsVersion.minor == 1);
     CHECK(qol::contracts::kQolPortItemVersion.major == 5 &&
           qol::contracts::kQolPortItemVersion.minor == 7);
     CHECK(qol::contracts::kQolPortCharacterExtrasVersion.major == 1 &&
@@ -370,7 +370,7 @@ int main() {
     }
     CHECK(descriptor.provides_count == 7 && descriptor.provides != nullptr);
     CHECK(std::strcmp(descriptor.provides[0].id, qol::contracts::kItemFactsCapabilityId) == 0);
-    CHECK(descriptor.provides[0].version.major == 4 && descriptor.provides[0].version.minor == 0);
+    CHECK(descriptor.provides[0].version.major == 4 && descriptor.provides[0].version.minor == 1);
     CHECK(descriptor.provides[0].iface != nullptr);
     // T2h-B2：owner raw inventory 投影 capability（复用 serialize_inventory_json）。
     CHECK(std::strcmp(descriptor.provides[1].id, qol::contracts::kItemStateCapabilityId) == 0);

@@ -131,6 +131,8 @@ int g_read_jewel_word_calls = 0;
 uint32_t g_jewel_word = 20u | (3u << 18) | (5u << 11);
 int g_set_max_socket_calls = 0;
 int32_t g_set_max_socket_result = kQolOk;
+int g_roll_options_calls = 0;
+int32_t g_roll_options_result = kQolOk;
 int g_stuff_need_calls = 0;
 int32_t g_stuff_need_fail_at = -1;
 int32_t g_stuff_need_counts[8]{};
@@ -196,6 +198,8 @@ void reset_env() {
     g_jewel_word = 20u | (3u << 18) | (5u << 11);
     g_set_max_socket_calls = 0;
     g_set_max_socket_result = kQolOk;
+    g_roll_options_calls = 0;
+    g_roll_options_result = kQolOk;
     g_stuff_need_calls = 0;
     g_stuff_need_fail_at = -1;
     for (int32_t& count : g_stuff_need_counts) count = 0;
@@ -548,6 +552,12 @@ QolResult set_max_socket_enchant(QolItemHandle) {
     return ok();
 }
 
+QolResult roll_equipment_options(QolItemHandle) {
+    ++g_roll_options_calls;
+    if (g_roll_options_result != kQolOk) return fail(g_roll_options_result);
+    return ok();
+}
+
 QolResult write_stuff_need(uint32_t index, int32_t, int32_t count) {
     const int call = g_stuff_need_calls;
     if (call < 8) g_stuff_need_sequence[call] = ++g_sequence;
@@ -857,6 +867,7 @@ void init_fixture() {
     g_write_port.description_set_off = &description_set_off;
     g_write_port.read_jewel_word = &read_jewel_word;
     g_write_port.random_inclusive = &port_random;
+    g_write_port.roll_equipment_options = &roll_equipment_options;
 
     PluginContext context{};
     context.game = &g_game;
@@ -998,6 +1009,24 @@ void test_product_prepare_failure_no_consumption() {
     assert(prepare_three_slots(kSpecialRecipe));
     g_set_max_socket_result = kQolErrNotReady;
     assert(execute_three_slots(kSpecialRecipe) == CraftExecuteResult::kProductPrepareFailed);
+    assert(g_remove_item_calls == 0 && g_remove_item_data_calls == 0 && g_save_calls == 0);
+    assert(g_free_calls == 1);
+
+    // 特殊装备配方：roll_equipment_options 失败 → socket/enchant 改写前即清理 + 无扣料。
+    init_fixture();
+    assert(prepare_three_slots(kSpecialRecipe));
+    g_roll_options_result = kQolErrNotReady;
+    assert(execute_three_slots(kSpecialRecipe) == CraftExecuteResult::kProductPrepareFailed);
+    assert(g_roll_options_calls == 1 && g_set_max_socket_calls == 0);
+    assert(g_remove_item_calls == 0 && g_remove_item_data_calls == 0 && g_save_calls == 0);
+    assert(g_free_calls == 1);
+
+    // 特殊装备配方：写端口缺 v1.6 尾部入口（null fn）→ 同样清理 + 无扣料。
+    init_fixture();
+    assert(prepare_three_slots(kSpecialRecipe));
+    g_write_port.roll_equipment_options = nullptr;
+    assert(execute_three_slots(kSpecialRecipe) == CraftExecuteResult::kProductPrepareFailed);
+    assert(g_set_max_socket_calls == 0);
     assert(g_remove_item_calls == 0 && g_remove_item_data_calls == 0 && g_save_calls == 0);
     assert(g_free_calls == 1);
 }
@@ -1356,6 +1385,7 @@ void test_random_port_and_tier_up_ordering() {
     init_fixture();
     g_character_level = 50;
     const CraftMakeItemInput make{kTierUpMixType, kJewel, &port_random};
+    qol::features::custom_recipe::set_ui_mode(qol::features::custom_recipe::UiMode::kUpgrade);
     assert(api().make_item(&make) == 0);
     assert(g_stuff_need_calls > 0);
     assert(g_jewel_write_calls == 1);
@@ -1398,8 +1428,10 @@ void test_random_port_and_tier_up_ordering() {
     // 非本层 mixType → -1（界面转调原版）；停用 → 1（fail-closed）。
     init_fixture();
     const CraftMakeItemInput unknown{999, kJewel, &port_random};
+    qol::features::custom_recipe::set_ui_mode(qol::features::custom_recipe::UiMode::kNone);
     assert(api().make_item(&unknown) == -1);
     qol::features::custom_recipe::set_enabled(false);
+    qol::features::custom_recipe::set_ui_mode(qol::features::custom_recipe::UiMode::kUpgrade);
     assert(api().make_item(&make) == 1);
     qol::features::custom_recipe::set_enabled(true);
 }

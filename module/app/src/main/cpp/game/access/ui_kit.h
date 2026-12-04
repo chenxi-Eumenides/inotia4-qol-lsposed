@@ -22,6 +22,7 @@ void* ui_create_button(void* parent, UiRect rect, const char* text,
 void* ui_create_label(void* parent, UiRect rect, const char* text, UiDrawProc draw_proc);
 void ui_set_rect(void* ctrl, UiRect rect);
 bool ui_get_rect(void* ctrl, UiRect* rect);
+bool ui_control_absolute_rect(void* ctrl, UiRect* out);
 void* ui_find_child_in_area(void* parent, UiRect area);
 bool ui_clone_button_style(void* target, void* source, UiClickProc on_click);
 bool ui_hit_test(void* ctrl, int64_t x, int64_t y, UiRect rect);
@@ -30,6 +31,7 @@ void* ui_find_root(uint32_t kind);
 bool ui_control_type(void* ctrl, int32_t* out_type);
 bool ui_control_active(void* ctrl, int32_t* out_active);
 bool ui_set_control_show(void* ctrl, bool show);
+bool ui_set_control_active(void* ctrl, bool active);
 bool ui_control_user_type(void* ctrl, int32_t* out_type);
 void* ui_control_data(void* ctrl);
 void* ui_control_item(void* ctrl);

@@ -8,12 +8,12 @@
 //
 // 结果 API 由本插件内部 UI 子层调用，不对外提供 capability。required `save.facts` v1.1
 // 提供进档时角色创建时间 seed；optional_requires `attribute.quality`（宝石档位判定，缺失只
-// degraded、不级联）。RECIPEBASE/MIXTUREBASE 表注入由 kOwnership 资源拥有（gate=nullptr，
-// 资源跟随生命周期；acquire=table_ensure / release=table_deactivate）。
+// degraded、不级联）。不再注入 RECIPEBASE/MIXTUREBASE；仅保留放料/合成/产物/绘制/
+// 配方点击/清格 hook（7 required + 2 optional）。
 
 namespace qol::features::custom_recipe {
 
-inline constexpr uint32_t kResourceCount = 13;
+inline constexpr uint32_t kResourceCount = 9;
 
 const contracts::PluginDescriptor& plugin_descriptor();
 

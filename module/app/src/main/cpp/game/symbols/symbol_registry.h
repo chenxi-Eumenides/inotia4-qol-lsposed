@@ -134,6 +134,9 @@ SYM(F_ITEMSYSTEM_GET_JEWEL_OPTION_VALUE_VMA, ITEMSYSTEM_GetJewelOptionValue)
 SYM(F_ITEMSYSTEM_GET_OPTION_VALUE_VMA, ITEMSYSTEM_GetOptionValue)
 SYM(F_ITEMSYSTEM_CREATE_PERFECT_ITEM_VMA, ITEMSYSTEM_CreatePerfectItem)
 SYM(F_ITEMSYSTEM_MAKE_JEWEL_VMA, ITEMSYSTEM_MakeJewel)
+SYM(F_ITEMSYSTEM_MAKE_OPTION_VMA, ITEMSYSTEM_MakeOption)
+SYM(F_ITEMSYSTEM_MAKE_OPTION_EX_VMA, ITEMSYSTEM_MakeOptionEx)
+SYM(F_ITEM_ADD_OPTION_EX_VMA, ITEM_AddOptionEx)
 SYM(F_KEY_SET_CODE_VMA, KEY_SetCode)
 SYM(G_KEY_CODE_VMA, KEY_nCode)
 SYM(G_KEYSET_DATA_VMA, KEYSET_nData)
@@ -411,12 +414,18 @@ SYM(F_UIMIX_BUTTON_MENU_LIST_EXE_VMA, UIMix_ButtonMenuListExe)
 SYM(F_UIMIX_BUTTON_RECIPE_EXE_VMA, UIMix_ButtonRecipeExe)
 SYM(F_UIMIX_BUTTON_RECIPE_DRAW_VMA, UIMix_ButtonRecipeDraw)
 SYM(F_UIMIX_DRAW_VMA, UIMix_Draw)
+SYM(F_UIMIX_PROCESS_VMA, UIMix_Process)
+SYM(F_SCENE_TERMINATE_MIX_VMA, Scene_Terminate_POPUP_SC_MIX)
 SYM(F_UIMIX_BUTTON_MENU_LIST_DRAW_VMA, UIMix_ButtonMenuListDraw)
 SYM(F_UIMIX_BUTTON_MIXING_EXE_VMA, UIMix_ButtonMixingExe)
 SYM(F_UIMIX_INIT_MIXING_STATE_VMA, UIMix_InitMixingState)
 SYM(F_UIMIX_RESET_STUFF_ITEM_CONTROL_VMA, UIMix_ResetStuffItemControl)
 // ---- UIMix 自定义配方 Form 分派（custom-craft-recipe §4.11）----
 SYM(F_UIMIX_SET_TYPE_VMA, UIMix_SetType)
+// ---- UIMix 覆盖视图原生页面列表（v1.5）----
+SYM(F_UIMIX_RECIPE_LIST_SET_ON_VMA, UIMix_SetOnRecipeListControl)
+SYM(F_UIMIX_RECIPE_LIST_SET_OFF_VMA, UIMix_SetOffRecipeListControl)
+SYM(F_CONTROL_OBJECT_DELETE_CURSOR_VMA, ControlObject_DeleteCursor)
 // ---- UIDesc 描述刷新链（custom-craft-recipe 模块配方描述文案修正）----
 SYM(F_XTEXTCTRL_SET_TEXT_CONTROL_VMA, X_TEXTCTRL_SetTextControl)
 // ---- 游戏内联颜色码（item_editor 复用游戏内联色码取色）----
@@ -537,3 +546,9 @@ SYM(F_CHAR_PROCESS_RECIPE_VMA, CHAR_ProcessRecipe)
 // ---- 存档写盘域入口（owner=core.save；原 elf-export 声明迁移为登记名）----
 SYM(F_SAVESLOT_GO_TO_NEW_GAME_VMA, SaveSlot_GoToNewGame)
 SYM(F_SELECTCHAR_BUTTON_BACK_EXE_VMA, SelectCharacter_ButtonBackExe)
+// ---- 同帧读档确认链（owner=core.save；SAVE_Load/ProcessMapChange 经 elf-export: 入口
+// hook 接管，登记名供 fn_resolve 与 check_symbols.py 校验使用）----
+SYM(F_SAVE_LOAD_VMA, SAVE_Load)
+SYM(F_SAVE_LOAD_FILE_VMA, SAVE_LoadFile)
+SYM(F_GAMESTATE_PROCESS_MAP_CHANGE_VMA, GAMESTATE_ProcessMapChange)
+SYM(F_GAMESTATE_ENTER_PLAY_VMA, GAMESTATE_EnterPlay)

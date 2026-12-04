@@ -73,6 +73,27 @@ QolResult detail_item_context(contracts::QolItemDetailContext* out_context) {
     return g_port->read.detail_item_context(out_context);
 }
 
+QolResult display_name(int32_t item_id, char* out, uint32_t capacity, uint32_t* out_len) {
+    if (out == nullptr || capacity == 0) return contracts::error(kQolErrInvalidArgument,
+                                                                  "invalid argument", 16);
+    out[0] = '\0';
+    if (out_len != nullptr) *out_len = 0;
+    if (g_port == nullptr || g_port->read.static_text == nullptr) return not_ready();
+    const char* text = nullptr;
+    const QolResult result =
+        g_port->read.static_text(
+            static_cast<int32_t>(contracts::QolItemStaticTextKind::kItemName), item_id,
+                                 &text);
+    if (!contracts::succeeded(result)) return result;
+    if (text == nullptr) return contracts::ok();
+    uint32_t len = 0;
+    while (len + 1 < capacity && text[len] != '\0') ++len;
+    std::memcpy(out, text, len);
+    out[len] = '\0';
+    if (out_len != nullptr) *out_len = len;
+    return contracts::ok();
+}
+
 QolResult money(int64_t* out_money) {
     if (g_port == nullptr || g_port->read.money == nullptr) return not_ready();
     return g_port->read.money(out_money);
@@ -94,6 +115,7 @@ extern const contracts::ItemFactsApi kItemFactsApi{
     &count_limit,
     &count_encoding,
     &quote,
+    &display_name,
 };
 
 const contracts::ItemFactsApi* item_facts_api() {

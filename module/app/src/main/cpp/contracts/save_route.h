@@ -13,6 +13,16 @@ enum class QolSaveCallKind : uint32_t {
     kSave = 0, kResume = 1, kBeginNew = 2, kConfirmNew = 3, kMaintenance = 4,
     // 取消未决转换（原版未启动/明确失败的出口）：call.transition 携带待取消 token。
     kCancelTransition = 5,
+    // ---- 同帧读档确认（save-serial-confirm，宿主 save_route 桥转接 core.save）----
+    // kTryConfirmOnPlay：ProcessMapChange 的 SetState(0) 调用点前的同步确认门。
+    // 借用 call.class_index 携带 game 层对象有效性（1=主控/背包必要对象就绪）；
+    // out->state 直返门裁决（0=kIdle 无可确认转换、1=kDone 已同步确认、2=kFailed
+    // 待确认但确认失败/对象未就绪——外层 ProcessMapChange wrapper 返回时同帧 cancel）。
+    kTryConfirmOnPlay = 6,
+    // kPendingInfo：只读查询 core 未决转换。out->transition=token（无则 0）、
+    // out->slot=target、out->reserved=kind（QolSaveTransitionKind 值域）、
+    // out->state=kDone/kPending（存在/不存在）。
+    kPendingInfo = 7,
 };
 enum class QolSaveOrigin : uint32_t { kOrdinary = 0, kVerifiedLoadRewrite = 1 };
 enum class QolSaveState : uint32_t { kPending = 0, kDone = 1, kFailed = 2, kCancelled = 3 };

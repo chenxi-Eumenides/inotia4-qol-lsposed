@@ -206,6 +206,31 @@ int main() {
         save_tx::save_transaction_reset_for_test();
     }
 
+    // ---- bypass scope 覆盖内部 SAVE_Save：scope 内矩阵放行，scope 结束后拒绝 ----
+    // （save-serial-confirm 后 scope 由 SAVE_LoadCharacterAll wrapper 建/收，本处只验证
+    // scope 生命周期与矩阵联动。）
+    {
+        save_tx::save_transaction_reset_for_test();
+        save_tx::SaveTransactionGate admit_gate{};
+        admit_gate.operation_admits = +[](void*, QolOwnerToken, const QolSlotOperationLease*,
+                                          int32_t) { return true; };
+        save_tx::save_transaction_bind_gate(&admit_gate);
+        save_tx::save_transaction_set_current_slot_fn(&fake_current_slot);
+        g_current_slot = 0;
+        QolSlotOperationLease lease{};
+        lease.size = sizeof(lease);
+        lease.owner = 7;
+        lease.slot_mask = 1u;
+        const uint64_t scope =
+            save_tx::save_load_bypass_begin(11, 0,
+                                            static_cast<uint32_t>(qol::contracts::QolSaveCallKind::kResume));
+        CHECK(scope != 0);
+        CHECK(save_tx::save_loading_bypass_admit(&lease, 0).ok == kQolOk);
+        save_tx::save_load_bypass_end(scope);
+        CHECK(save_tx::save_loading_bypass_admit(&lease, 0).code == kQolErrBlocked);
+        save_tx::save_transaction_reset_for_test();
+    }
+
     // ---- call_original_save：未绑定 NotReady；绑定后 gate+槽校验+结果透传 ----
     save_tx::save_transaction_reset_for_test();
     QolSlotOperationLease lease{};

@@ -217,7 +217,10 @@ std::atomic<uint64_t> g_resume_timer_token{0};
 std::atomic<uint64_t> g_resume_last_frame{0};
 std::atomic<uint64_t> g_resume_clock_backward_window_begin{0};
 std::atomic<uint32_t> g_resume_clock_backward_count{0};
-// kResume 挂起超时：约 10 秒（30fps）；世界未就绪且超时即取消，防后续 begin Busy 死锁。
+// kResume 长 deadline 看门狗：约 10 秒（30fps）。已知失败路径均走同帧收敛（SetState(0)
+// 门裁决 + settle，或 SAVE_LoadFile/SAVE_Load 失败标记 + settle）；本期限只兜底「hook
+// 完全未命中/失败尾跳未回任何 settle/进程异常」的最后手段，只取消仍 pending 的 token，
+// 不是正常收敛路径。
 constexpr uint64_t kResumeConfirmTimeoutFrames = 600;
 constexpr uint32_t kResumeClockBackwardLimit = 3;
 // 确认窗口只开一次：记录已开启确认窗口的 token。observe 每帧不再重置 elapsed，
@@ -226,6 +229,10 @@ std::atomic<uint64_t> g_resume_window_token{0};
 // 超时收敛后封锁该槽的 catch-up 补加载重试，避免同世界内 cancel/begin 每帧抖动；
 // 用户显式读档/新档 begin 成功或离开世界（world_ready==0）时解除。
 std::atomic<int32_t> g_catch_up_blocked_slot{-1};
+// 漏钩诊断：同一 token 只告警一次（确认门长期未消费的候选 = 门 patch 未运行）。
+std::atomic<uint64_t> g_leak_warned_token{0};
+// 候选已记录但确认门仍未运行的诊断窗口：约 5 秒（30fps）。
+constexpr uint64_t kResumeLeakDiagFrames = 150;
 thread_local const char* g_resume_failure_reason = nullptr;
 
 void resume_timer_arm(uint64_t token) {
@@ -253,14 +260,46 @@ using SaveSaveFn = int (*)();
 using GoToNewGameFn = void (*)(int32_t);
 using SelectCharBackFn = void (*)();
 using GameStartResumeGameFn = int (*)(int32_t);
+using SaveLoadFn = int (*)();       // int SAVE_Load(void)
+using VoidHookFn = void (*)();      // SAVE_LoadCharacterAll / GAMESTATE_ProcessMapChange
 SaveSaveFn g_backup_save_save = nullptr;
 GoToNewGameFn g_backup_goto_new_game = nullptr;
 SelectCharBackFn g_backup_select_back = nullptr;
 GameStartResumeGameFn g_backup_game_start_resume_game = nullptr;
+SaveLoadFn g_backup_save_load = nullptr;
+SaveLoadFn g_backup_save_load_file = nullptr;    // int SAVE_LoadFile(void)
+VoidHookFn g_backup_load_character_all = nullptr;
+VoidHookFn g_backup_process_map_change = nullptr;
 
 bool main_thread_now() {
     return g_game != nullptr && g_game->thread.is_main_thread != nullptr &&
            g_game->thread.is_main_thread() != 0;
+}
+
+// 同帧读档确认门（kTryConfirmOnPlay 桥接体，宿主 save_route 派发）：
+// 1) 无 pending / 非 kResume（新档 selection）→ Idle，原版 SetState(0) 照常；
+// 2) 对象有效性由宿主 thunk 前置（call.class_index 携带），缺失时不确认；
+// 3) 门运行标记在任何 kResume 裁决前落位（外层 wrapper 返回时据此同帧收敛）。
+uint32_t cs_try_confirm_on_play(bool world_objects_valid) {
+    uint64_t pending_token = 0;
+    int32_t pending_target = -1;
+    uint32_t pending_kind = 0;
+    if (!save_transition_pending_info(&pending_token, &pending_target, &pending_kind) ||
+        pending_kind != static_cast<uint32_t>(TransitionKind::kResume)) {
+        return contracts::kQolPlayConfirmIdle;
+    }
+    save_transition_note_play_gate_ran();
+    if (!world_objects_valid) {
+        // SAVE_Load=1 不保证角色对象有效（game 层事实由宿主 thunk 校验）：不确认，
+        // 外层 wrapper 返回时同帧 cancel，session 保持非 ready。
+        CS_LOG_WARN(kCoreSaveLogDomain,
+                    "reject op=play_confirm token=%llu slot=%d reason=world_objects_missing",
+                    static_cast<unsigned long long>(pending_token), pending_target);
+        return contracts::kQolPlayConfirmFailed;
+    }
+    const uint32_t outcome = save_transition_try_confirm_on_play();
+    if (outcome == contracts::kQolPlayConfirmDone) resume_timer_disarm();
+    return outcome;
 }
 
 // ---- save_route 领域回调（宿主锁外、主线程执行）----
@@ -334,6 +373,32 @@ QolResult cs_native_call(void* /*user*/, const contracts::QolSaveNativeCall* cal
         case contracts::QolSaveCallKind::kCancelTransition:
             // 原版未启动/明确失败的出口取消未决转换（释放 token/lease，不伪装恢复已删 dat）。
             return save_transition_cancel(call->transition);
+        case contracts::QolSaveCallKind::kTryConfirmOnPlay: {
+            // SetState(0) 前的同帧确认门；call.class_index 携带 game 层对象有效性。
+            // out->state 直返裁决：0=kIdle/1=kDone/2=kFailed（QolSaveState 值域对齐）。
+            const uint32_t outcome =
+                cs_try_confirm_on_play(call->class_index != 0);
+            if (out != nullptr) out->state = outcome;
+            return outcome == contracts::kQolPlayConfirmFailed
+                       ? contracts::error(kQolErrBlocked, "play confirm failed", 18)
+                       : contracts::ok();
+        }
+        case contracts::QolSaveCallKind::kPendingInfo: {
+            // 只读查询：out->transition=token、out->slot=target、out->reserved=kind。
+            uint64_t pending_token = 0;
+            int32_t pending_target = -1;
+            uint32_t pending_kind = 0;
+            const bool has =
+                save_transition_pending_info(&pending_token, &pending_target, &pending_kind);
+            if (out != nullptr) {
+                out->transition = pending_token;
+                out->slot = pending_target;
+                out->reserved = pending_kind;
+                out->state = static_cast<uint32_t>(
+                    has ? contracts::QolSaveState::kDone : contracts::QolSaveState::kPending);
+            }
+            return contracts::ok();
+        }
         default:
             return contracts::error(kQolErrInvalidArgument, "unsupported save call kind", 24);
     }
@@ -358,10 +423,14 @@ QolResult cs_prepare_stop(void* /*user*/) {
     return contracts::ok();
 }
 
-// RenderPre 确认序观测：世界就绪且观测槽匹配时按 token id 复用确认；确认超时自动
-// 取消（读档失败/放弃不悬挂 pending，避免后续 begin 永久 Busy）。计时器只在确认成功
-// 后拆除：confirm 失败（journal 阻断/ensure 失败）保留 pending 由后续帧重试，30 帧节流
-// 避免每帧 reset/ensure 的 IO 压力；持续失败由超时 cancel 收敛。
+// RenderPre 观测面（save-serial-confirm 之后职责收窄）：
+// 1) catch-up：session 非 ready 且无未决转换、世界就绪时同帧 begin + confirm 补加载；
+//    失败 cancel + 设槽屏障，不逐帧 begin。
+// 2) kResume 不再由本观测确认：同帧串行门（ProcessMapChange SetState(0) 前的
+//    save_transition_try_confirm_on_play）是唯一确认路径；此处只保留漏钩诊断
+//    （候选长期未被门消费 = 门 patch 未运行），不再把 SAVE_IsOK/world_ready 当确认信号。
+// 3) kBeginNew（新档 selection）仍由本观测确认：新档世界进入没有 SAVE_Load 成功候选
+//    可串行（准入在选角出口），确认序语义与迁移前一致。
 void save_transition_observe() {
     const uint64_t now = g_logic_frame.load();
     // 当前 world 的受控 catch-up/重新激活：session 非 ready 且无未决转换、Adapter 观测到
@@ -374,7 +443,8 @@ void save_transition_observe() {
             current.state != static_cast<uint32_t>(contracts::QolSlotSessionState::kReady)) {
             uint64_t pending_token = 0;
             int32_t pending_target = -1;
-            if (!save_transition_pending_observation(&pending_token, &pending_target)) {
+            uint32_t pending_kind = 0;
+            if (!save_transition_pending_info(&pending_token, &pending_target, &pending_kind)) {
                 contracts::QolSaveAdapterState st{};
                 st.size = sizeof(st);
                 const auto catch_up_read = g_save_tx->read_state(g_save_tx->adapter_ctx, &st);
@@ -387,11 +457,25 @@ void save_transition_observe() {
                     const auto began = save_transition_begin(
                         static_cast<uint32_t>(TransitionKind::kResume), st.current_slot, &token);
                     if (contracts::succeeded(began)) {
-                        CS_LOG_INFO(kCoreSaveLogDomain,
-                                      "catch-up transition begun slot=%d token=%llu trigger=catch_up",
-                                     st.current_slot, token);
-                        // 补加载转换同样武装确认计时器：begin 不再静默悬挂。
-                        resume_timer_arm(token);
+                        // 世界已就绪：同帧确认补加载，不武装看门狗（失败即同帧收敛）。
+                        const auto confirmed = save_transition_confirm(token, st.current_slot);
+                        if (contracts::succeeded(confirmed)) {
+                            CS_LOG_INFO(kCoreSaveLogDomain,
+                                        "op=load result=ready slot=%d token=%llu "
+                                        "trigger=catch_up",
+                                        st.current_slot,
+                                        static_cast<unsigned long long>(token));
+                        } else {
+                            (void)save_transition_cancel(token, "failed",
+                                                         "catch_up_confirm_failed");
+                            g_catch_up_blocked_slot.store(st.current_slot,
+                                                          std::memory_order_release);
+                            CS_LOG_WARN(kCoreSaveLogDomain,
+                                        "op=load result=failed slot=%d token=%llu "
+                                        "trigger=catch_up code=%d",
+                                        st.current_slot,
+                                        static_cast<unsigned long long>(token), confirmed.code);
+                        }
                     } else {
                         CS_LOG_WARN(kCoreSaveLogDomain,
                                     "catch-up transition begin failed slot=%d code=%d trigger=catch_up",
@@ -403,34 +487,37 @@ void save_transition_observe() {
     }
     uint64_t token = 0;
     int32_t target = -1;
-    if (!save_transition_pending_observation(&token, &target)) return;
+    uint32_t kind = 0;
+    if (!save_transition_pending_info(&token, &target, &kind)) return;
     if (g_save_tx == nullptr || g_save_tx->read_state == nullptr) return;
+    const bool resume_like = kind == static_cast<uint32_t>(TransitionKind::kResume);
+    // kResume：确认已收口到同帧串行门；这里只做漏钩诊断（候选长期未被门消费说明
+    // +0x198 门 patch 未运行），不确认、不重置任何期限。
+    if (resume_like) {
+        uint64_t candidate_token = 0;
+        int32_t candidate_slot = -1;
+        uint64_t candidate_frame = 0;
+        if (save_transition_load_candidate(&candidate_token, &candidate_slot, &candidate_frame) &&
+            candidate_token == token && now > candidate_frame + kResumeLeakDiagFrames &&
+            g_leak_warned_token.exchange(token, std::memory_order_acq_rel) != token) {
+            CS_LOG_WARN(kCoreSaveLogDomain,
+                        "op=load result=unconfirmed token=%llu slot=%d reason=play_gate_missing",
+                        static_cast<unsigned long long>(token), candidate_slot);
+        }
+        return;
+    }
     contracts::QolSaveAdapterState state{};
     state.size = sizeof(state);
     const auto read = g_save_tx->read_state(g_save_tx->adapter_ctx, &state);
     if (!contracts::succeeded(read) || state.world_ready == 0 || state.current_slot != target) {
-        // world 未就绪或观测槽不匹配：不确认、不重置期限（新档 selection 在 world
-        // 就绪前可无限期等待用户操作，Back/确认结束均走 cancel 出口）。
+        // world 未就绪或观测槽不匹配：不确认（新档 selection 在 world 就绪前可无限期
+        // 等待用户操作，Back/确认结束均走 cancel 出口；不参与读档确认期限）。
         if (contracts::succeeded(read) && state.world_ready == 0)
             g_catch_up_blocked_slot.store(-1, std::memory_order_release);
         return;
     }
-    // 新档 selection 由自己的出口结束（选角 Back/开始），不参与读档确认期限：选角期间
-    // current_slot 可能仍等于目标槽且原版 world 仍报告就绪，开窗口会在用户停留选角时
-    // 把 pending 取消掉。
-    const uint64_t selection = g_selection_token.load(std::memory_order_acquire);
-    const bool resume_like = selection == 0 || selection != token;
-    // 确认窗口只开一次：期限从首次观测到 world 就绪起算；此后每帧不再重置 elapsed，
-    // confirm 失败时计时器持续推进，超时 cancel 收敛（避免 pending 永久悬挂）。
-    if (resume_like && g_resume_window_token.exchange(token, std::memory_order_acq_rel) != token) {
-        g_resume_elapsed_frames.store(0, std::memory_order_release);
-        g_resume_last_frame.store(now, std::memory_order_release);
-        g_resume_timer_started.store(true, std::memory_order_release);
-        g_resume_timer_token.store(token, std::memory_order_release);
-        g_resume_clock_backward_window_begin.store(0, std::memory_order_release);
-        g_resume_clock_backward_count.store(0, std::memory_order_release);
-    }
     // 节流仅在实际执行 confirm 后更新；首次尝试与新 token 独立放行，首次失败后可立即重试。
+    // kBeginNew 无独立期限（看门狗 timer 只武装 kResume begin），确认失败由下一帧重试。
     const uint64_t last_token = g_last_confirm_token.load(std::memory_order_acquire);
     const uint64_t last = g_last_confirm_attempt.load(std::memory_order_acquire);
     if (save_transition_confirm_throttled(last_token, token, last, now, 30))
@@ -441,6 +528,11 @@ void save_transition_observe() {
     if (contracts::succeeded(confirmed)) {
         // 只有确认成功才拆计时器与窗口标记；失败保持运行，由超时 cancel 收敛。
         resume_timer_disarm();
+        // selection token 按 token compare-exchange 清零（误配/复用防线）。
+        uint64_t expected_selection = token;
+        (void)g_selection_token.compare_exchange_strong(expected_selection, 0,
+                                                        std::memory_order_acq_rel,
+                                                        std::memory_order_acquire);
     }
 }
 
@@ -468,6 +560,11 @@ void save_transition_timeout_frame(uint64_t now) {
         // 封锁该槽的 catch-up 重试：防止超时 cancel 后同世界内每帧重新 begin 抖动。
         g_catch_up_blocked_slot.store(target, std::memory_order_release);
         resume_timer_disarm();
+        // selection token 按 token compare-exchange 清零（看门狗取消同样不悬挂旧 selection）。
+        uint64_t expected_selection = token;
+        (void)g_selection_token.compare_exchange_strong(expected_selection, 0,
+                                                        std::memory_order_acq_rel,
+                                                        std::memory_order_acquire);
     } else {
         CS_LOG_WARN(kCoreSaveLogDomain,
                     "op=load result=failed slot=%d token=%llu reason=timeout_cancel_failed code=%d",
@@ -578,55 +675,42 @@ void goto_new_game_wrapper(int32_t slot) {
     if (g_backup_goto_new_game != nullptr) g_backup_goto_new_game(slot);
 }
 
-// hook:GAME_StartResumeGame handler：所有继续存档入口的统一转换/加载通知。
-// API 与已安装的按钮 wrapper 会先 begin + bypass；此处检测到未就绪转换时直接透传。
-// 未安装按钮 call patch 的游戏 UI 路径没有转换上下文，由本入口补齐 begin + bypass，
-// 让 EB slot data 重新加载，随后原版 GAME_Initialize/SAVE_Load 照常清空并读档。
+// hook:GAME_StartResumeGame handler：所有继续存档入口的统一转换校验。
+// 按钮 call patch / API 路径已先 begin；此处按 core pending（唯一真相）裁决：同槽
+// kResume 直接透传原版，异槽/新档 selection 拒绝。宽 loading bypass 已收窄到
+// SAVE_LoadCharacterAll（见 save_load_character_all_wrapper），本入口不再建 scope。
 int save_resume_entry_wrapper(int32_t slot) {
     if (!main_thread_now() || slot < 0 || slot > 2 ||
         g_backup_game_start_resume_game == nullptr) {
         return 0;
     }
-    const auto& hooks = qol::contracts::qol_runtime_hooks();
+    uint64_t pending_token = 0;
     int32_t pending_target = -1;
-    if (hooks.save_has_unready_load_transition != nullptr &&
-        hooks.save_has_unready_load_transition(&pending_target)) {
-        // 同槽透传；异槽仍在转换中时拒绝，避免把 B 槽读档套进 A 槽的转换上下文。
-        if (pending_target != slot) {
+    uint32_t pending_kind = 0;
+    if (save_transition_pending_info(&pending_token, &pending_target, &pending_kind)) {
+        if (pending_kind != static_cast<uint32_t>(TransitionKind::kResume) ||
+            pending_target != slot) {
+            // 异槽/新档在途：拒绝，避免把别的转换上下文套进本次读档。
             CS_LOG_WARN(kCoreSaveLogDomain,
-                        "resume entry pending slot mismatch slot=%d pending=%d", slot,
-                        pending_target);
+                        "reject resume entry slot=%d pending=%d kind=%u", slot, pending_target,
+                        pending_kind);
             return 0;
         }
-        // 按钮 call-patch 路径不会武装计时器；这里对已有转换做同 token 幂等补武装。
-        uint64_t pending_token = 0;
-        if (save_transition_pending_observation(&pending_token, nullptr) &&
-            pending_token != 0) {
-            resume_timer_arm(pending_token);
-        }
+        // 同槽透传：转换已 begin，确认序由 ProcessMapChange 同帧串行门接管。
         return g_backup_game_start_resume_game(slot);
     }
+    // 无未决转换（未覆盖的游戏 UI 入口）：begin 后透传；不建 loading bypass scope。
     uint64_t token = 0;
     const QolResult began = save_transition_begin(
         static_cast<uint32_t>(TransitionKind::kResume), slot, &token);
     if (!contracts::succeeded(began)) {
-            CS_LOG_WARN(kCoreSaveLogDomain, "resume entry begin rejected slot=%d code=%d entry=resume", slot,
-                    began.code);
-        return 0;
-    }
-    uint64_t bypass = 0;
-    if (hooks.save_load_bypass_begin != nullptr) {
-        bypass = hooks.save_load_bypass_begin(
-            token, slot, static_cast<uint32_t>(contracts::QolSaveCallKind::kResume));
-    }
-    if (bypass == 0) {
-        (void)save_transition_cancel(token, "failed", "bypass_unavailable");
+        CS_LOG_WARN(kCoreSaveLogDomain,
+                    "resume entry begin rejected slot=%d code=%d entry=resume", slot, began.code);
         return 0;
     }
     resume_timer_arm(token);
     g_resume_failure_reason = nullptr;
     const int result = g_backup_game_start_resume_game(slot);
-    if (hooks.save_load_bypass_end != nullptr) hooks.save_load_bypass_end(bypass);
     if (result == 0) {
         // 原版未启动/明确失败：释放 token/lease 与确认计时器，且不留下 save_enter pending。
         const char* reason = g_resume_failure_reason != nullptr
@@ -645,6 +729,168 @@ void select_char_back_wrapper() {
     const uint64_t token = g_selection_token.exchange(0, std::memory_order_acq_rel);
     if (token != 0) (void)save_transition_cancel(token);
     if (g_backup_select_back != nullptr) g_backup_select_back();
+}
+
+// ---- 同帧读档确认（save-serial-confirm）的四个 hook handler ----
+
+// hook:SAVE_Load handler：调用 backup 后在正常返回处读 w0。本 hook 降级为诊断与已知
+// 失败标记：candidate 由 SAVE_LoadCharacterAll hook 建立（SAVE_Load 在 c18q 为间接调用
+// /可能被隐藏段绕过，未命中不得阻断候选）。返回非 1（文件成功但挂接/地图阶段失败等）
+// 标记 load_failed，由紧随的 ProcessMapChange settle 同帧收敛；失败尾跳不回本 wrapper
+// 时由下一 settle（file attempt 已标记）或看门狗收敛。
+int save_load_entry_wrapper() {
+    if (g_backup_save_load == nullptr) return 0;
+    const int result = g_backup_save_load();
+    if (result != 1 && main_thread_now()) {
+        save_transition_note_load_attempt_failed();
+    }
+    return result;
+}
+
+// ---- SAVE_LoadFile hook（加载尝试两相标记；候选与失败收敛的输入）----
+// 入口：pending kResume 且当前槽==目标槽时记录 attempt（清 file_loaded/load_failed）；
+// 正常返回：w0==1 → file_loaded、w0==0 → load_failed（普通返回，同帧收敛判据）。
+// SAVE_LoadFile 无入参（槽号由其自身从当前槽全局读取，反汇编核实），wrapper 原型
+// int(*)(void) 与真实 ABI 一致；无 pending/异槽不记录、不改状态。
+
+void save_load_file_begin_impl() {
+    if (!main_thread_now()) return;
+    uint64_t pending_token = 0;
+    int32_t pending_target = -1;
+    uint32_t pending_kind = 0;
+    if (!save_transition_pending_info(&pending_token, &pending_target, &pending_kind) ||
+        pending_kind != static_cast<uint32_t>(TransitionKind::kResume)) {
+        return;
+    }
+    int32_t current = -1;
+    if (g_port == nullptr || g_port->read.current_slot == nullptr ||
+        !contracts::succeeded(g_port->read.current_slot(&current)) || current != pending_target) {
+        return;  // 异槽/槽不可用：不记录 attempt（不取消、不改状态）。
+    }
+    (void)save_transition_note_load_file_begin(pending_token, pending_target,
+                                               g_logic_frame.load());
+}
+
+int save_load_file_return_impl(int result) {
+    if (main_thread_now()) save_transition_note_load_file_result(result == 1);
+    return result;
+}
+
+int save_load_file_wrapper() {
+    if (g_backup_save_load_file == nullptr) return 0;
+    save_load_file_begin_impl();
+    return save_load_file_return_impl(g_backup_save_load_file());
+}
+
+// hook:SAVE_LoadCharacterAll handler：入口建立成功候选（SAVE_LoadCharacterAll 只在
+// SAVE_LoadFile 成功后被 SAVE_Load 直接调用——bl 0x129c98，候选不依赖 SAVE_Load 入口
+// hook 命中）；随后建 loading bypass scope（begin→backup→end，覆盖内部唯一
+// bl SAVE_Save@0x129f24）。无未决 kResume（新档 selection/普通调用）直接透传；
+// scope 占用（重入/嵌套）拒绝执行内部含 SAVE_Save 的加载（fail-closed）。
+
+bool save_load_characters_candidate_impl() {
+    if (!main_thread_now()) return false;
+    uint64_t pending_token = 0;
+    int32_t pending_target = -1;
+    uint32_t pending_kind = 0;
+    if (!save_transition_pending_info(&pending_token, &pending_target, &pending_kind) ||
+        pending_kind != static_cast<uint32_t>(TransitionKind::kResume)) {
+        return false;
+    }
+    // 候选由 transition 层校验 file attempt（attempted && file_loaded && token/slot 匹配）。
+    const bool marked =
+        save_transition_note_load_characters_begin(g_logic_frame.load());
+    if (!marked) {
+        CS_LOG_WARN(kCoreSaveLogDomain,
+                    "reject op=load_characters token=%llu slot=%d reason=file_load_not_confirmed",
+                    static_cast<unsigned long long>(pending_token), pending_target);
+    }
+    return marked;
+}
+
+void save_load_character_all_wrapper() {
+    if (g_backup_load_character_all == nullptr) return;
+    if (!main_thread_now()) {
+        g_backup_load_character_all();
+        return;
+    }
+    uint64_t pending_token = 0;
+    int32_t pending_target = -1;
+    uint32_t pending_kind = 0;
+    if (!save_transition_pending_info(&pending_token, &pending_target, &pending_kind) ||
+        pending_kind != static_cast<uint32_t>(TransitionKind::kResume)) {
+        g_backup_load_character_all();
+        return;
+    }
+    const auto& hooks = qol::contracts::qol_runtime_hooks();
+    uint64_t bypass = 0;
+    if (hooks.save_load_bypass_begin != nullptr) {
+        bypass = hooks.save_load_bypass_begin(
+            pending_token, pending_target,
+            static_cast<uint32_t>(contracts::QolSaveCallKind::kResume));
+    }
+    if (bypass == 0) {
+        // scope 占用（重入/嵌套）或 hook 缺失：不执行原版挂接，也不建立候选——角色
+        // 实际未挂接时置位候选会让 +0x198 门凭旧角色指针假确认。fail-closed：门
+        // Failed → 外层 settle 同帧 cancel，不产生假 ready。
+        CS_LOG_WARN(kCoreSaveLogDomain,
+                    "skip op=load_characters slot=%d token=%llu reason=bypass_scope_occupied",
+                    pending_target, static_cast<unsigned long long>(pending_token));
+        return;
+    }
+    CS_LOG_INFO(kCoreSaveLogDomain, "open bypass scope slot=%d token=%llu entry=load_character_all",
+                pending_target, static_cast<unsigned long long>(pending_token));
+    g_backup_load_character_all();
+    // 成功候选只在原版挂接正常返回后建立（角色已实际挂接）；提前返回/异常不经过此处，
+    // 候选不置位（void 返回无法区分内部失败，fail-closed 交给门/settle）。
+    save_load_characters_candidate_impl();
+    if (hooks.save_load_bypass_end != nullptr) hooks.save_load_bypass_end(bypass);
+    CS_LOG_INFO(kCoreSaveLogDomain, "close bypass scope slot=%d token=%llu entry=load_character_all",
+                pending_target, static_cast<unsigned long long>(pending_token));
+}
+
+// hook:GAMESTATE_ProcessMapChange handler（外层 wrapper）：entry 快照本次 invocation
+// 的 pending kResume token 并复位门标记；backup 返回时若本次 invocation 已过 SetState(0)
+// 确认门且 attempt 仍未确认，同帧 cancel（释放 token/lease、session Unavailable、设
+// catch-up 屏障）。未过门的 invocation（切图状态机中间态）不 cancel——由看门狗收敛。
+void map_change_attempt_begin_impl() {
+    if (!main_thread_now()) return;
+    (void)save_transition_map_change_entry();
+}
+
+void map_change_attempt_settle_impl() {
+    if (!main_thread_now()) return;
+    const int32_t cancelled_slot = save_transition_fail_load_attempt();
+    if (cancelled_slot >= 0) {
+        g_catch_up_blocked_slot.store(cancelled_slot, std::memory_order_release);
+    }
+}
+
+void process_map_change_wrapper() {
+    if (!main_thread_now()) {
+        if (g_backup_process_map_change != nullptr) g_backup_process_map_change();
+        return;
+    }
+    map_change_attempt_begin_impl();
+    if (g_backup_process_map_change != nullptr) g_backup_process_map_change();
+    map_change_attempt_settle_impl();
+}
+
+// patch:GAMESTATE_PROCESS_MAP_CHANGE+0x198 handler（SetState(0) 调用点）：先走同帧
+// 确认门（kFailed 由门内记录并交外层 wrapper 同帧 cancel），再复刻原版
+// GAMESTATE_SetState(0)。不阻止原版 SetState：阻止世界进入会卡死切图状态机；fail-closed
+// 由「session 非 ready → SAVE_Save 被拒」与外层同帧 cancel 保证。
+void process_map_change_setstate0_wrapper() {
+    const auto& hooks = qol::contracts::qol_runtime_hooks();
+    if (hooks.save_try_confirm_on_play_entry != nullptr) {
+        (void)hooks.save_try_confirm_on_play_entry();
+    }
+    if (hooks.gamestate_set_state_0 != nullptr) {
+        hooks.gamestate_set_state_0();
+    } else {
+        CS_LOG_WARN(kCoreSaveLogDomain,
+                    "skip op=setstate_play reason=original_unavailable entry=play_gate");
+    }
 }
 
 bool save_transition_gate_admits(int32_t slot, void* /*ctx*/) {
@@ -1000,7 +1246,9 @@ const contracts::HttpEndpointDescriptor kSaveWriteEndpoints[] = {
 
 void plugin_deactivate(contracts::PluginContext& ctx);
 
-// ---- 资源声明（P3c）：SAVE_Save 完整入口 + 新档边界 + 选角取消 ----
+// ---- 资源声明（P3c）：SAVE_Save 完整入口 + 新档边界 + 选角取消 + 同帧读档确认链
+//（SAVE_Load 诊断 / SAVE_LoadFile 加载尝试两相标记 / SAVE_LoadCharacterAll 候选与
+// bypass scope / ProcessMapChange 外层 wrapper 与 SetState(0) 确认门 call patch）----
 
 int32_t save_on_resource_ready_trampoline(const char* resource_id, void* backup);
 
@@ -1056,6 +1304,74 @@ const contracts::ResourceClaim kResources[] = {
      nullptr,
      0,
      reinterpret_cast<void*>(&select_char_back_wrapper)},
+    // ---- 同帧读档确认（save-serial-confirm）----
+    {"hook:SAVE_Load",
+     "elf-export:SAVE_Load",
+     contracts::ResourceMechanism::kEntryHook,
+     contracts::ResourcePolicy::kPrivate,
+     contracts::ResourceRequirement::kRequired,
+     contracts::ResourceFailure::kFailClosed,
+     true,
+     "core.save",
+     "读档总入口（诊断 + 已知失败标记）：返回非 1 标记 load_failed 供 settle 同帧收敛；"
+     "candidate 不依赖本 hook（c18q 为间接调用）；跨变体按 elf-export 名解析，缺符号 "
+     "fail-closed",
+     nullptr,
+     0,
+     reinterpret_cast<void*>(&save_load_entry_wrapper)},
+    {"hook:SAVE_LoadFile",
+     "elf-export:SAVE_LoadFile",
+     contracts::ResourceMechanism::kEntryHook,
+     contracts::ResourcePolicy::kPrivate,
+     contracts::ResourceRequirement::kRequired,
+     contracts::ResourceFailure::kFailClosed,
+     true,
+     "core.save",
+     "加载尝试两相标记：入口记录 attempt（pending kResume + 当前槽匹配）、返回落 "
+     "file_loaded/load_failed（失败是普通返回，同帧收敛判据）；SAVE_Load 内部唯一 "
+     "bl SAVE_LoadFile@0x12abc4，七变体同构",
+     nullptr,
+     0,
+     reinterpret_cast<void*>(&save_load_file_wrapper)},
+    {"hook:SAVE_LoadCharacterAll",
+     "elf-export:SAVE_LoadCharacterAll",
+     contracts::ResourceMechanism::kEntryHook,
+     contracts::ResourcePolicy::kPrivate,
+     contracts::ResourceRequirement::kRequired,
+     contracts::ResourceFailure::kFailClosed,
+     true,
+     "core.save",
+     "成功候选（原版挂接正常返回后才建立）+ loading bypass scope 收窄到本函数入口→返回"
+     "（只在 SAVE_LoadFile 成功后被直接调用；覆盖内部唯一 bl SAVE_Save）；scope 占用"
+     "（重入/嵌套）拒绝执行且不置位候选",
+     nullptr,
+     0,
+     reinterpret_cast<void*>(&save_load_character_all_wrapper)},
+    {"hook:GAMESTATE_ProcessMapChange",
+     "elf-export:GAMESTATE_ProcessMapChange",
+     contracts::ResourceMechanism::kEntryHook,
+     contracts::ResourcePolicy::kPrivate,
+     contracts::ResourceRequirement::kRequired,
+     contracts::ResourceFailure::kFailClosed,
+     true,
+     "core.save",
+     "切图状态机外层 wrapper：返回时本次 invocation 已过确认门仍未确认则同帧 cancel "
+     "（同帧收敛，不靠超时）",
+     nullptr,
+     0,
+     reinterpret_cast<void*>(&process_map_change_wrapper)},
+    {"patch:GAMESTATE_PROCESS_MAP_CHANGE+0x198",
+     "P_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE",
+     contracts::ResourceMechanism::kCallPatch,
+     contracts::ResourcePolicy::kPrivate,
+     contracts::ResourceRequirement::kRequired,
+     contracts::ResourceFailure::kFailClosed,
+     true,
+     "core.save",
+     "SetState(0) 调用点确认门：先走同帧确认门再复刻原版调用；原字 0x9402d303 安装前核对",
+     nullptr,
+     120,
+     reinterpret_cast<void*>(&process_map_change_setstate0_wrapper)},
 };
 static_assert(kResourceCount == (sizeof(kResources) / sizeof(kResources[0])),
               "kResourceCount must match kResources");
@@ -1073,6 +1389,11 @@ int plugin_install(contracts::PluginContext& ctx) {
     g_backup_goto_new_game = nullptr;
     g_backup_select_back = nullptr;
     g_backup_game_start_resume_game = nullptr;
+    g_backup_save_load = nullptr;
+    g_backup_save_load_file = nullptr;
+    g_backup_load_character_all = nullptr;
+    g_backup_process_map_change = nullptr;
+    g_leak_warned_token.store(0, std::memory_order_release);
     g_logic_clock_task = 0;
     g_resume_window_token.store(0, std::memory_order_release);
     g_catch_up_blocked_slot.store(-1, std::memory_order_release);
@@ -1287,6 +1608,11 @@ void plugin_deactivate(contracts::PluginContext& ctx) {
     g_port = nullptr;
     g_event_state = nullptr;
     g_event_owner = 0;
+    g_backup_save_load = nullptr;
+    g_backup_save_load_file = nullptr;
+    g_backup_load_character_all = nullptr;
+    g_backup_process_map_change = nullptr;
+    g_leak_warned_token.store(0, std::memory_order_release);
     core_save_log_install(nullptr);
     core_save_log_debug_install(nullptr);
 }
@@ -1343,6 +1669,26 @@ int32_t save_on_resource_ready_impl(const char* resource_id, void* backup) {
         g_backup_select_back = reinterpret_cast<SelectCharBackFn>(backup);
         return 0;
     }
+    if (std::strcmp(resource_id, "hook:SAVE_Load") == 0) {
+        if (backup == nullptr) return 1;
+        g_backup_save_load = reinterpret_cast<SaveLoadFn>(backup);
+        return 0;
+    }
+    if (std::strcmp(resource_id, "hook:SAVE_LoadFile") == 0) {
+        if (backup == nullptr) return 1;
+        g_backup_save_load_file = reinterpret_cast<SaveLoadFn>(backup);
+        return 0;
+    }
+    if (std::strcmp(resource_id, "hook:SAVE_LoadCharacterAll") == 0) {
+        if (backup == nullptr) return 1;
+        g_backup_load_character_all = reinterpret_cast<VoidHookFn>(backup);
+        return 0;
+    }
+    if (std::strcmp(resource_id, "hook:GAMESTATE_ProcessMapChange") == 0) {
+        if (backup == nullptr) return 1;
+        g_backup_process_map_change = reinterpret_cast<VoidHookFn>(backup);
+        return 0;
+    }
     return 1;
 }
 
@@ -1381,6 +1727,27 @@ const contracts::PluginDescriptor kDescriptor = {
 #if defined(QOL_SAVE_FACTS_PLUGIN_TEST_SEAMS)
 std::size_t transition_ticket_context_count_for_test() {
     return transition_ticket_context_count_for_test_impl();
+}
+// 外层 ProcessMapChange wrapper 的 entry/settle 两半（真实 backup 不可用时按真实时序
+// 组合 entry → 确认门 → settle）。
+void save_map_change_begin_for_test() { map_change_attempt_begin_impl(); }
+void save_map_change_settle_for_test() { map_change_attempt_settle_impl(); }
+// SAVE_LoadFile hook 的两相标记（真实 backup 不可用时按真实时序组合入口/返回标记）。
+void save_load_file_begin_for_test() { save_load_file_begin_impl(); }
+void save_load_file_result_for_test(int result) { (void)save_load_file_return_impl(result); }
+// SAVE_LoadCharacterAll hook 的候选建立半（bypass scope 语义由 save_transaction 测试覆盖）。
+bool save_load_characters_candidate_for_test() {
+    return save_load_characters_candidate_impl();
+}
+void save_load_character_all_for_test(void (*backup)()) {
+    g_backup_load_character_all = backup;
+    save_load_character_all_wrapper();
+    g_backup_load_character_all = nullptr;
+}
+bool save_load_candidate_exists_for_test() {
+    uint64_t token = 0, frame = 0;
+    int32_t slot = -1;
+    return save_transition_load_candidate(&token, &slot, &frame);
 }
 #endif
 

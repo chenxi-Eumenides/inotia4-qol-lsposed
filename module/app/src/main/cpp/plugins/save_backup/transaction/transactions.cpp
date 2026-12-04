@@ -521,14 +521,22 @@ void slot_deleted_sync(int32_t slot) {
     const std::string id = next_transaction_id();
     const std::string trash_dir = saves_dir + "/.sb-trash-" + id;
     const std::string index_path = backups_dir + "/.trash-" + id + ".index";
+    bool have_save_dir = false;
     std::string save_dir;
     std::vector<std::string> wh_names;
     if (locate_save_directory_at(save_backup::state::snapshot().data_dir, save_dir) == 0) {
+        have_save_dir = true;
         wh_names = qol::features::save_backup::list_warehouse_companions(save_dir, slot);
     }
     const std::vector<std::string> c18_paths = qol::features::save_backup::list_c18_native_bag_files(
         save_backup::state::snapshot().data_dir, slot);
-    const bool data_trash_needed = !wh_names.empty() || !c18_paths.empty();
+    // C18Q 伴生（.i4sum / gems / prefix）与 wh4/C18 一起纳入删槽 trash；不存在的文件不在列表里。
+    const std::vector<std::string> c18q_paths =
+        have_save_dir ? qol::features::save_backup::list_c18q_delete_files(
+                            save_dir, save_backup::state::snapshot().data_dir, slot)
+                      : std::vector<std::string>{};
+    const bool data_trash_needed =
+        !wh_names.empty() || !c18_paths.empty() || !c18q_paths.empty();
     const std::string data_trash =
         data_trash_needed ? save_dir + "/.sb-trash-" + id : std::string();
     const std::string primary = saves_dir + "/slot-" + std::to_string(slot) + ".qol-save";
@@ -546,6 +554,10 @@ void slot_deleted_sync(int32_t slot) {
     // 共享 C18Lbag.dat 是游戏 selector 的全局 fallback，不属于单槽，hook 不删。
     for (const std::string& c18_path : c18_paths) {
         entries.push_back({data_trash + "/" + file_name_of(c18_path), c18_path});
+    }
+    // C18Q 伴生与 C18 同在 data_dir 根（.i4sum 在 save_dir），trash 目录同一文件系统。
+    for (const std::string& c18q_path : c18q_paths) {
+        entries.push_back({data_trash + "/" + file_name_of(c18q_path), c18q_path});
     }
     auto cleanup_trash_dirs = [&]() {
         remove_dir_if_empty(trash_dir);
@@ -622,6 +634,20 @@ void slot_deleted_sync(int32_t slot) {
             return;
         }
     }
+    // C18Q 伴生按 entries 追加顺序移动（在 C18 之后）；失败回滚逆序处理。
+    for (const std::string& c18q_path : c18q_paths) {
+        const std::string target = data_trash + "/" + file_name_of(c18q_path);
+        if (::rename(c18q_path.c_str(), target.c_str()) != 0) {
+            SB_LOG_WARN("slot delete hook: c18q move failed slot=%d file=%s", slot,
+                        c18q_path.c_str());
+            (void)restore_trash_entries(entries);
+            remove_file(index_path);
+            cleanup_trash_dirs();
+            slot_operation_release(&guard);
+            save_backup::port::mark_stale();
+            return;
+        }
+    }
     bool unlink_failed = false;
     for (const TrashEntry& entry : entries) {
         if (!file_exists(entry.trash_path)) continue;
@@ -644,8 +670,8 @@ void slot_deleted_sync(int32_t slot) {
     remove_file(index_path);
     cleanup_trash_dirs();
     slot_operation_release(&guard);
-    SB_LOG("slot delete hook: removed sidecar/wh4/c18 slot=%d wh4=%zu c18=%zu", slot,
-           wh_names.size(), c18_paths.size());
+    SB_LOG("slot delete hook: removed sidecar/wh4/c18/c18q slot=%d wh4=%zu c18=%zu c18q=%zu", slot,
+           wh_names.size(), c18_paths.size(), c18q_paths.size());
     // 游戏删档后槽文件已变：槽区结构不再代表磁盘状态，下一次读取必须重载。
     save_backup::port::mark_stale();
 }
@@ -667,13 +693,15 @@ std::string import_bundle_file(const std::string& path, int slot) {
             !save_backup::parse_bundle(bytes.data(), bytes.size(), parsed)) {
             return result_error("backup unreadable or corrupt");
         }
-        // checksum 必须覆盖全部可还原内容（v4 还含 C18 normalized image），不能只信 meta 声明。
+        // checksum 必须覆盖全部可还原内容（v4 还含 C18 normalized image、v5 再含 C18Q
+        // 伴生段），不能只信 meta 声明。
         std::string meta_checksum;
         if (!save_backup::json_find_string(parsed.meta_json, "checksum", meta_checksum) ||
             !save_backup::valid_checksum(meta_checksum) ||
             meta_checksum != save_backup::compute_checksum(parsed.bundle_version, parsed.orig_plain,
                                                            parsed.module, parsed.warehouse_blob,
-                                                           parsed.c18_native_bag_blob)) {
+                                                           parsed.c18_native_bag_blob,
+                                                           parsed.c18q_blob)) {
             SAVE_BACKUP_LOG_ERROR("fail op=verify reason=checksum_mismatch");
             return result_error("backup checksum mismatch");
         }
@@ -726,6 +754,11 @@ std::string import_bundle_file(const std::string& path, int slot) {
                                                     c18_target_file)) {
             return result_error("C18 bag image invalid");
         }
+    }
+    // C18Q managed 伴生需要写 data_dir（gems/prefix）与 save_dir（i4sum）；data_dir 不可得
+    // 在写任何文件之前失败，不进入需要回滚的阶段。
+    if (parsed.c18q_managed && save_backup::state::snapshot().data_dir.empty()) {
+        return result_error("C18Q data directory unavailable");
     }
     // 旧备份缺职业/等级：导入前先从明文补全并写回源 bundle（不改 checksum/版本）。
     (void)save_backup::usecases::meta_backfill::backfill_entry_meta_from_plain(path, bytes, parsed);
@@ -1044,6 +1077,150 @@ std::string import_bundle_file(const std::string& path, int slot) {
         return {};
     };
 
+    // 7) C18Q 伴生（v5 managed 段）：i4sum/gems/prefix 三类作为整体接管。
+    //    * bundle 内该类有数据 → 原子写目标（has_* 允许 0 字节文件）；
+    //    * bundle 内该类缺失（managed 但无文件）→ 删除目标旧文件（接管语义：缺失也要清理）；
+    //    * prefix → 先删除 bundle 外的现存文件，再写入 bundle 内文件。
+    //    回滚沿用 wh4 模式：修改前把每个将被覆盖/删除的现存文件复制到 rollback_dir
+    //   （rb 副本按 tx_id 命名）；任一步失败逆序恢复原文件/删除新建文件，成功后删除副本。
+    struct C18QRollback {
+        std::string target;
+        std::string rb;
+        bool existed = false;
+    };
+    std::vector<C18QRollback> c18q_rollback;
+    auto restore_c18q = [&c18q_rollback]() -> bool {
+        bool complete = true;
+        for (auto it = c18q_rollback.rbegin(); it != c18q_rollback.rend(); ++it) {
+            bool restored = true;
+            if (it->existed) {
+                restored = file_exists(it->rb) && copy_file_replacing(it->rb, it->target);
+            } else {
+                restored = remove_file(it->target);
+            }
+            if (restored) {
+                remove_file(it->rb);
+            } else {
+                complete = false;  // rb 副本保留，供人工恢复
+            }
+        }
+        return complete;
+    };
+    auto import_c18q_companions = [&]() -> std::string {
+        if (!parsed.c18q_managed) return {};
+        const std::string& data_dir = save_backup::state::snapshot().data_dir;
+        const std::string i4sum_target =
+            save_dir + "/save" + std::to_string(slot) + ".dat.i4sum";
+        const std::string gems_target = data_dir + "/i4_gems_" + std::to_string(slot) + ".dat";
+        auto snapshot_c18q_target = [&](const std::string& target) -> bool {
+            if (!file_exists(target)) {
+                c18q_rollback.push_back(C18QRollback{target, std::string(), false});
+                return true;
+            }
+            const std::string rb = rollback_dir + "/" + file_name_of(target) + "." + tx_id;
+            if (!copy_file(target, rb)) {
+                remove_file(rb);  // 清理可能写了一半的副本
+                return false;
+            }
+            c18q_rollback.push_back(C18QRollback{target, rb, true});
+            return true;
+        };
+        auto fail_c18q = [&](const char* message) -> std::string {
+            const bool c18q_restored = restore_c18q();
+            const save_backup::RollbackResult c18_rollback = restore_c18_native_bag();
+            const save_backup::RollbackResult warehouse_rollback = restore_warehouse();
+            const save_backup::RollbackResult core_rollback = restore_from_rollback(
+                slot, dat_path, rb_dat, dat_existed, prev_container, prev_container_exists,
+                sidecar_touched, &guard);
+            save_backup::RollbackResult rollback;
+            rollback.dat_restored = core_rollback.dat_restored;
+            rollback.sidecar_restored = core_rollback.sidecar_restored;
+            rollback.warehouse_restored = warehouse_rollback.warehouse_restored;
+            rollback.c18_native_bag_restored = c18_rollback.c18_native_bag_restored;
+            // c18q 无独立回滚字段：恢复不完整折入 evidence_preserved，保证 complete()==false，
+            // referenced lease 保留，不伪装收尾成功。
+            rollback.evidence_preserved = core_rollback.evidence_preserved &&
+                                          warehouse_rollback.evidence_preserved &&
+                                          c18_rollback.evidence_preserved && c18q_restored;
+            if (rollback.complete()) {
+                remove_file(rb_c18);
+                slot_operation_release(&guard);
+                return result_error(message);
+            }
+            slot_operation_hold_referenced(&guard);
+            return result_error((std::string(message) + "; rollback failed").c_str());
+        };
+
+        // 快照阶段：全部将被触碰的目标先于任何修改生成回滚副本。
+        if (!snapshot_c18q_target(i4sum_target) || !snapshot_c18q_target(gems_target)) {
+            return fail_c18q("rollback backup failed");
+        }
+        std::vector<std::string> stale_prefix;
+        const std::vector<std::string> existing_prefix =
+            qol::features::save_backup::list_c18q_prefix_files(data_dir, slot);
+        for (const std::string& existing : existing_prefix) {
+            const std::string name = file_name_of(existing);
+            bool in_bundle = false;
+            for (const ::save_backup::C18QCompanionFile& f : parsed.c18q_prefix) {
+                if (f.name == name) {
+                    in_bundle = true;
+                    break;
+                }
+            }
+            if (!in_bundle) stale_prefix.push_back(existing);
+        }
+        for (const ::save_backup::C18QCompanionFile& f : parsed.c18q_prefix) {
+            if (!snapshot_c18q_target(data_dir + "/" + f.name)) {
+                return fail_c18q("rollback backup failed");
+            }
+        }
+        for (const std::string& stale : stale_prefix) {
+            if (!snapshot_c18q_target(stale)) return fail_c18q("rollback backup failed");
+        }
+
+        // 修改阶段：i4sum → gems → prefix（先清后写）。remove_file 对不存在的目标成功且
+        // 不计数；接管语义下「bundle 缺失 + 目标本就不存在」是无操作。
+        size_t c18q_written = 0;
+        size_t c18q_removed = 0;
+        auto remove_c18q_target = [&](const std::string& target) -> bool {
+            const bool existed = file_exists(target);
+            if (!remove_file(target)) return false;
+            if (existed) ++c18q_removed;
+            return true;
+        };
+        if (parsed.has_c18q_i4sum) {
+            if (!write_file_bytes_atomic(i4sum_target, parsed.c18q_i4sum.data(),
+                                         parsed.c18q_i4sum.size())) {
+                return fail_c18q("C18Q companion write failed");
+            }
+            ++c18q_written;
+        } else if (!remove_c18q_target(i4sum_target)) {
+            return fail_c18q("C18Q companion cleanup failed");
+        }
+        if (parsed.has_c18q_gems) {
+            if (!write_file_bytes_atomic(gems_target, parsed.c18q_gems.data(),
+                                         parsed.c18q_gems.size())) {
+                return fail_c18q("C18Q companion write failed");
+            }
+            ++c18q_written;
+        } else if (!remove_c18q_target(gems_target)) {
+            return fail_c18q("C18Q companion cleanup failed");
+        }
+        for (const std::string& stale : stale_prefix) {
+            if (!remove_c18q_target(stale)) return fail_c18q("C18Q companion cleanup failed");
+        }
+        for (const ::save_backup::C18QCompanionFile& f : parsed.c18q_prefix) {
+            const std::string target = data_dir + "/" + f.name;
+            if (!write_file_bytes_atomic(target, f.data.data(), f.data.size())) {
+                return fail_c18q("C18Q companion write failed");
+            }
+            ++c18q_written;
+        }
+        SB_LOG("save backup import: slot%d c18q companions wrote=%zu removed=%zu prefix=%zu",
+               slot, c18q_written, c18q_removed, parsed.c18q_prefix.size());
+        return {};
+    };
+
     // 类别顺序由注册表唯一决定；任一类失败立即返回其既有回滚结果。
     size_t class_count = 0;
     const qol::features::save_backup::BackupFileClass* classes =
@@ -1065,9 +1242,12 @@ std::string import_bundle_file(const std::string& path, int slot) {
     }
     const std::string c18_response = import_c18_native_bag();
     if (!c18_response.empty()) return c18_response;
+    const std::string c18q_response = import_c18q_companions();
+    if (!c18q_response.empty()) return c18q_response;
 
-    // 7) 成功：清理该槽回滚副本（dat、wh 与 C18 bag；sidecar 无需副本）。
+    // 8) 成功：清理该槽回滚副本（dat、wh、C18 bag 与 C18Q 伴生；sidecar 无需副本）。
     for (const WhRollback& item : wh_rollback) remove_file(item.rb);
+    for (const C18QRollback& item : c18q_rollback) remove_file(item.rb);
     remove_file(rb_dat);
     remove_file(rb_c18);
     slot_operation_release(&guard);
@@ -1103,7 +1283,8 @@ std::string delete_json(const char* checksum) {
          !save_backup::valid_checksum(meta_checksum) ||
          meta_checksum != save_backup::compute_checksum(parsed.bundle_version, parsed.orig_plain,
                                                         parsed.module, parsed.warehouse_blob,
-                                                        parsed.c18_native_bag_blob)) {
+                                                        parsed.c18_native_bag_blob,
+                                                        parsed.c18q_blob)) {
         SAVE_BACKUP_LOG_ERROR("fail op=verify reason=checksum_mismatch");
         return result_error("backup checksum mismatch");
     }
@@ -1147,7 +1328,11 @@ std::string delete_slot_json(int slot) {
         qol::features::save_backup::list_warehouse_companions(save_dir, slot);
     const std::vector<std::string> c18_paths = qol::features::save_backup::list_c18_native_bag_files(
         save_backup::state::snapshot().data_dir, slot);
-    if (!dat_existed && !sidecar_existed && wh_names.empty() && c18_paths.empty()) {
+    const std::vector<std::string> c18q_paths =
+        qol::features::save_backup::list_c18q_delete_files(
+            save_dir, save_backup::state::snapshot().data_dir, slot);
+    if (!dat_existed && !sidecar_existed && wh_names.empty() && c18_paths.empty() &&
+        c18q_paths.empty()) {
         return result_error("save not found");
     }
     lk.unlock();
@@ -1157,7 +1342,8 @@ std::string delete_slot_json(int slot) {
 
     const std::string id = next_transaction_id();
     const std::string dat_trash = save_dir + "/.sb-trash-" + id;
-    const bool dat_trash_needed = dat_existed || !wh_names.empty() || !c18_paths.empty();
+    const bool dat_trash_needed =
+        dat_existed || !wh_names.empty() || !c18_paths.empty() || !c18q_paths.empty();
     std::string saves_dir;
     std::string sidecar_trash;
     if (sidecar_existed) {
@@ -1200,6 +1386,10 @@ std::string delete_slot_json(int slot) {
     // 删单槽时故意不删。
     for (const std::string& c18_path : c18_paths) {
         entries.push_back({dat_trash + "/" + file_name_of(c18_path), c18_path});
+    }
+    // C18Q 伴生（.i4sum 在 save_dir，gems/prefix 在 data_dir 根）与 dat trash 同一文件系统。
+    for (const std::string& c18q_path : c18q_paths) {
+        entries.push_back({dat_trash + "/" + file_name_of(c18q_path), c18q_path});
     }
 
     auto cleanup_trash_dirs = [&]() {
@@ -1284,6 +1474,15 @@ std::string delete_slot_json(int slot) {
             return fail_after_moves("delete save failed");
         }
     }
+    // C18Q 伴生按 entries 追加顺序移动（在 C18 之后）；失败回滚逆序处理。
+    for (const std::string& c18q_path : c18q_paths) {
+        const std::string target = dat_trash + "/" + file_name_of(c18q_path);
+        if (::rename(c18q_path.c_str(), target.c_str()) != 0) {
+            SB_LOG_WARN("save slot delete c18q move failed: %s reason=move_failed",
+                        c18q_path.c_str());
+            return fail_after_moves("delete save failed");
+        }
+    }
 
     // 第二阶段：逐文件 unlink；失败时把尚未删除的文件移回。
     for (const TrashEntry& entry : entries) {
@@ -1303,8 +1502,8 @@ std::string delete_slot_json(int slot) {
     remove_file(index_path);
     cleanup_trash_dirs();
     slot_operation_release(&guard);
-    SB_LOG("save slot deleted: slot=%d (dat=%d sidecar=%d wh4=%zu c18=%zu)", slot, dat_existed,
-           sidecar_existed, wh_names.size(), c18_paths.size());
+    SB_LOG("save slot deleted: slot=%d (dat=%d sidecar=%d wh4=%zu c18=%zu c18q=%zu)", slot,
+           dat_existed, sidecar_existed, wh_names.size(), c18_paths.size(), c18q_paths.size());
     // 槽文件已删除：槽区结构不再代表磁盘状态，下一次读取必须重载。
     save_backup::port::mark_stale();
     return save_backup::api::deleted_slot_response(slot);

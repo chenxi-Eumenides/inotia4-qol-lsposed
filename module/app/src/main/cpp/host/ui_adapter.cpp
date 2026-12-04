@@ -1217,6 +1217,19 @@ QolResult control_absolute_origin(QolUiHandle control, int64_t* out_x, int64_t* 
     return ui_control_absolute_origin(control, out_x, out_y) ? contracts::ok() : not_ready();
 }
 
+QolResult control_absolute_rect(QolUiHandle control, contracts::UiRect* out) {
+    if (control == nullptr || out == nullptr) return invalid_argument();
+    ::UiRect rect{};
+    if (!ui_control_absolute_rect(control, &rect)) return not_ready();
+    *out = {rect.x, rect.y, rect.w, rect.h};
+    return contracts::ok();
+}
+
+QolResult set_control_active(QolUiHandle control, uint8_t active) {
+    if (control == nullptr || active > 1) return invalid_argument();
+    return ui_set_control_active(control, active != 0) ? contracts::ok() : not_ready();
+}
+
 QolResult control_pressed(QolUiHandle control, int32_t* out_pressed) {
     if (control == nullptr || out_pressed == nullptr) return invalid_argument();
     *out_pressed = 0;
@@ -1231,6 +1244,12 @@ QolResult control_pressed(QolUiHandle control, int32_t* out_pressed) {
 
 QolResult touch_coordinates(uint64_t param, int64_t* out_x, int64_t* out_y) {
     if (param == 0 || out_x == nullptr || out_y == nullptr) return invalid_argument();
+    // Scene_Event 的 param 并非在所有事件类型下都是触摸点指针；调用方误传事件载荷时
+    // 直接解引用会 SIGSEGV（真机 fault=0xd4）。先证明两块 int64_t 可读。
+    if (!game_memory_accessible(reinterpret_cast<void*>(static_cast<uintptr_t>(param)),
+                                sizeof(int64_t) * 2, 'r')) {
+        return invalid_argument();
+    }
     const auto* point = reinterpret_cast<const int64_t*>(static_cast<uintptr_t>(param));
     *out_x = point[0];
     *out_y = point[1];
@@ -1967,6 +1986,9 @@ QolUiAdapter g_ui_adapter{
              &item_detail_open,
              // Minor 40 tail: native font text width for exact right/center alignment.
              &text_width,
+             // Minor 41 tail: native control absolute rect / active-state writes for overlays.
+             &control_absolute_rect,
+             &set_control_active,
             };
 
 }  // namespace

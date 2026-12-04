@@ -67,6 +67,12 @@ constexpr SiteEntry kSites[] = {
      F_SELECTCHAR_BUTTON_START_EXE_STARTGAME_CALL_OFF, 0x97ffffea, 0, PatchKind::kBlRedirect},
     {"P_GAMESTATE_SET_STATE_GAME_EXIT", F_GAMESTATE_SET_STATE_VMA,
      F_GAMESTATE_SET_STATE_GAME_EXIT_CALL_OFF, 0x97febb3d, 0, PatchKind::kBlRedirect},
+    // 同帧读档确认门（owner=core.save 插件声明，装配末段安装）：ProcessMapChange 内
+    // SetState(0) 调用点改指 wrapper；wrapper 先走 core.save 确认门再复刻原调用。
+    // 原字与 game_symbols.h 常量同源（llvm-objdump 核对，七变体同址同字）。
+    {"P_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE", F_GAMESTATE_PROCESS_MAP_CHANGE_VMA,
+     F_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE_CALL_OFF,
+     F_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE_CALL_WORD, 0, PatchKind::kBlRedirect},
     // 自动出售入口按钮绘制宿主（owner=autosell）：+0x1cc 原 bl UIDesc_Draw 改指模块 wrapper。
     {"P_SCENE_DRAW_EQUIP_DESC", F_SCENE_DRAW_EQUIP_VMA, F_SCENE_DRAW_EQUIP_DESC_CALL_OFF,
       F_SCENE_DRAW_EQUIP_DESC_CALL_WORD, 0, PatchKind::kBlRedirect},
@@ -133,22 +139,6 @@ constexpr SiteEntry kSites[] = {
 
     // ---- D2a-3a：extension_bag 声明式站点（owner=plugins/extension_bag；地址/原字与
     // 原 raw 实现逐一核对一致）----
-    // 8 条 save callsite（行为编排 owner=core/native/module_save.cpp，见 ADR-0007 §4）。
-    {"P_EXT_SAVE_REVIVE", F_SAVE_CALLSITE_REVIVE_VMA, 0, 0x9401945e, 0, PatchKind::kBlRedirect},
-    {"P_EXT_SAVE_QUEST_CLEAR_1", F_SAVE_CALLSITE_QUEST_CLEAR_1_VMA, 0, 0x940175d8, 0,
-     PatchKind::kBlRedirect},
-    {"P_EXT_SAVE_QUEST_CLEAR_2", F_SAVE_CALLSITE_QUEST_CLEAR_2_VMA, 0, 0x940175ad, 0,
-     PatchKind::kBlRedirect},
-    {"P_EXT_SAVE_QUEST_REVIEW", F_SAVE_CALLSITE_QUEST_REVIEW_VMA, 0, 0x94000e5e, 0,
-     PatchKind::kBlRedirect},
-    {"P_EXT_SAVE_PROCESS", F_SAVE_CALLSITE_PROCESS_VMA, 0, 0x97ffff6c, 0,
-     PatchKind::kBlRedirect},
-    {"P_EXT_SAVE_NETWORK_ADD", F_SAVE_CALLSITE_NETWORK_ADD_VMA, 0, 0x97ff2fbe, 0,
-     PatchKind::kBlRedirect},
-    {"P_EXT_SAVE_NETWORK_PROCESS_1", F_SAVE_CALLSITE_NETWORK_PROCESS_1_VMA, 0, 0x97ff2edf, 0,
-     PatchKind::kBlRedirect},
-    {"P_EXT_SAVE_NETWORK_PROCESS_2", F_SAVE_CALLSITE_NETWORK_PROCESS_2_VMA, 0, 0x97ff2e44, 0,
-     PatchKind::kBlRedirect},
     // C9-C14 draw/gate（功能型 required，装饰型 optional；store 尾调用为 B）。
     {"P_EXT_INVEN_ITEM_DRAW", F_UIEQUIP_DRAW_VMA, 0x94, 0x97fffe33, 0, PatchKind::kBlRedirect},
     {"P_EXT_INVEN_BAG_DRAW", F_UIEQUIP_DRAW_VMA, 0x98, 0x97fffee8, 0, PatchKind::kBlRedirect},

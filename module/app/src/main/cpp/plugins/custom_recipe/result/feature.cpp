@@ -33,6 +33,8 @@ namespace {
 constexpr uint32_t kJewelValueMask = 2047;
 constexpr uint32_t kJewelTypeShift = 18;
 constexpr uint32_t kJewelTypeMask = 63;
+// QolTargetVariant.id = GameSeries 序数；7 = C18Q（见 game_host_port.cpp）。
+constexpr uint32_t kSeriesC18Q = 7;
 
 const contracts::QolHostSdk* g_sdk = nullptr;
 const contracts::QolEventStateApi* g_event_state = nullptr;
@@ -178,6 +180,7 @@ void log_message(int32_t level, const char* format, ...) {
 namespace {
 
 std::atomic<bool> g_custom_recipe_enabled{false};
+std::atomic<uint8_t> g_ui_mode{static_cast<uint8_t>(UiMode::kNone)};
 bool g_ownership_ready = false;
 ::custom_recipe::DynamicRecipeCache g_dynamic_recipe_cache{};
 
@@ -199,6 +202,16 @@ const ::custom_recipe::Def* module_recipe_for_mix_type(uint32_t mix_type) {
     const ::custom_recipe::Def* def = ::custom_recipe::def_for_mix_type(mix_type);
     if (def == nullptr || def->kind != ::custom_recipe::Kind::kTierUp) return nullptr;
     return def;
+}
+
+// 新覆盖视图不再依赖注入 mixType；升阶配方固定取静态目录中的 kTierUp 条目。
+const ::custom_recipe::Def* tier_up_recipe_def() {
+    size_t count = 0;
+    const ::custom_recipe::Def* defs = ::custom_recipe::catalog(&count);
+    for (size_t i = 0; i < count; ++i) {
+        if (defs[i].kind == ::custom_recipe::Kind::kTierUp) return &defs[i];
+    }
+    return nullptr;
 }
 
 // 物品类别 = `item + I_TYPE`(u16) 的 bits6-15；空物品返回 0 = 「该槽为空」的匹配键。
@@ -232,6 +245,8 @@ bool valid_item_type(qol::contracts::QolItemType type) {
         case QolItemType::kSynthSet:
         case QolItemType::kOther:
         case QolItemType::kGemRemover:
+        case QolItemType::kApplyMaterial:
+        case QolItemType::kGemEnhanceScroll:
             return true;
     }
     return false;
@@ -550,16 +565,6 @@ bool is_special_equip_category(uint16_t category) {
         if (::custom_recipe::kSpecialEquipCategories[i] == category) return true;
     }
     return false;
-}
-
-// 原版配方模板「用3个$S%s$B合成一个$R%s$B。」的 UTF-8 前缀「用3个」。
-bool desc_text_matches_recipe_template(const char* text) {
-    static constexpr uint8_t kPrefix[] = {0xE7, 0x94, 0xA8, 0x33, 0xE4, 0xB8, 0xAA};
-    if (text == nullptr) return false;
-    for (size_t i = 0; i < sizeof(kPrefix); ++i) {
-        if (static_cast<uint8_t>(text[i]) != kPrefix[i]) return false;
-    }
-    return true;
 }
 
 constexpr size_t kDescTextScanMax = 512;  // 描述文本扫描上限（保守上界，仅用于求串长）
@@ -900,6 +905,22 @@ void log_material_remove(uint32_t index, const char* path, int32_t before, int32
                 index, kQolOk, before, after, path);
 }
 
+// 真机排障：确认特殊装备产物在 MakeOption 前后、以及 payload 重建后各有多少词条。
+// 只读 item.facts 视图，不修改产物。
+void log_product_options(qol::contracts::QolItemHandle product, const char* stage) {
+    if (!valid_craft_item(product) || g_item_facts == nullptr || g_item_facts->view == nullptr) {
+        return;
+    }
+    qol::contracts::QolItemInventoryView view{};
+    if (g_item_facts->view(product, &view).ok != kQolOk) return;
+    log_message(1,
+                "three slot options stage=%s handle=%u.%u native=%u jewel=%u enchant=%u "
+                "fields=0x%x",
+                stage, static_cast<uint32_t>(product.slot),
+                static_cast<uint32_t>(product.generation), view.native_option_count,
+                view.jewel_option_count, view.enchant_option_count, view.fields);
+}
+
 void discard_uncommitted_product(qol::contracts::QolItemHandle product,
                                  const char* failed_stage, uint32_t index) {
     if (!valid_craft_item(product)) return;
@@ -929,21 +950,47 @@ void discard_uncommitted_product(qol::contracts::QolItemHandle product,
 
 bool api_enabled() { return enabled(); }
 
+// C18Q 把 RECIPEBASE 的第一个扩展下标（base_record_count，实测 98）保留给「快捷锻造」
+// 打开动作，不作为可执行配方。模块配方仍从 99 起注入并保持可用；仅 98 必须转调原版，
+// 否则快捷锻造会被模块三格/升阶 wrapper 吞掉。
+bool is_c18q_variant() {
+    if (g_game == nullptr || g_game->target.query_variant == nullptr) return false;
+    qol::contracts::QolTargetVariant variant{};
+    return qol::contracts::succeeded(g_game->target.query_variant(&variant)) &&
+           variant.id == kSeriesC18Q;
+}
+
+// C18Q 自带的两类三格配方：3×混沌宝石（MOD 再校验同属性/混沌+8）→ 究极宝石；
+// 同套 3 符文 → 同套随机符文。模块不计算产物，命中后由 UI 层转调原版 UIMix。
+bool api_is_c18q_native_three_slot(const uint16_t slots[3]) {
+    if (!is_c18q_variant() || slots == nullptr) return false;
+    if (slots[0] == 32 && slots[1] == 32 && slots[2] == 32) return true;
+    constexpr uint16_t kRuneFirst = 1036;
+    constexpr uint16_t kRuneLast = 1095;
+    constexpr uint16_t kRunePerSet = 10;
+    for (int i = 0; i < 3; ++i) {
+        if (slots[i] < kRuneFirst || slots[i] > kRuneLast) return false;
+    }
+    return (slots[0] - kRuneFirst) / kRunePerSet ==
+               (slots[1] - kRuneFirst) / kRunePerSet &&
+           (slots[1] - kRuneFirst) / kRunePerSet ==
+               (slots[2] - kRuneFirst) / kRunePerSet;
+}
+
 bool api_three_slot_mode_active(uint32_t mix_type) {
-    const ::custom_recipe::Def* def = ::custom_recipe::def_for_mix_type(mix_type);
-    return def != nullptr && def->kind == ::custom_recipe::Kind::kThreeSlotCraft;
+    (void)mix_type;
+    return enabled() && ui_mode() == UiMode::kCraft;
 }
 
 bool api_is_tier_up_recipe(uint32_t mix_type) {
-    return module_recipe_for_mix_type(mix_type) != nullptr;
+    (void)mix_type;
+    return enabled() && ui_mode() == UiMode::kUpgrade;
 }
 
 int64_t api_form_ui_type_for_mix_type(uint32_t mix_type) {
     // 停用后不再映射到模块借用 type：残留面板上的配方点击不得触发 SetType 换型。
-    if (!enabled()) return kNoBorrowedType;
-    const ::custom_recipe::Def* def = ::custom_recipe::def_for_mix_type(mix_type);
-    if (def == nullptr) return kNoBorrowedType;
-    return form_borrowed_type(def->form);
+    (void)mix_type;
+    return kNoBorrowedType;
 }
 
 // 升阶门禁诊断：每次点击最多两条（失败/通过），进程内上限 64 条。
@@ -999,8 +1046,9 @@ result::CraftGate api_craft_gate(qol::contracts::QolItemHandle target_item) {
             return CraftGate::kAlreadyGold;
         }
         if (gate_log_take()) {
-            log_message(0, "tier-up gate pass kind=jewel category=%u level=%d", category,
-                        quality.quality.level);
+            log_message(1, "tier-up gate pass kind=jewel category=%u level=%d type=%d value=%d range=[%d,%d]", category,
+                        quality.quality.level, quality.attribute_id, quality.value,
+                        quality.range.min, quality.range.max);
         }
         return CraftGate::kPass;
     }
@@ -1503,6 +1551,32 @@ result::CraftExecuteResult api_execute(const result::CraftExecuteInput* in,
         }
     }
 
+    // 三格特殊装备产物（kMaxSocketEnchantFirstItem，恒 kNewItem）：CreatePerfectItem 对
+    // 普通装备只建对象+掷品质，不掷随机装备词条；在 socket/enchant payload 改写前补一次
+    // 原生 MakeOption，词条随 payload 一起带入重建产物。静态词条类别（ITEMSTATICOPTBASE，
+    // item+0x20 非空）由原生自行跳过——不检查/不清空静态词条。其它模式不调用：
+    // 原地更新产物已有词条，补掷会叠加。
+    // 动态特殊装备目录使用 kFixedCategory（产物仍是特殊装备类别）；静态特殊装备配方
+    // 使用 kMaxSocketEnchantFirstItem。两条路径都要在 socket/enchant 改写前补词条。
+    const bool special_equipment_product =
+        recipe.product_mode == ProductMode::kMaxSocketEnchantFirstItem ||
+        is_special_equip_category(product_category);
+    if (special_equipment_product && !update_in_place) {
+        if (g_write_port == nullptr || g_write_port->roll_equipment_options == nullptr) {
+            log_execute_stage(2, "product_roll_options", 0, kQolErrNotReady, 0, 0);
+            discard_uncommitted_product(product, "product_roll_options", 0);
+            return CraftExecuteResult::kProductPrepareFailed;
+        }
+        const QolResult rolled = g_write_port->roll_equipment_options(product);
+        log_execute_stage(rolled.ok == kQolOk ? 0 : 2, "product_roll_options", 0, rolled.ok,
+                          0, 1);
+        if (rolled.ok != kQolOk) {
+            discard_uncommitted_product(product, "product_roll_options", 0);
+            return CraftExecuteResult::kProductPrepareFailed;
+        }
+        log_product_options(product, "after_roll_options");
+    }
+
     if (recipe.product_mode == ProductMode::kScaleFirstItem) {
         const int new_value = scaled_jewel_value(
             static_cast<int>(source_jewel_word & kJewelValueMask), recipe.scale_permille);
@@ -1665,6 +1739,10 @@ result::CraftExecuteResult api_execute(const result::CraftExecuteInput* in,
                             before, after);
     }
 
+    if (special_equipment_product && !update_in_place) {
+        log_product_options(product, "before_product_save");
+    }
+
     // place 自动落位等价于原 INVEN_SaveItem（FindSaveSlot + 同类别堆合并/adopt，H-13）。
     // 成功即把 handle 交给原生库存；失败保持 detached，但此处仍按迁移前的保守策略不再
     // 探测/释放该 handle，ownership 以 action 状态为准。
@@ -1704,35 +1782,48 @@ void api_material_needs(const result::CraftMaterialNeedInput* in,
                         result::CraftMaterialNeedOutput* out) {
     if (out != nullptr) {
         out->count = 0;
-        for (int i = 0; i < 8; ++i) out->needs[i] = 0;
+        for (int i = 0; i < 8; ++i) {
+            out->needs[i] = 0;
+            out->item_ids[i] = 0;
+        }
     }
     if (in == nullptr || out == nullptr) return;
-    const ::custom_recipe::Def* def = ::custom_recipe::def_for_mix_type(in->mix_type);
+    if (ui_mode() != UiMode::kUpgrade) return;
+    const ::custom_recipe::Def* def = tier_up_recipe_def();
     if (def == nullptr ||
         def->count_rule != ::custom_recipe::CountRule::kQualityAndAttributeTier) {
-        return;
-    }
-    int quality_tier = 0;
-    int attribute_tier = 0;
-    if (tier_up_cost_inputs_for_item(in->item, &quality_tier, &attribute_tier).ok != kQolOk) {
         return;
     }
     if (def->material_count == 0) return;
     int count = def->material_count;
     if (count > 8) count = 8;
+    int quality_tier = 0;
+    int attribute_tier = 0;
+    if (tier_up_cost_inputs_for_item(in->item, &quality_tier, &attribute_tier).ok != kQolOk) {
+        // 目标为空/不可用（未放目标或品质上下文缺失）：按预定义材料条目回显，
+        // 供升阶页在未放目标时显示耗材与 itemId；不假装目标可用。
+        out->count = count;
+        for (int i = 0; i < count; ++i) {
+            out->needs[i] = def->materials[i].count;
+            out->item_ids[i] = def->materials[i].item_id;
+        }
+        return;
+    }
     out->count = count;
     for (int i = 0; i < count; ++i) {
         out->needs[i] = ::custom_recipe::material_count_for(quality_tier, attribute_tier,
                                                             in->character_level);
+        out->item_ids[i] = def->materials[i].item_id;
     }
 }
 
 int32_t api_make_item(const result::CraftMakeItemInput* in) {
     note_thread_contract("make_item");
     if (in == nullptr) return 1;
-    const ::custom_recipe::Def* def = module_recipe_for_mix_type(in->mix_type);
-    if (def == nullptr) return -1;  // 非本层配方：界面转调原版
-    // fail-closed：停用期间绝不回落到原版（注入记录号对原表是越界下标）。
+    // 新覆盖视图只在升阶模式拦截产物；其它模式一律交还原版/三格结果路径。
+    if (ui_mode() != UiMode::kUpgrade) return -1;
+    const ::custom_recipe::Def* def = tier_up_recipe_def();
+    if (def == nullptr) return -1;
     if (!enabled()) return 1;
     if (!valid_craft_item(in->item) || in->rand_inclusive == nullptr) return 1;
 
@@ -1803,6 +1894,19 @@ int32_t api_make_item(const result::CraftMakeItemInput* in) {
         if (upgrade_result != UpgradeResult::kOk) {
             return 1;  // 金档 / 退化 → 失败兜底（与合成键前置拦截互为双保险）
         }
+
+        // 11 位数值位不能表示超出 0x7FF 的目标值；直接 & 掩码会把大数截成看似随机的
+        // 3-4 位数（主属性宝石的区间表可能以百分位存储）。这里 fail-closed，拒绝写入。
+        if (new_value < 0 || new_value > static_cast<int32_t>(kJewelValueMask)) {
+            log_message(2,
+                        "make item aborted: tier value out of jewel word range type=%d value=%d "
+                        "range=[%d,%d] target=%d new=%d mask=%u", type, value, range.min,
+                        range.max, tier_ordinal(target), new_value, kJewelValueMask);
+            return 1;
+        }
+        log_message(1,
+                    "tier-up jewel type=%d value=%d range=[%d,%d] target=%d new=%d", type,
+                    value, range.min, range.max, tier_ordinal(target), new_value);
 
         // UseStuff 在 MakeItem 返回 0 后读取 stuffList；失败时已经写入的显示值允许残留。
         const QolResult needs_written = write_material_needs(def, material_plan);
@@ -1980,13 +2084,63 @@ int32_t api_make_item(const result::CraftMakeItemInput* in) {
     return 0;
 }
 
+bool api_random_recipe_hint(uint16_t out_items[3]) {
+    if (out_items == nullptr) return false;
+    size_t count = 0;
+    const ::custom_recipe::ThreeSlotRecipe* recipes =
+        ::custom_recipe::dynamic_three_slot_recipes(&count);
+    // 第二行提示只来自动态特殊装备配方；没有动态目录时静默不显示。
+    if (recipes == nullptr || count == 0) return false;
+
+    // 只暴露具体材料；通配符/空槽配方无法构成 xx+xx+xx 提示。
+    size_t candidates = 0;
+    for (size_t i = 0; i < count; ++i) {
+        bool valid = true;
+        for (int slot = 0; slot < 3; ++slot) {
+            const uint16_t item = recipes[i].slots[slot];
+            if (item == 0 || item == ::custom_recipe::kAnyJewelSlot ||
+                item == ::custom_recipe::kAnySpecialEquipSlot) {
+                valid = false;
+                break;
+            }
+        }
+        if (valid) ++candidates;
+    }
+    if (candidates == 0) return false;
+
+    int32_t pick = 0;
+    if (!contracts::succeeded(
+            port_random_inclusive(0, static_cast<int32_t>(candidates - 1), &pick))) {
+        return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        bool valid = true;
+        for (int slot = 0; slot < 3; ++slot) {
+            const uint16_t item = recipes[i].slots[slot];
+            if (item == 0 || item == ::custom_recipe::kAnyJewelSlot ||
+                item == ::custom_recipe::kAnySpecialEquipSlot) {
+                valid = false;
+                break;
+            }
+        }
+        if (!valid) continue;
+        if (pick-- == 0) {
+            for (int slot = 0; slot < 3; ++slot) out_items[slot] = recipes[i].slots[slot];
+            return true;
+        }
+    }
+    return false;
+}
+
 bool api_desc_should_replace(uint32_t mix_type, const char* text) {
-    // 门控（按**内容**而非指针）：
-    //   ① 总开关启用 ② mixType 命中模块记录 ③ 文本以原版模板前缀「用3个」开头
+    // 门控：
+    //   ① 总开关启用 ② 非 C18Q 快捷锻造保留 mixType ③ 界面处于合成覆盖页
     //   ④ 原文本不短于模块文案（只做缩短替换，绝不放长）。
+    // 不再按「用3个…」内容前缀判定：先进入原生符文合成再进入 QoL 合成时，原生
+    // mixType 可能保留符文描述，前缀不匹配但该文本仍是 UIMix_Draw 的描述字段。
+    // 调用方只对标题后的第一段文本尝试替换，长度门限用于排除短标签/费用。
     if (!enabled()) return false;
-    if (::custom_recipe::def_for_mix_type(mix_type) == nullptr) return false;
-    if (!desc_text_matches_recipe_template(text)) return false;
+    if (ui_mode() != UiMode::kCraft) return false;
     return text_length_bounded(text, kDescTextScanMax) >=
            (sizeof(::custom_recipe::kModuleRecipeDesc) - 1);
 }
@@ -2004,12 +2158,18 @@ const result::CraftResultApi kCraftResultApi = {
     &api_material_needs,
     &api_make_item,
     &api_desc_should_replace,
+    &api_is_c18q_native_three_slot,
+    &api_random_recipe_hint,
+    &port_random_inclusive,
 };
 
 // ---- ownership ops：RECIPEBASE/MIXTUREBASE 表注入 ----
 
 int32_t own_acquire(const char* /*id*/) {
     g_ownership_ready = false;
+    // C18Q 的 RECIPEBASE 只到 96，快捷锻造使用下标 98 打开。模块注入两条配方后
+    // 需再追加一个 passthrough 占位到 98，避免 98 越界；其它变体不追加。
+    ::custom_recipe::set_c18q_catalog_placeholder(is_c18q_variant());
     // 表注入只有一个入口：宿主资源的 ownership acquire。typed 结果保留错误域
     // （NotReady/Busy 可重试；Unsupported 永久；Internal 内部错误），不再折叠为 bool。
     const QolResult result = ::custom_recipe::custom_recipe_table_acquire();
@@ -2036,6 +2196,17 @@ const qol::contracts::OwnershipOps kOwnershipOps = {&own_acquire, &own_release};
 
 bool enabled() { return g_custom_recipe_enabled.load(std::memory_order_acquire); }
 
+void set_ui_mode(UiMode mode) {
+    g_ui_mode.store(static_cast<uint8_t>(mode), std::memory_order_release);
+    if (mode == UiMode::kNone) three_slot_invalidate_pending();
+}
+
+UiMode ui_mode() {
+    return static_cast<UiMode>(g_ui_mode.load(std::memory_order_acquire));
+}
+
+int32_t upgrade_ui_type() { return 3; }
+
 void cancel_pending_confirmation() {
     // 与停用同一条作废路径：丢弃 pending recipe/identity 并递增 token，
     // 使任何已排队的旧确认无法再执行；不触碰已填格材料或产物。
@@ -2051,7 +2222,8 @@ bool ownership_ready() { return g_ownership_ready; }
 bool set_enabled(bool enabled_value) {
     g_custom_recipe_enabled.store(enabled_value, std::memory_order_release);
     if (!enabled_value) {
-        // 作废任何在途确认（残留面板上的 YesNo）。
+        // 作废任何在途确认（残留面板上的 YesNo）并退出覆盖模式。
+        set_ui_mode(UiMode::kNone);
         three_slot_invalidate_pending();
     }
     return true;

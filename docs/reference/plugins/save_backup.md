@@ -175,12 +175,16 @@ Kotlin postAndAwait
 
 ### 5.4 bundle 格式
 
-- 大端分段，magic `QSB1`，当前 v4；解析兼容 v1/v2/v3。
+- 大端分段，magic `QSB1`，当前 v5；解析兼容 v1/v2/v3/v4。
 - v3：`header | origLen | origPlain | moduleLen | module | warehouseLen | warehouseBlob | metaLen | metaJson | crc32`。
 - v4：在 v3 warehouse 段后增加 `c18Len | normalizedC18Image`，再接 `metaLen | metaJson | crc32`；无 C18 image 时 `c18Len=0`。
+- v5：在 C18 段后增加固定的 C18Q 伴生段：
+  `u8 flags | u8[3] reserved | u32 i4sumLen | i4sum | u32 gemsLen | gems | u32 prefixCount | [u16 nameLen | name | u32 dataLen | data]...`
+  再接 `metaLen | metaJson | crc32`。flags bit0=i4sum、bit1=gems、bit2=prefix，managed 时三位全置；未托管时 flags=0、三段为空。
 - C18 normalized image 保存 source version label、source slot、96/192 source record_count、header `+0x10..+0x12` 保留字节和 opaque records；其他原生 header 字段在导入时按目标重建，不保存另一文件族副本。
-- v2：warehouse 段无 flags；v1：无 warehouse 段；v1/v2/v3 的分段字节布局与 checksum 公式保持兼容。
-- `checksum`：v2 起 `sha256(origPlain ‖ module ‖ warehouseBlob)[0:12]`（v2 引入仓库段时即如此，v3 只改段内编码）；v1 无仓库段（空 blob，等价旧公式）；v4 再追加 `normalizedC18Image` 输入。
+- C18Q 三段保存 `.i4sum`、`i4_gems`、`prefix` 文件族的原始字节，不解析格式。导入时 managed 段作为整体接管：bundle 有数据则写，缺失则清理目标旧文件；prefix 先删除 bundle 外的现存文件再写入。
+- v2：warehouse 段无 flags；v1：无 warehouse 段；v1–v4 的分段字节布局与 checksum 公式保持兼容。
+- `checksum`：v2 起 `sha256(origPlain ‖ module ‖ warehouseBlob)[0:12]`（v2 引入仓库段时即如此，v3 只改段内编码）；v1 无仓库段（空 blob，等价旧公式）；v4 再追加 `normalizedC18Image`；v5 再追加 C18Q 段原始字节。
 - `metaJson` 字段：`source_slot`、`export_time`、`map_id`、`hero_level`、`hero_index`、`save_version`、`save_time`、`original_sha256`、`module_sha256`、`checksum`、`class_idx`、`class_name`、`warehouse_count`、`warehouse_sha256`、`module_state`。
 - 原版明文块 0/1/2：块表、Information、Player、CharacterInfo；主角等级/职业取 CharacterInfo 第 0 条记录。
 
@@ -188,7 +192,7 @@ Kotlin postAndAwait
 
 ### 6.1 导出
 
-1. 取槽明文（`save.facts.load_data`）、sidecar、wh4 伴生文件；C18 image 只看文件是否存在：per-slot `C18Lwh{N}.dat`/`C18Lbag{N}.dat` 存在即收集（`C18Lwh` 优先），都不存在时回退 shared `C18Lbag.dat`；不看游戏变体/版本标签，布局由文件头 record count 决定；source version 标签由 record count 合成（192→`v507`，96→`v521`）。
+1. 取槽明文（`save.facts.load_data`）、sidecar、wh4 伴生文件；C18 image 只看文件是否存在：per-slot `C18Lwh{N}.dat`/`C18Lbag{N}.dat` 存在即收集（`C18Lwh` 优先），都不存在时回退 shared `C18Lbag.dat`；不看游戏变体/版本标签，布局由文件头 record count 决定；source version 标签由 record count 合成（192→`v507`，96→`v521`）。C18Q 变体另收集 `save{N}.dat.i4sum`、`i4_gems_{N}.dat` 与 `prefix{N}.*`（见 §6.2.2）。
 2. 有外部 wh4 时尝试剥离 block3 内嵌 `WH96v002` 段。
 3. C18 文件严格校验 magic/version/count/slot/精确长度；记录体保持 opaque。C18 image 按原始文件字节读取，不调用会 `system()` 复制文件的游戏 selector，也不调用 `SAVE_Save` / C18 helper 改写当前槽；C18 文件无设备密钥加密证据，不做加解密。
 4. 计算 checksum、构造 meta/bundle、CRC32。
@@ -214,16 +218,27 @@ Kotlin postAndAwait
 - 历史 v514/v520→v586 未发现 `bagN`→`whN` 游戏迁移；此备份行为是用户确认的单 image 规范化策略，不表示游戏本身会迁移。
 - `data_dir/C18Lbag.dat` 只作为 primary 缺失时的只读 shared fallback，fallback header 可为 96 或 192 条；导入时 materialize 到目标版本 per-slot primary。目标不是 C18 或布局未知时整段跳过，不写任何 C18 文件；目标已有文件保持原字节。导出时 primary 与 shared 都不存在时该槽不产生 C18 image（不报错）；文件存在但损坏（magic/count/长度不符或非普通文件）时导出失败。导入旧备份（bundle 无 image）时按目标布局生成空 image（全零记录），扩展背包为空。
 
+### 6.2.2 C18Q 伴生文件
+
+- 仅在 `game_identity.series_name == "c18q"` 时收集与接管；其他变体不写、不删这些文件。
+- 文件：
+  - `save_dir/save{N}.dat.i4sum`：主档校验/摘要伴生文件，原始字节。
+  - `data_dir/i4_gems_{N}.dat`：独立宝石存档，原始字节。
+  - `data_dir/prefix{N}.dat`、`.a.dat`、`.b.dat`、`.{c}.dat`、`.a.bind`、`.b.bind`：前缀文件族，原始字节；按 `prefix{N}.` 边界收集，避免命中 `prefix10.*`。
+- 导出时 `managed=true`，即使某类文件不存在也置对应 managed 位；导入时该段作为整体接管：bundle 有数据则原子写，缺失则删除目标旧文件；prefix 先删除 bundle 外现存文件再写入。
+- 导入/删槽与 dat/sidecar/wh4/C18 使用同一槽操作 lease 和 `.rollback/`/`.sb-trash-<id>` 事务；失败逆序恢复。
+- `.i4save` 导出/导入族不纳入 bundle；跨槽迁移使用 MOD 的 `.i4save`。
+
 ### 6.3 删除
 
 - 删备份：checksum 定位 → 重算 payload checksum → `unlink` 单文件。
-- 删槽：dat、sidecar、wh4 与该槽 per-slot C18 文件分别移入同文件系统 `.sb-trash-<id>/`，写 `.trash-<id>.index`，全部成功后统一 unlink；失败移回；启动时 `save_backup_recover_deletes` 恢复。共享 `data_dir/C18Lbag.dat` 不属于单槽（游戏 selector 的全局 fallback），不删除。
-- 游戏内删档 hook：原函数返回后调用 `save_backup_slot_deleted_sync`，清理该槽 sidecar/wh4/per-slot C18 文件并 `mark_stale`。
+- 删槽：dat、sidecar、wh4、该槽 per-slot C18 文件与 C18Q 伴生文件分别移入同文件系统 `.sb-trash-<id>/`，写 `.trash-<id>.index`，全部成功后统一 unlink；失败移回；启动时 `save_backup_recover_deletes` 恢复。共享 `data_dir/C18Lbag.dat` 不属于单槽（游戏 selector 的全局 fallback），不删除。
+- 游戏内删档 hook：原函数返回后调用 `save_backup_slot_deleted_sync`，清理该槽 sidecar/wh4/per-slot C18/C18Q 文件并 `mark_stale`。面板/HTTP 删槽（`delete_slot_json`）同样处理 C18Q 伴生文件。
 
 ### 6.4 自动备份
 
 - `save.pre_save` 观察者在保存写盘前触发。
-- 以 dat/sidecar/wh4 及 C18 per-slot 文件的 size+mtime 指纹判断是否跳过；无 per-slot 文件时以 shared `C18Lbag.dat` 的 size+mtime 参与指纹。
+- 以 dat/sidecar/wh4、C18 per-slot 文件及 C18Q 伴生文件（`.i4sum`/gems/prefix）的 size+mtime 指纹判断是否跳过；无 per-slot 文件时以 shared `C18Lbag.dat` 的 size+mtime 参与指纹。C18Q 文件不存在也记录存在位，避免 absent↔present 变化被漏判。
 - 每槽一份 `autosave_sN.qol.bak` 原子覆盖；失败只记 WARN，不阻断保存。
 - 自动备份不进入 `backups/` 顶层列表、去重、导入、删除扫描。
 

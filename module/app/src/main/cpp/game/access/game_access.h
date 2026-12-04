@@ -159,6 +159,9 @@ extern ItemGetBuyPriceFn fn_item_get_buy_price;
 extern ItemSystemGetOptionValueFn fn_item_system_get_option_value;
 extern ItemSystemGetJewelOptionValueFn fn_item_system_get_jewel_option_value;
 extern ItemCreatePerfectItemFn fn_item_create_perfect_item;  // 按类别分派的统一创建入口（宝石/装备数值在此产生）
+extern ItemSystemMakeOptionFn fn_item_system_make_option;    // ITEMSYSTEM_MakeOption：装备随机词条（静态词条非空时原生跳过）
+extern ItemSystemMakeOptionExFn fn_item_system_make_option_ex; // ITEMSYSTEM_MakeOptionEx：显式条数随机词条（MakeOption 被变体短路时兜底）
+extern ItemAddOptionExFn fn_item_add_option_ex;              // ITEM_AddOptionEx：手动追加装备词条
 extern MathGetRandomFn fn_math_get_random;  // MATH_GetRandom(min,max) 闭区间随机（custom-craft-recipe 产物取值）
 extern InvenFindSaveSlotFn fn_inven_find_save_slot;
 extern InvenSaveItemFn fn_inven_save_item;
@@ -276,7 +279,11 @@ extern UIMixInitMixingStateFn fn_uimix_init_mixing_state;
 extern UIMixResetStuffItemControlFn fn_uimix_reset_stuff_item_control;
 // ---- UIMix 自定义配方 Form 分派（custom-craft-recipe §4.11）----
 extern UIMixSetTypeFn fn_uimix_set_type;
+// ---- UIMix 覆盖视图原生页面列表（v1.5）----
+extern UIMixRecipeListSetOnOffFn fn_uimix_recipe_list_set_on;
+extern UIMixRecipeListSetOnOffFn fn_uimix_recipe_list_set_off;
 extern ControlObjectGetCursorFn fn_control_object_get_cursor;
+extern ControlObjectDeleteCursorFn fn_control_object_delete_cursor;
 extern UiPopupMsgCreateOkFromTextDataFn fn_popup_create_ok_from_textdata;
 extern UiEquipUpdateCharEquipFn fn_ui_equip_update_char_equip;
 extern UiDescSetOffFn fn_ui_desc_set_off;

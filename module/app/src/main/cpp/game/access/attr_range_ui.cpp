@@ -5,6 +5,7 @@
 
 #include "game/symbols/game_symbols.h"
 #include "game/access/game_access.h"
+#include "game/variants/game_variant.h"
 
 namespace qol::game {
 namespace {
@@ -137,7 +138,20 @@ bool attr_call_jewel_value(int type, void* item, int* out_value) {
         out_value == nullptr) {
         return false;
     }
-    *out_value = fn_item_system_get_jewel_option_value(type, item);
+    // ITEMSYSTEM_GetJewelOptionValue(type, level)：第二参数是 MakeJewel 掷出的随机等级，
+    // 不是物品指针。C18Q 没有表驱动数值，attribute.quality 靠该函数采样区间；传指针会把
+    // CAL 输入变成指针低位，区间巨大并导致升阶值被 11 位值域截断。等级存于宝石 word
+    // bits11-17（I_JEWEL_VALUE_WORD）。其他变体保持原有传参，避免改变既有行为。
+    if (game_variant().series == GameSeries::kC18Q) {
+        uint32_t word = 0;
+        std::memcpy(&word, static_cast<const uint8_t*>(item) + I_JEWEL_VALUE_WORD,
+                    sizeof(word));
+        const int level = static_cast<int>((word >> 11) & 0x7Fu);
+        *out_value = fn_item_system_get_jewel_option_value(
+            type, reinterpret_cast<void*>(static_cast<uintptr_t>(level)));
+    } else {
+        *out_value = fn_item_system_get_jewel_option_value(type, item);
+    }
     return true;
 }
 

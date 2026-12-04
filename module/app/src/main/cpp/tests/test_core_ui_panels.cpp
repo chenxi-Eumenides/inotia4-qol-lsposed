@@ -164,6 +164,7 @@ int g_pf_acquires = 0;
 int g_pf_restores = 0;
 int g_pf_pushes = 0;
 int g_pf_pops = 0;
+int g_pf_generation = 0;
 uint32_t g_pf_game_count = 1;  // 打开前的游戏栈 baseline
 uintptr_t g_pf_game_top = 0x1234;
 bool g_pf_snapshot_ok = true;
@@ -194,7 +195,7 @@ bool pf_active() { return g_pf_active; }
 const char* pf_reason() { return nullptr; }
 
 QolResult pf_resolve(const char* symbol, qol::contracts::QolPopupStateEntry* out) {
-    if (symbol == nullptr || out == nullptr || std::strcmp(symbol, "F_PANEL_UNK1_ENTER") != 0) {
+    if (symbol == nullptr || out == nullptr || std::strcmp(symbol, "F_PANEL_UNK2_ENTER") != 0) {
         return qol::contracts::error(kQolErrInvalidArgument, "bad symbol", 7);
     }
     static uint8_t slot[0x40]{};
@@ -202,14 +203,17 @@ QolResult pf_resolve(const char* symbol, qol::contracts::QolPopupStateEntry* out
     out->state_id = 21;
     return qol::contracts::ok();
 }
-QolResult pf_acquire(qol::contracts::QolPopupStateEntry*, const qol::contracts::QolPopupStateHooks* hooks) {
+QolResult pf_acquire(qol::contracts::QolPopupStateEntry* entry,
+                     const qol::contracts::QolPopupStateHooks* hooks) {
     ++g_pf_acquires;
     g_pf_popup_hooks = hooks;
+    if (entry != nullptr) entry->generation = ++g_pf_generation;  // 模拟宿主写入身份代
     return qol::contracts::ok();
 }
 QolResult pf_restore(qol::contracts::QolPopupStateEntry* entry) {
     ++g_pf_restores;
     entry->slot = nullptr;
+    entry->generation = 0;
     return qol::contracts::ok();
 }
 QolResult pf_set_process_info(int32_t process, int32_t state_id) {
@@ -577,8 +581,9 @@ void test_deferred_close_keeps_depth_until_done() {
 }
 
 // P3b 逃生路径：游戏栈与 owned 快照持续失配时守卫会无限重排队；停滞连续
-// kCloseStallFrameLimit 帧后强制走完关闭（补 close + 补发一次 pop + 释放 popup entry +
-// 清空状态机），日志记录超限原因与上限，且收尾后不再循环。
+// kCloseStallFrameLimit 帧后强制走完关闭（补 close + 尽力释放 popup entry +
+// 清空状态机）。补 pop 前必须确认自有 popup 仍在栈顶：count>owned（被游戏 popup
+// 覆盖）→ 隔离态不补 pop，避免把游戏自有面板误弹掉。
 void test_close_stall_escape_forces_completion() {
     reset_fakes();
     reset_popup_fakes();
@@ -598,16 +603,17 @@ void test_close_stall_escape_forces_completion() {
     // 第 1 帧记录停滞基线，其后每帧 +1 → 强制发生在第 limit+1 帧（有界，不无限循环）。
     CHECK(g_pf_close_calls == 1);
     CHECK(pumps == PopupHost::kCloseStallFrameLimit + 1);
-    CHECK(g_pf_pops == 1);      // pop 恰补发一次
+    CHECK(g_pf_pops == 0);      // 目标不是栈顶：隔离态不补 pop（不误弹游戏 popup）
     CHECK(g_pf_restores == 1);  // popup entry 尽力释放
     // 超限原因与 N 值写入日志（状态可见）。
     CHECK(std::strstr(g_pf_last_log, "close force-complete") != nullptr);
     CHECK(std::strstr(g_pf_last_log, "panel=pf") != nullptr);
     CHECK(std::strstr(g_pf_last_log, "limit=120") != nullptr);
+    CHECK(std::strstr(g_pf_last_log, "pop=0") != nullptr);
     // 收尾后状态干净：继续泵帧剔除栈记录，无额外 close/pop，点击为干净 no-op。
     CHECK(ui_panels_frame_pump(++pumps, nullptr) == 1);
     CHECK(ui_panels_depth_for_test() == 0);
-    CHECK(g_pf_close_calls == 1 && g_pf_pops == 1);
+    CHECK(g_pf_close_calls == 1 && g_pf_pops == 0);
     CHECK(!ui_panels_back());
 }
 
@@ -636,6 +642,35 @@ void test_open_snapshots_lcd() {
     g_f[6].fail_open_times = 1;
     CHECK(!ui_panels_open("pg"));
     CHECK(g_save_lcd_calls == 0);
+}
+
+// close 开始时取消同 owner 的 pending open（组件回调内延迟打开请求）：close 收敛后
+// 旧请求不得再弹出；不同 owner 的请求不受影响。
+bool g_probe_in_callback = false;
+bool probe_in_callback() { return g_probe_in_callback; }
+
+void test_close_cancels_pending_open_same_owner() {
+    reset_fakes();
+    // 上一用例末尾 open 失败回滚会遗留宿主 close_pending：先泵帧收敛，再清计数。
+    for (int i = 0; i < 4; ++i) (void)ui_panels_frame_pump(i + 1, nullptr);
+    reset_popup_fakes();
+    g_pg_open_calls = 0;  // reset_popup_fakes 只清 pf 组计数；pg 计数在本用例内断言增量
+    // 直接打开 pf（不经探针；帧泵遗留的 back 请求不参与），再排队同 owner 的 pg 请求。
+    CHECK(ui_panels_open("pf"));
+    CHECK(g_pf_open_calls == 1 && ui_panels_depth_for_test() == 1);
+    qol::features::core_ui::ui_panels_set_callback_probe(&probe_in_callback);
+    g_probe_in_callback = true;
+    CHECK(ui_panels_open("pg"));  // 组件回调内：请求排队，帧泵才会消费
+    g_probe_in_callback = false;
+    // 返回键处理器在下一帧泵消费该请求之前直接 close pf（owner 同为 core.ui）：
+    // close_top 必须取消同 owner 的 pending open，旧请求不得在 close 收敛后再弹出。
+    (void)ui_panels_back();
+    CHECK(ui_panels_frame_pump(1, nullptr) == 1);
+    CHECK(ui_panels_frame_pump(2, nullptr) == 1);
+    CHECK(ui_panels_depth_for_test() == 0);
+    CHECK(g_pf_restores == 1);
+    CHECK(g_pg_open_calls == 0);
+    qol::features::core_ui::ui_panels_set_callback_probe(nullptr);
 }
 
 }  // namespace
@@ -676,6 +711,7 @@ int main() {
     test_deferred_close_keeps_depth_until_done();
     test_close_stall_escape_forces_completion();
     test_open_snapshots_lcd();
+    test_close_cancels_pending_open_same_owner();
 
     std::printf("core_ui_panels_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

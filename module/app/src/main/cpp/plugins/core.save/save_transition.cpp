@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "contracts/slot_operation.h"
+#include "contracts/runtime_hooks.h"
 #include "plugins/core.save/log.h"
 #include "save_journal.h"
 #include "slot_data_provider.h"
@@ -45,6 +46,26 @@ struct PendingTransition {
     bool lease_held = false;
 };
 
+// 同帧读档确认的 attempt/候选状态（仅游戏主线程 hook 读写，锁内承载与其他字段同序）。
+struct LoadCandidate {
+    bool valid = false;
+    uint64_t token = 0;
+    int32_t slot = -1;
+    uint64_t frame = 0;
+};
+
+// 加载尝试（SAVE_LoadFile hook 两相标记）：attempted=入口已记录；file_loaded/load_failed
+// =正常返回标记。SAVE_LoadFile 失败是普通返回（w0==0），settle 据此同帧收敛，不依赖
+// SAVE_Load 的失败尾跳；file_loaded 是 SAVE_LoadCharacterAll 建立候选的前置。
+struct LoadFileAttempt {
+    bool attempted = false;
+    uint64_t token = 0;
+    int32_t slot = -1;
+    uint64_t frame = 0;
+    bool file_loaded = false;
+    bool load_failed = false;
+};
+
 struct Runtime {
     std::mutex mutex;
     QolOwnerToken owner = 0;
@@ -60,10 +81,24 @@ struct Runtime {
     PendingTransition pending{};  // 同一时刻至多一个未决转换（provider transitioning 互斥）。
     bool has_pending = false;
     bool ready_published = false;
+    // ProcessMapChange 外层 wrapper 的本次 invocation 快照：attempt token 与确认门标记。
+    // 切图状态机按字节逐 invocation 推进（SAVE_Load 在 state 4、SetState(0) 在 state 11），
+    // 只有已过门的 invocation 返回才允许同帧 cancel，防止加载中途被误判失败。
+    uint64_t attempt_token = 0;
+    bool play_gate_ran = false;
+    LoadCandidate candidate{};
+    LoadFileAttempt file_attempt{};
     std::map<uint64_t, TransitionResult> terminal;
     std::vector<uint64_t> terminal_order;
 };
 Runtime g;
+
+void clear_attempt_state() {
+    g.attempt_token = 0;
+    g.play_gate_ran = false;
+    g.candidate = LoadCandidate{};
+    g.file_attempt = LoadFileAttempt{};
+}
 
 void record_terminal(uint64_t token, const TransitionResult& result) {
     constexpr std::size_t kTerminalWindow = 256;
@@ -155,6 +190,7 @@ void save_transition_shutdown() {
     g.pending = PendingTransition{};
     g.has_pending = false;
     g.ready_published = false;
+    clear_attempt_state();
 }
 
 void save_transition_set_transition_gate(bool (*allowed)(int32_t, void*), void* ctx) {
@@ -251,6 +287,8 @@ QolResult save_transition_begin(uint32_t kind, int32_t requested_slot, uint64_t*
             pending.target_slot = requested_slot;
             pending.old_epoch = old_session.epoch;
             pending.phase = TransitionPhase::kDetached;
+            // 新转换开始即废弃上一次加载尝试/候选的残留标记（token 不匹配本就惰性）。
+            clear_attempt_state();
         }
     }
     if (!succeeded(acquired)) {
@@ -396,6 +434,8 @@ QolResult save_transition_confirm(uint64_t token_id, int32_t observed_slot) {
         g.has_pending = false;
         // 此后事件状态才可发布 ready。
         g.ready_published = true;
+        // 同帧串行确认消费成功候选与 attempt 快照。
+        clear_attempt_state();
     }
     publish_save_ready(true, pending.target_slot);
     if (pending.kind == TransitionKind::kResume) {
@@ -432,6 +472,7 @@ QolResult save_transition_cancel(uint64_t token_id, const char* load_result,
             release_lease(g.pending);
             g.pending = PendingTransition{};
             g.has_pending = false;
+            clear_attempt_state();
             // 只释放 token/lease；已删 dat 不伪装恢复（provider 撤销 transitioning，
             // session 回 Unavailable）。保持原锁序：abandon 仍在 g.mutex 内执行，
             // 不与并发 begin 的 provider transitioning 窗口交错。
@@ -498,6 +539,184 @@ bool save_transition_pending_observation(uint64_t* out_token, int32_t* out_targe
     if (out_token != nullptr) *out_token = g.pending.id;
     if (out_target != nullptr) *out_target = g.pending.target_slot;
     return true;
+}
+
+bool save_transition_pending_info(uint64_t* out_token, int32_t* out_slot, uint32_t* out_kind) {
+    if (out_token != nullptr) *out_token = 0;
+    if (out_slot != nullptr) *out_slot = -1;
+    if (out_kind != nullptr) *out_kind = 0;
+    std::lock_guard<std::mutex> lock(g.mutex);
+    if (!g.has_pending || g.pending.phase == TransitionPhase::kConfirming ||
+        g.pending.phase == TransitionPhase::kTerminal)
+        return false;
+    if (out_token != nullptr) *out_token = g.pending.id;
+    if (out_slot != nullptr) *out_slot = g.pending.target_slot;
+    if (out_kind != nullptr) *out_kind = value(g.pending.kind);
+    return true;
+}
+
+bool save_transition_note_load_success(uint64_t token, int32_t slot, uint64_t frame) {
+    std::lock_guard<std::mutex> lock(g.mutex);
+    // 先清旧候选：同帧串行下一次至多一个有效候选，旧 token 的候选不得跨 attempt 存活。
+    g.candidate = LoadCandidate{};
+    if (!g.has_pending || g.pending.id != token ||
+        g.pending.kind != TransitionKind::kResume || g.pending.target_slot != slot)
+        return false;
+    g.candidate = LoadCandidate{true, token, slot, frame};
+    CS_LOG_INFO(kCoreSaveLogDomain, "op=load result=candidate token=%llu slot=%d frame=%llu",
+                static_cast<unsigned long long>(token), slot,
+                static_cast<unsigned long long>(frame));
+    return true;
+}
+
+bool save_transition_note_load_file_begin(uint64_t token, int32_t slot, uint64_t frame) {
+    std::lock_guard<std::mutex> lock(g.mutex);
+    if (!g.has_pending || g.pending.id != token ||
+        g.pending.kind != TransitionKind::kResume || g.pending.target_slot != slot)
+        return false;
+    g.file_attempt = LoadFileAttempt{true, token, slot, frame, false, false};
+    return true;
+}
+
+void save_transition_note_load_file_result(bool loaded) {
+    std::lock_guard<std::mutex> lock(g.mutex);
+    if (!g.file_attempt.attempted) return;  // 无 attempt（加载早期失败/非读档语境）：不标记。
+    g.file_attempt.file_loaded = loaded;
+    g.file_attempt.load_failed = !loaded;
+}
+
+void save_transition_note_load_attempt_failed() {
+    std::lock_guard<std::mutex> lock(g.mutex);
+    if (!g.file_attempt.attempted) return;
+    // SAVE_Load 正常返回非 1（文件成功但挂接/地图阶段失败）：已知失败，settle 同帧收敛。
+    g.file_attempt.load_failed = true;
+}
+
+bool save_transition_note_load_characters_begin(uint64_t frame) {
+    std::lock_guard<std::mutex> lock(g.mutex);
+    // SAVE_LoadCharacterAll 只在 SAVE_LoadFile 成功后被 SAVE_Load 直接调用；文件加载
+    // 标记缺失（LoadFile hook 未命中/未走该链）不得建立候选（fail-closed，不产生假 ready）。
+    if (!g.file_attempt.attempted || !g.file_attempt.file_loaded) return false;
+    if (!g.has_pending || g.pending.id != g.file_attempt.token ||
+        g.pending.kind != TransitionKind::kResume ||
+        g.pending.target_slot != g.file_attempt.slot)
+        return false;
+    g.candidate = LoadCandidate{true, g.file_attempt.token, g.file_attempt.slot, frame};
+    CS_LOG_INFO(kCoreSaveLogDomain, "op=load result=candidate token=%llu slot=%d frame=%llu "
+                                    "source=load_characters",
+                static_cast<unsigned long long>(g.file_attempt.token), g.file_attempt.slot,
+                static_cast<unsigned long long>(frame));
+    return true;
+}
+
+bool save_transition_load_candidate(uint64_t* out_token, int32_t* out_slot, uint64_t* out_frame) {
+    if (out_token != nullptr) *out_token = 0;
+    if (out_slot != nullptr) *out_slot = -1;
+    if (out_frame != nullptr) *out_frame = 0;
+    std::lock_guard<std::mutex> lock(g.mutex);
+    if (!g.candidate.valid) return false;
+    if (out_token != nullptr) *out_token = g.candidate.token;
+    if (out_slot != nullptr) *out_slot = g.candidate.slot;
+    if (out_frame != nullptr) *out_frame = g.candidate.frame;
+    return true;
+}
+
+uint64_t save_transition_map_change_entry() {
+    std::lock_guard<std::mutex> lock(g.mutex);
+    // 新 invocation：门标记复位；只有本次 invocation 内过门的返回才允许同帧 cancel。
+    g.play_gate_ran = false;
+    if (!g.has_pending || g.pending.kind != TransitionKind::kResume ||
+        g.pending.phase == TransitionPhase::kConfirming ||
+        g.pending.phase == TransitionPhase::kTerminal) {
+        g.attempt_token = 0;
+        return 0;
+    }
+    g.attempt_token = g.pending.id;
+    return g.attempt_token;
+}
+
+void save_transition_note_play_gate_ran() {
+    std::lock_guard<std::mutex> lock(g.mutex);
+    g.play_gate_ran = true;
+}
+
+uint32_t save_transition_try_confirm_on_play() {
+    uint64_t token = 0;
+    int32_t target = -1;
+    {
+        std::lock_guard<std::mutex> lock(g.mutex);
+        if (!g.has_pending || g.pending.kind != TransitionKind::kResume ||
+            g.pending.phase == TransitionPhase::kConfirming ||
+            g.pending.phase == TransitionPhase::kTerminal)
+            return static_cast<uint32_t>(contracts::kQolPlayConfirmIdle);
+        // 门已运行：无论裁决如何，本次 invocation 返回都允许外层收敛。
+        g.play_gate_ran = true;
+        // 三重门控之二/三：token/slot 匹配 + SAVE_Load 成功候选。无候选即 SAVE_Load
+        // 失败（返回 0 或尾跳未回）——不确认，原版 SetState(0) 后世界进入但 session
+        // 保持非 ready（保存被拒），外层 wrapper 返回时同帧 cancel。
+        if (!g.candidate.valid || g.candidate.token != g.pending.id ||
+            g.candidate.slot != g.pending.target_slot) {
+            CS_LOG_WARN(kCoreSaveLogDomain,
+                        "reject op=play_confirm token=%llu target=%d reason=no_load_candidate",
+                        static_cast<unsigned long long>(g.pending.id), g.pending.target_slot);
+            return static_cast<uint32_t>(contracts::kQolPlayConfirmFailed);
+        }
+        token = g.pending.id;
+        target = g.pending.target_slot;
+    }
+    const auto confirmed = save_transition_confirm(token, target);
+    if (!contracts::succeeded(confirmed)) {
+        // 确认序失败（ensure/journal/activate）：不消费 pending，外层 wrapper 返回时
+        // 同帧 cancel；不靠超时收敛。
+        CS_LOG_WARN(kCoreSaveLogDomain,
+                    "op=play_confirm failed step=confirm token=%llu slot=%d code=%d",
+                    static_cast<unsigned long long>(token), target, confirmed.code);
+        return static_cast<uint32_t>(contracts::kQolPlayConfirmFailed);
+    }
+    CS_LOG_INFO(kCoreSaveLogDomain, "op=load result=confirmed_on_play slot=%d token=%llu",
+                target, static_cast<unsigned long long>(token));
+    return static_cast<uint32_t>(contracts::kQolPlayConfirmDone);
+}
+
+int32_t save_transition_fail_load_attempt() {
+    uint64_t token = 0;
+    int32_t target = -1;
+    const char* cancel_reason = "map_change_unconfirmed";
+    {
+        std::lock_guard<std::mutex> lock(g.mutex);
+        const uint64_t attempt_token = g.attempt_token;
+        const bool gate_ran = g.play_gate_ran;
+        const bool load_failed = g.file_attempt.load_failed;
+        const uint64_t file_token = g.file_attempt.token;
+        // per-invocation 状态一次性消费（候选与 file attempt 跨 invocation 存活：
+        // SAVE_LoadFile/CharacterAll 在 state 4 记录、SetState(0) 门在 state 11 消费）。
+        g.attempt_token = 0;
+        g.play_gate_ran = false;
+        if (!g.has_pending || g.pending.kind != TransitionKind::kResume) return -1;
+        // 两个已知失败出口（同帧收敛，不依赖看门狗）：
+        // 1) 本次 invocation 已过 SetState(0) 确认门且仍未确认（无候选/对象缺失/确认失败）；
+        // 2) SAVE_LoadFile 已返回 0 或 SAVE_Load 已返回非 1（已知加载失败，普通返回标记；
+        //    state 4 中间 invocation 因 file_loaded/load_failed 尚未落位而不会命中）。
+        const bool gate_hit = gate_ran && attempt_token != 0 && g.pending.id == attempt_token;
+        const bool load_failed_hit =
+            load_failed && file_token != 0 && g.pending.id == file_token;
+        if (!gate_hit && !load_failed_hit) return -1;
+        cancel_reason = load_failed_hit ? "load_failed" : "map_change_unconfirmed";
+        token = g.pending.id;
+        target = g.pending.target_slot;
+    }
+    const auto cancelled = save_transition_cancel(token, "failed", cancel_reason);
+    if (!contracts::succeeded(cancelled)) {
+        CS_LOG_WARN(kCoreSaveLogDomain,
+                    "op=load result=failed slot=%d token=%llu reason=fail_attempt_cancel_failed "
+                    "code=%d",
+                    target, static_cast<unsigned long long>(token), cancelled.code);
+        return -1;
+    }
+    CS_LOG_WARN(kCoreSaveLogDomain,
+                "op=load result=cancelled slot=%d token=%llu reason=%s", target,
+                static_cast<unsigned long long>(token), cancel_reason);
+    return target;
 }
 
 bool save_transition_bypass_lease(contracts::QolSlotOperationLease* out_lease,
@@ -577,5 +796,6 @@ void save_transition_reset_for_test() {
     g.gate_ctx = nullptr;
     g.journal_verdict = nullptr;
     g.journal_ctx = nullptr;
+    clear_attempt_state();
 }
 }  // namespace qol::features::core_save

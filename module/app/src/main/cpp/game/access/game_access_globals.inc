@@ -131,6 +131,9 @@ ItemGetBuyPriceFn fn_item_get_buy_price = nullptr;
 ItemSystemGetOptionValueFn fn_item_system_get_option_value = nullptr;
 ItemCreatePerfectItemFn fn_item_create_perfect_item = nullptr;
 ItemSystemGetJewelOptionValueFn fn_item_system_get_jewel_option_value = nullptr;
+ItemSystemMakeOptionFn fn_item_system_make_option = nullptr;
+ItemSystemMakeOptionExFn fn_item_system_make_option_ex = nullptr;
+ItemAddOptionExFn fn_item_add_option_ex = nullptr;
 MathGetRandomFn fn_math_get_random = nullptr;
 InvenFindSaveSlotFn fn_inven_find_save_slot = nullptr;
 InvenSaveItemFn fn_inven_save_item = nullptr;
@@ -242,7 +245,11 @@ UIMixInitMixingStateFn fn_uimix_init_mixing_state = nullptr;
 UIMixResetStuffItemControlFn fn_uimix_reset_stuff_item_control = nullptr;
 // ---- UIMix 自定义配方 Form 分派（custom-craft-recipe §4.11）----
 UIMixSetTypeFn fn_uimix_set_type = nullptr;
+// ---- UIMix 覆盖视图原生页面列表（v1.5）----
+UIMixRecipeListSetOnOffFn fn_uimix_recipe_list_set_on = nullptr;
+UIMixRecipeListSetOnOffFn fn_uimix_recipe_list_set_off = nullptr;
 ControlObjectGetCursorFn fn_control_object_get_cursor = nullptr;
+ControlObjectDeleteCursorFn fn_control_object_delete_cursor = nullptr;
 UiPopupMsgCreateOkFromTextDataFn fn_popup_create_ok_from_textdata = nullptr;
 UiEquipUpdateCharEquipFn fn_ui_equip_update_char_equip = nullptr;
 UiDescSetOffFn fn_ui_desc_set_off = nullptr;

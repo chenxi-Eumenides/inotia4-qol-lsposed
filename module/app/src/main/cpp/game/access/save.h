@@ -42,6 +42,11 @@ int save_hero_class(const void* hero);
 int save_current_slot();
 int save_is_ok();
 
+// 同帧读档确认门的对象有效性事实（game 层）：主控角色与背包必要对象就绪。
+// SAVE_Load 返回 1 不保证角色对象有效（反汇编注记），SetState(0) 确认门前置校验；
+// g_base 未就绪/主控缺失按未就绪处理（fail-closed）。
+bool save_play_objects_ready();
+
 // ---- 存档文件加解密链 ----
 
 // SAVE_LoadData 与 MEM_Free 是否都已解析。

@@ -212,6 +212,8 @@ void set_dynamic_three_slot_recipes(const ThreeSlotRecipe* recipes, size_t count
 
 // 当前动态配方条数。
 size_t dynamic_three_slot_recipe_count();
+// 当前动态配方数组（只读）；out_count 回传条数。数组生命周期到下一次 set/clear。
+const ThreeSlotRecipe* dynamic_three_slot_recipes(size_t* out_count);
 
 // 动态配方表每次替换（含清空）递增；用于让未决确认在 SaveEnter 重建后失效。
 uint64_t dynamic_recipe_generation();
@@ -219,6 +221,11 @@ uint64_t dynamic_recipe_generation();
 // 静态配方目录；out_count 回传条目数 N。**目录顺序即注入记录的 mixType 升序，也是
 // MakeRecipeList 按记录下标写数组后的配方按钮顺序**（原版按 b11 命中记录的遍历序 = 下标序）。
 const Def* catalog(size_t* out_count);
+
+// C18Q：在模块两条配方后追加一个 kNativePassThrough 占位记录，使 RECIPEBASE 下标 98
+// （快捷锻造打开入口）始终存在。必须在 table acquire 前设置；其它变体保持 2 条。
+void set_c18q_catalog_placeholder(bool enabled);
+size_t active_catalog_len();
 
 // 表注入完成并绑定原版记录数后为 true；未就绪时 def_for_mix_type 一律返回 nullptr。
 bool catalog_ready();

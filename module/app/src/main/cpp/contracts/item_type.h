@@ -30,6 +30,11 @@ enum class QolItemType : int32_t {
     // 狂暴为原版「净化之宝石」下标 944（消耗 1 个）。具体 category 由
     // is_gem_remover_category 按变体判定，拖到装备上走 UIEquip_ApplyStuff 分支。
     kGemRemover = 16,
+    // C18Q 等改版中拖到装备/宝石上生效的材料（保养套装、宝石拆卸器、前缀书、
+    // 强化卷轴、清洗书等）。原生 apply 路径，成功后按消耗处理。
+    kApplyMaterial = 17,
+    // C18Q 宝石强化卷轴（1096/1097），目标是散装宝石；原生 apply 路径，成功后消耗。
+    kGemEnhanceScroll = 18,
 };
 
 // Native use paths:
@@ -39,7 +44,10 @@ enum class QolItemType : int32_t {
 // - kUseAfterConfirm: UI confirmation, then CHAR_UseItemEx.
 // - kMercenarySeal: MERCENARYSYSTEM_MakeMercenary.
 // - kItemBox: ITEMSYSTEM_OpenItemBox or ITEMSYSTEM_ProcessUnpack.
-// - kEquipment/kBackpack/kJewel/kEnchantScroll/kGemRemover: equip/apply, not use.
+// - kEquipment/kBackpack/kJewel/kEnchantScroll/kGemRemover/kApplyMaterial/
+//   kGemEnhanceScroll: equip/apply, not use.
 //   kGemRemover 只存在于 monster 变体，apply 成功后材料不消耗。
+//   kApplyMaterial 目前只存在于 c18q 变体，apply 成功后材料按消耗处理。
+//   kGemEnhanceScroll 只存在于 c18q 变体，apply 目标是散装宝石，成功后材料消耗。
 
 }  // namespace qol::contracts

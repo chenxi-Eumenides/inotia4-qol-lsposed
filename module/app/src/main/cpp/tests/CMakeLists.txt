@@ -30,7 +30,8 @@ add_test(NAME item_display_name_tests COMMAND item_display_name_tests)
 # core.custom_ui 组件源清单：Host 测试直接编译插件源码，集中定义避免新增 TU 时漏 target。
 set(CORE_CUSTOM_UI_COMPONENTS_SOURCES
     ${CPP_DIR}/plugins/core.custom_ui/ui_components.cpp
-    ${CPP_DIR}/plugins/core.custom_ui/ui_shapes.cpp)
+    ${CPP_DIR}/plugins/core.custom_ui/ui_shapes.cpp
+    ${CPP_DIR}/plugins/core.custom_ui/synthesis_panel.cpp)
 
 # Test builds inject the generic Host security authorizer instead of linking the production feature facade.
 set_source_files_properties(${CPP_DIR}/host/http_dispatch.cpp PROPERTIES
@@ -1453,6 +1454,25 @@ set_target_properties(craft_ui_handle_identity_tests PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 add_test(NAME craft_ui_handle_identity_tests COMMAND craft_ui_handle_identity_tests)
 
+# custom_recipe UI 隔离 host 测试：入口 type 门控/生命周期与跨 type 标量写入
+#（c18q type0 药水 / type1 宝石 / type2 装备继承 / type3 混沌+升阶 / type4 传说装备）。
+add_executable(custom_recipe_ui_isolation_tests
+    test_custom_recipe_ui_isolation.cpp
+    ${CPP_DIR}/plugins/custom_recipe/model/catalog.cpp
+    ${CPP_DIR}/plugins/custom_recipe/model/rules.cpp
+    ${CPP_DIR}/plugins/custom_recipe/table/table.cpp
+    ${CPP_DIR}/plugins/custom_recipe/result/feature.cpp
+    ${CPP_DIR}/plugins/custom_recipe/ui/feature.cpp
+    ${CPP_DIR}/plugins/custom_recipe/ui/runtime.cpp
+    ${CPP_DIR}/plugins/custom_recipe/ui/overlay.cpp
+    ${CPP_DIR}/plugins/custom_recipe/ui/synthesis_host_port.cpp
+)
+target_include_directories(custom_recipe_ui_isolation_tests PRIVATE ${CPP_DIR})
+target_compile_features(custom_recipe_ui_isolation_tests PRIVATE cxx_std_17)
+set_target_properties(custom_recipe_ui_isolation_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+add_test(NAME custom_recipe_ui_isolation_tests COMMAND custom_recipe_ui_isolation_tests)
+
 # L2：Host SDK adapter 表转发与生命周期句柄 host 测试。
 add_executable(host_adapter_tests
     test_host_adapters.cpp
@@ -1541,6 +1561,7 @@ add_executable(attribute_quality_adapter_tests
     test_attribute_quality_adapter.cpp
     ${CPP_DIR}/game/access/attr_range_ui.cpp
     ${CPP_DIR}/game/adapter_ports/item_extras_port.cpp
+    ${CPP_DIR}/game/variants/game_variant.cpp
 )
 target_include_directories(attribute_quality_adapter_tests PRIVATE
     ${CPP_DIR}
@@ -1758,6 +1779,15 @@ target_include_directories(core_ui_components_tests PRIVATE
 target_compile_features(core_ui_components_tests PRIVATE cxx_std_17)
 set_target_properties(core_ui_components_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 add_test(NAME core_ui_components_tests COMMAND core_ui_components_tests)
+
+add_executable(synthesis_panel_tests
+    test_synthesis_panel.cpp
+    ${CPP_DIR}/plugins/core.custom_ui/synthesis_panel.cpp
+)
+target_include_directories(synthesis_panel_tests PRIVATE ${CPP_DIR})
+target_compile_features(synthesis_panel_tests PRIVATE cxx_std_17)
+set_target_properties(synthesis_panel_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+add_test(NAME synthesis_panel_tests COMMAND synthesis_panel_tests)
 
 add_executable(native_scroll_list_tests
     test_native_scroll_list.cpp
@@ -2352,6 +2382,8 @@ add_executable(custom_recipe_owner_fixture_tests
     ${CPP_DIR}/plugins/custom_recipe/plugin.cpp
     ${CPP_DIR}/plugins/custom_recipe/ui/feature.cpp
     ${CPP_DIR}/plugins/custom_recipe/ui/runtime.cpp
+    ${CPP_DIR}/plugins/custom_recipe/ui/overlay.cpp
+    ${CPP_DIR}/plugins/custom_recipe/ui/synthesis_host_port.cpp
 )
 target_include_directories(custom_recipe_owner_fixture_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CPP_DIR} ${CPP_DIR}/game/read

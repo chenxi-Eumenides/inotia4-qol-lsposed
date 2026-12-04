@@ -13,8 +13,8 @@
 namespace qol::contracts {
 
 constexpr const char* kUiComponentsCapabilityId = "ui_components";
-constexpr uint16_t kUiContractMajor = 2, kUiContractMinor = 27;
-constexpr uint16_t kUiAdapterMajor = 2, kUiAdapterMinor = 40;
+constexpr uint16_t kUiContractMajor = 2, kUiContractMinor = 28;
+constexpr uint16_t kUiAdapterMajor = 2, kUiAdapterMinor = 41;
 constexpr const char* kUiStateCapabilityId = "ui.state";
 constexpr uint16_t kUiStateVersionMajor = 1, kUiStateVersionMinor = 2;
 constexpr uint32_t kUiStateMaxCustomPanels = 4;
@@ -129,6 +129,24 @@ enum class QolUiRootKind : uint32_t {
     // 主菜单「更多游戏」按钮的父控件（由 Adapter 的主菜单快照证明存活后返回）。
     // 用于把入口控件挂在主菜单树里，不替换原按钮。
     kMainMenuParent = 6,
+    // UIMix 菜单组（g_uimix+0x10，5 个类型按钮的父容器）。state=0 时存在且可见，
+    // 用于把模块入口挂在配方菜单最下方；不要用 kMixBagContainer（那是 state=1 的袋组）。
+    kMixMenuRoot = 7,
+    // UIMix state=1 左侧合成视图的原生控件根；右侧袋组见 kMixBagContainer/kMixItemRoot。
+    kMixPanelRoot = 8,
+    kMixMaterialGroup = 9,
+    kMixTargetSlot = 10,
+    kMixCraftButton = 11,
+    kMixSecondaryButton = 12,
+    kMixRecipeGroup = 13,
+    kMixDescButton = 14,
+    // UIMix 内容主控件（g_uimix+0x30；材料组/目标/合成按钮的共同父控件）。
+    kMixMainControl = 15,
+    // 全局 UI 触摸根控件（Scene_Event 交给 TouchHandle_Event 的根）。挂在面板内部
+    // 但需要覆盖/标题行按钮时，必须挂到这里才能收到触摸。
+    kUiRoot = 16,
+    // UIMix 标题右侧原生箭头按钮（g_uimix+0x90，UIMix_CreateMainControl 的配方列表开关）。
+    kMixArrowButton = 17,
 };
 
 struct UiRect {
@@ -385,6 +403,45 @@ struct UiItemSlotDesc {
     int32_t quality;  // 0..4 品质角标；<0 不显示
 };
 
+// ---- Minor 28 append-only: 通用声明式视图 ----
+// core.custom_ui 创建并拥有所有 native 子控件；消费者只提供扁平节点描述与业务回调。
+// 节点 rect 为 view 内坐标，由消费者按原生页面布局给出；本层不做业务布局推断。
+enum class UiViewNodeKind : uint32_t {
+    kLabel = 0,
+    kItemSlot = 1,
+    kAction = 2,
+    kSpacer = 3,
+};
+
+struct UiViewNode {
+    uint32_t id;             // view 内稳定唯一；更新时用于匹配
+    UiViewNodeKind kind;
+    UiRect rect;
+    const char* text;        // label/action 文本；其它节点可空
+    uint32_t color;          // label/action 文字色
+    uint32_t align;          // UiAlign 数值
+    int32_t item_id;         // item_slot: ITEMDATABASE 下标；<0 = 空
+    int32_t count;           // item_slot 数量；-1 = 不显示
+    int32_t quality;         // item_slot 品质角标；<0 = 不显示
+    uint32_t flags;          // item_slot flags
+    uint32_t action_id;      // action 节点回调值
+    uint8_t enabled;         // action 是否可点击；其它节点忽略
+};
+
+using QolUiViewActionFn = void (*)(void* user, uint32_t action_id);
+
+struct UiViewDesc {
+    uint32_t struct_size;
+    UiRect rect;             // 视图/panel 范围
+    UiRect mask_rect;
+    uint32_t panel_color;
+    uint32_t flags;
+    const UiViewNode* nodes;
+    uint32_t node_count;
+    QolUiViewActionFn on_action;
+    void* user;
+};
+
 struct QolUiComponents {
     /* 由 core.ui 实现并提供（U11-2）；本 lane 只定义 */
     uint32_t size;
@@ -566,6 +623,15 @@ struct QolUiComponents {
     QolResult (*item_slot_set_flags)(QolUiHandle, uint32_t flags);
     // Minor 27 append-only: 设置 item_slot 品质角标（0..4；<0 不显示）。
     QolResult (*item_slot_set_quality)(QolUiHandle, int32_t quality);
+    // Minor 28 append-only: 通用声明式视图。view 拥有 native 子树，消费者只持句柄。
+    // 回调内只改业务状态并置 dirty；更新在 view_process 安全点执行。
+    QolResult (*view_create)(const UiViewDesc*, QolUiHandle parent, QolUiHandle* out);
+    QolResult (*view_update)(QolUiHandle view, const UiViewDesc*);
+    QolResult (*view_process)(QolUiHandle view);
+    QolResult (*view_draw)(QolUiHandle view);
+    QolResult (*view_dispatch_event)(QolUiHandle view, uint64_t event, uint64_t param,
+                                     uint64_t param2, uint32_t* consumed);
+    QolResult (*view_destroy)(QolUiHandle view);
 };
 
 using QolUiDrawFn = void (*)(void* control);
@@ -878,6 +944,10 @@ struct QolUiAdapter {
     // Minor 40 tail: 以游戏字体测量 UTF-8 文本宽度；font 使用 GRPX 字体档位。
     // 供调用方做真正的右/居中对齐，不依赖 GRPX_DrawStringWithFont 的 align 参数。
     QolResult (*text_width)(const char* text, int32_t font, int32_t* out_width);
+    // Minor 41 tail: 原生控件绝对矩形与 Active 写入口。供覆盖原生 UIMix 左侧合成视图时
+    // 读取原布局、隐藏被覆盖的原生控件；生命周期仍归游戏，不删除控件。
+    QolResult (*control_absolute_rect)(QolUiHandle, UiRect* out);
+    QolResult (*set_control_active)(QolUiHandle, uint8_t active);
 };
 
 }  // namespace qol::contracts

@@ -409,6 +409,34 @@ static std::string autobackup_fingerprint(int slot, const std::string& data_dir,
             }
         }
     }
+    // C18Q 伴生指纹：i4sum/gems 不存在也记录存在位（absent ↔ present 的翻转要触发自动备份）；
+    // prefix 按列表逐个记录，文件增删本身就会改变指纹内容。
+    text += "c18q\n";
+    if (!have_save_dir) {
+        text += "i4sum directory-unavailable\n";
+    } else {
+        const FileStamp i4sum =
+            file_stamp(save_dir + "/save" + std::to_string(slot) + ".dat.i4sum");
+        text += "i4sum " + std::to_string(i4sum.exists ? 1 : 0) + " " +
+                std::to_string(i4sum.size) + " " + std::to_string(i4sum.mtime_sec) + " " +
+                std::to_string(i4sum.mtime_nsec) + "\n";
+    }
+    if (data_dir.empty()) {
+        text += "gems directory-unavailable\n";
+    } else {
+        const FileStamp gems = file_stamp(data_dir + "/i4_gems_" + std::to_string(slot) + ".dat");
+        text += "gems " + std::to_string(gems.exists ? 1 : 0) + " " + std::to_string(gems.size) +
+                " " + std::to_string(gems.mtime_sec) + " " + std::to_string(gems.mtime_nsec) +
+                "\n";
+        const std::vector<std::string> c18q_paths =
+            qol::features::save_backup::list_c18q_prefix_files(data_dir, slot);
+        for (const std::string& path : c18q_paths) {
+            const FileStamp stamp = file_stamp(path);
+            text += path.substr(data_dir.size()) + " " + std::to_string(stamp.exists ? 1 : 0) +
+                    " " + std::to_string(stamp.size) + " " + std::to_string(stamp.mtime_sec) +
+                    " " + std::to_string(stamp.mtime_nsec) + "\n";
+        }
+    }
     return text;
 }
 
@@ -499,6 +527,19 @@ bool bridge_get_data_directory(std::string& out) {
     return !out.empty();
 }
 
+// C18Q 变体判定：读 game_identity 的 series_name；不可用（无 game host、读取失败、
+// 名字为空）返回 false，收集侧据此跳过 C18Q 伴生文件。
+bool bridge_is_c18q() {
+    const auto* game = save_backup::state::snapshot().game;
+    if (game == nullptr || game->game_identity.read == nullptr) return false;
+    qol::contracts::QolGameIdentity identity{};
+    if (!qol::contracts::succeeded(game->game_identity.read(&identity)) ||
+        identity.series_name == nullptr) {
+        return false;
+    }
+    return std::strcmp(identity.series_name, "c18q") == 0;
+}
+
 bool bridge_read_file(const std::string& path, std::vector<uint8_t>& out) {
     return read_file_bytes(path, out);
 }
@@ -515,6 +556,7 @@ const qol::features::save_backup::BackupFilesSource kBackupFilesSource{
     &bridge_collect_dat,        &bridge_collect_sidecar,   &bridge_locate_save_directory,
     &bridge_read_file,          &bridge_encrypt_available, &bridge_hub_key,
     &bridge_encrypt_process,    &bridge_get_data_directory,
+    &bridge_is_c18q,
 };
 
 void bind_backup_files_source() { qol::features::save_backup::backup_files_bind_source(kBackupFilesSource); }
@@ -676,7 +718,8 @@ static Outcome<EntryResult> describe_backup_impl(const std::string& name, bool p
          !save_backup::valid_checksum(meta_checksum) ||
          meta_checksum != save_backup::compute_checksum(parsed.bundle_version, parsed.orig_plain,
                                                         parsed.module, parsed.warehouse_blob,
-                                                        parsed.c18_native_bag_blob)) {
+                                                        parsed.c18_native_bag_blob,
+                                                        parsed.c18q_blob)) {
         SAVE_BACKUP_LOG_ERROR("fail op=verify reason=checksum_mismatch");
         return Outcome<EntryResult>::failure(BackupError::kChecksumMismatch, "backup checksum mismatch");
     }
@@ -711,6 +754,9 @@ std::string save_backup_entry_json(const char* name) {
 struct BuiltExport {
     std::vector<uint8_t> bundle;
     std::vector<uint8_t> c18_native_bag_blob;
+    // v5 C18Q 伴生段原始字节（未管理时为 canonical 空段）；checksum 与 bundle 内段共用，
+    // 保证摘要与段字节逐字节一致。
+    std::vector<uint8_t> c18q_blob;
     std::string checksum;
     std::string original_sha256;
     std::string module_sha256;
@@ -748,6 +794,19 @@ static bool build_export_bundle(int slot, BuiltExport& out, std::string& err) {
             return false;
         }
     }
+    // C18Q 伴生段：先编码一次，结果同时进 checksum 与 bundle（未管理时为 canonical 空段）。
+    ::save_backup::C18QCompanions companions;
+    companions.managed = snapshot.c18q.managed;
+    companions.has_i4sum = snapshot.c18q.has_i4sum;
+    companions.i4sum = snapshot.c18q.i4sum;
+    companions.has_gems = snapshot.c18q.has_gems;
+    companions.gems = snapshot.c18q.gems;
+    companions.prefix = snapshot.c18q.prefix;
+    out.c18q_blob = save_backup::encode_c18q_companions(companions);
+    if (out.c18q_blob.empty()) {
+        err = "C18Q companion invalid";
+        return false;
+    }
     out.export_time_ms = now_ms();
     out.original_sha256 = save_backup::sha256_hex(snapshot.dat.plain, {});
     out.module_sha256 = snapshot.module.bytes.empty()
@@ -755,7 +814,7 @@ static bool build_export_bundle(int slot, BuiltExport& out, std::string& err) {
                             : save_backup::sha256_hex(snapshot.module.bytes, {});
     out.checksum = save_backup::compute_checksum(save_backup::kBundleVersion, snapshot.dat.plain,
                                                  snapshot.module.bytes, warehouse_blob,
-                                                 out.c18_native_bag_blob);
+                                                 out.c18_native_bag_blob, out.c18q_blob);
     out.class_name = save_backup_class_name(snapshot.dat.class_idx);
     out.map_id = snapshot.dat.map_id;
     out.hero_level = snapshot.dat.hero_level;
@@ -775,7 +834,8 @@ static bool build_export_bundle(int slot, BuiltExport& out, std::string& err) {
                                    snapshot.module.bytes, warehouse_blob, meta_json, out.bundle,
                                    snapshot.c18_native_bag.present
                                        ? &snapshot.c18_native_bag.image
-                                       : nullptr)) {
+                                       : nullptr,
+                                   companions.managed ? &companions : nullptr)) {
         err = "C18 bag image invalid";
         return false;
     }
@@ -808,7 +868,8 @@ static std::string export_json_with_lease(int slot) {
                 inner_checksum == checksum &&
                 save_backup::compute_checksum(parsed.bundle_version, parsed.orig_plain,
                                               parsed.module, parsed.warehouse_blob,
-                                              parsed.c18_native_bag_blob) == checksum;
+                                              parsed.c18_native_bag_blob,
+                                              parsed.c18q_blob) == checksum;
             if (checksum_ok) {
                 save_backup::Entry entry;
                 save_backup::entry_from_bundle(file_name_of(existing), parsed, entry);

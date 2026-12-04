@@ -47,6 +47,10 @@ constexpr SiteDef kSites[] = {
      2, {0x51005842u, 0x7100145fu}, 0, 1, 0, 0, 7,
      {0x1b017c61u, 0x51005842u, 0x7100145fu, 0x9b207c20u, 0xd360fc00u, 0x13057c13u,
       0x4b817e7au}},
+    // 四个 DROP_REROLL 站点是 CHARSYSTEM_DropItem 内 MATH_GetRandom 之后的 CMP 点
+    // （+0x258/+0x3b8/+0x400/+0x460）。C18Q 复用这四点：其 CHARSYSTEM_DropItem 入口为
+    // b hidden，隐藏段 stub 回跳原函数体，四点区域字与 orig 一致（13/13 insn 区域校验
+    // 通过），无需新增站点。
     {"INSN_DROP_REROLL_258", F_CHARSYSTEM_DROP_ITEM_VMA + 0x258, 5, 28, 0, 0, 0, 0,
      1, {0x6b00039fu}, 0, 0, 0x6b00039fu},
     {"INSN_DROP_REROLL_3B8", F_CHARSYSTEM_DROP_ITEM_VMA + 0x3b8, 5, 28, 0, 0, 0, 0,
@@ -57,7 +61,9 @@ constexpr SiteDef kSites[] = {
      1, {0x6b1c001fu}, 0, 0, 0x6b1c001fu},
 };
 
-bool drop_threshold_cap(const GameVariant& variant, bool equip_site, uint32_t* out_cap) {
+// 按变体选择 drop reroll 的 threshold cap：MATH_GetRandom 的 roll 上限因变体而异，
+// 未知变体不提供 cap（站点不安装）。
+bool drop_reroll_threshold_cap(const GameVariant& variant, bool equip_site, uint32_t* out_cap) {
     if (out_cap == nullptr || !variant.known || variant.version_label == nullptr) return false;
     const char* version = variant.version_label;
     switch (variant.series) {
@@ -75,6 +81,14 @@ bool drop_threshold_cap(const GameVariant& variant, bool equip_site, uint32_t* o
         case GameSeries::kC18:
             if (std::strcmp(version, "v586") != 0 && std::strcmp(version, "v514") != 0 &&
                 std::strcmp(version, "v520") != 0 && std::strcmp(version, "v603") != 0) {
+                return false;
+            }
+            *out_cap = 10000;
+            return true;
+        case GameSeries::kC18Q:
+            // C18Q 是原版底包 + Lua MOD，四个 DROP_REROLL CMP 点位与 orig/C18 同字，
+            // roll 上限沿用原版 9999（cap 10000）。
+            if (std::strcmp(version, "v1.0") != 0 && std::strcmp(version, "v1.3") != 0) {
                 return false;
             }
             *out_cap = 10000;
@@ -108,8 +122,9 @@ bool insn_site_resolve(const char* site_id, InsnSite* out) {
         if (std::strcmp(site_id, def.id) != 0) continue;
         uint32_t threshold_cap = 0;
         if (def.kind == 5 &&
-            !drop_threshold_cap(game_variant(), def.vma == F_CHARSYSTEM_DROP_ITEM_VMA + 0x460,
-                                &threshold_cap)) {
+            !drop_reroll_threshold_cap(game_variant(),
+                                       def.vma == F_CHARSYSTEM_DROP_ITEM_VMA + 0x460,
+                                       &threshold_cap)) {
             return false;
         }
         const uintptr_t addr = g_base + def.vma;

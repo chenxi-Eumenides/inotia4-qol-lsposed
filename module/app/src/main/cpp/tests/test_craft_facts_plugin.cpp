@@ -111,9 +111,9 @@ static_assert(std::is_standard_layout<qol::contracts::QolCustomRecipeWritePort>:
                   std::is_trivially_copyable<qol::contracts::QolCustomRecipeWritePort>::value);
 static_assert(qol::contracts::kQolPortCraftVersion.major == 1 &&
                   qol::contracts::kQolPortCraftVersion.minor == 1 &&
-                  qol::contracts::kQolPortCraftUiWriteVersion.minor == 3 &&
-                  qol::contracts::kQolPortCustomRecipeWriteVersion.minor == 5,
-              "craft ui write port is v1.3 (delegate_start_mix_with_cost); custom recipe write port is v1.5");
+                  qol::contracts::kQolPortCraftUiWriteVersion.minor == 8 &&
+                  qol::contracts::kQolPortCustomRecipeWriteVersion.minor == 6,
+              "craft ui write port is v1.6 (page list forced open); custom recipe write port is v1.6 (roll_equipment_options)");
 static_assert(offsetof(qol::contracts::CraftFactsApi, read_only) ==
                   sizeof(qol::contracts::QolCraftReadApi),
               "CraftFactsApi layout changed");
@@ -129,6 +129,9 @@ static_assert(std::is_same<decltype(qol::contracts::QolCustomRecipeWritePort::re
                            CraftReadJewelWordFn>::value);
 static_assert(std::is_same<decltype(qol::contracts::QolCustomRecipeWritePort::random_inclusive),
                            CraftPortRandomFn>::value);
+static_assert(std::is_same<decltype(qol::contracts::QolCustomRecipeWritePort::roll_equipment_options),
+                           QolResult (*)(qol::contracts::QolItemHandle)>::value,
+              "roll_equipment_options takes the typed craft item handle (v1.6 tail)");
 static_assert(std::is_same<decltype(qol::contracts::QolCraftUiWritePort::set_target_slot_item),
                            CraftTargetWriteFn>::value);
 static_assert(std::is_same<decltype(qol::contracts::CraftSetStuffItemPayload::item),

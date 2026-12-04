@@ -421,6 +421,7 @@ constexpr size_t ITEM_CTRL_ON_FLAG = 0x0b;              // 物品控件数据块
 
 // ---- UIMix 合成器控件系统（craft-batch-ui，v0.5.18）----
 // 全局 0x305550（.bss 无名，直接 VMA 兜底）：UIMix 固定控件指针槽基址（UIMix_CreateMainControl 反汇编确认）。
+constexpr uintptr_t G_UI_ROOT_CTRL_VMA = 0x307f90;   // 全局 UI 触摸根控件槽（Scene_Event_POPUP_SC_MIX 传给 TouchHandle_Event）
 constexpr uintptr_t G_UIMIX_VMA = 0x305550;          // UIMix 固定控件槽基址（根控件/按钮/材料槽指针表）
 constexpr size_t UIMIX_SLOT_GEM_BTN = 0xa0;          // 宝石合成按钮槽偏移（0x3055f0，UIMix_Draw 硬编码枚举绘制）
 constexpr size_t UIMIX_SLOT_ITEM_GROUP = 0xd8;       // 物品网格组指针槽（16 个 ControlItem 子控件，UIMix_RefreshInvenItem 反汇编确认）
@@ -445,6 +446,10 @@ constexpr size_t UIMIX_STUFF_ENTRY_NEED = 6;         // u16 需求数（UseStuff
 constexpr size_t UIMIX_SLOT_TYPE = 0x38;
 constexpr size_t UIMIX_SLOT_SELECTED_STUFF = 0x128;  // i64 当前选中填入格下标（-1=未选中；0xc24e0 ldr x0,[x21,#0x128] 反汇编确认，UIMix_StuffItemControlEventProc 写入）
 constexpr size_t UIMIX_SLOT_RECIPE_GROUP = 0x18;     // 配方组控件槽（UIMix_CreateRecipeGroupControl 0xbfbb4 str x0,[x19,#0x18]；子按钮 ExecuteProc=UIMix_ButtonRecipeExe）
+constexpr size_t UIMIX_SLOT_RECIPE_SCROLL = 0xa8;    // 配方组滚动视口指针槽（UIMix_CreateRecipeGroupControl 反汇编：视口 rect (90,39,321,336)、组为视口子控件 rect (0,0,321,count*56)、行高 56；箭头开合状态 = 该控件 ControlObject_GetActive==0x20）
+constexpr size_t UIMIX_RECIPE_ROW_HEIGHT = 56;       // 配方行像素高度（同上）
+constexpr size_t UIMIX_SLOT_MENU_GROUP = 0x10;        // 5 个类型按钮的父组（UIMix_CreateMainControl 0xbf6dc/0xbf6e0 创建并写入）
+constexpr size_t UIMIX_SLOT_ARROW_BUTTON = 0x90;      // 标题右侧箭头按钮（UIMix_CreateMainControl 0xbf784 str x0,[x19,#0x90]）
 constexpr size_t UIMIX_SLOT_MENU_BUTTON_BASE = 0x60; // 5 个类型/菜单按钮槽起始（UIMix_CreateMainControl 0xbf6f4 add x21,x19,#0x60 + 0xbf700 str x0,[x21,x20,lsl#3]，步长 8）
 constexpr int UIMIX_MENU_BUTTON_COUNT = 5;           // 类型/菜单按钮数量（槽 0x60..0x80）
 constexpr size_t UIMIX_SLOT_SELECTED_RECIPE_BASE = 0x100; // 各 type 已选配方下标数组基址（i64 [+0x100+type*8]；UIMix_Enter 0xc0fd8-0xc0fe8 清零、UIMix_ButtonRecipeExe 0xc03c0 写入）
@@ -463,6 +468,7 @@ constexpr uintptr_t G_RECIPEBASE_DATA_VMA = 0x3019b0;   // RECIPEBASE 基址指�
 constexpr uintptr_t G_RECIPEBASE_SIZE_VMA = 0x3019b8;   // RECIPEBASE 记录大小全局（u8，原 GOT 0x2f55e8）
 constexpr uintptr_t G_RECIPEBASE_COUNT_VMA = 0x3019ba;  // RECIPEBASE 记录数全局（u16，原 GOT 0x2f6960）
 constexpr uintptr_t G_MIXSYSTEM_P_RECIPE_BOOK_VMA = 0x307760; // MIXSYSTEM_pRecipeBook 全局（void*，配方书位图地址）
+constexpr uintptr_t G_UIMIX_RECIPE_NAME_TABLE_VMA = 0x307768; // 当前页「按 childIndex 的 RECIPEBASE 记录索引」u64 数组指针全局：UIMix_ButtonRecipeDraw/ButtonRecipeExe 经 GOT 0x2f4fd8 读取（RELATIVE addend 0x307768）；行文本 = MEMORYTEXT_GetText(RECIPEBASE[index] b0-1)；.bss 无名变量，只能用 VMA
 constexpr uintptr_t G_ITEMMIXLINKBASE_DATA_VMA = 0x301a60; // ITEMMIXLINKBASE 数据指针全局（void*）
 constexpr uintptr_t G_ITEMMIXLINKBASE_N_RECORD_SIZE_VMA = 0x301a68; // ITEMMIXLINKBASE 记录大小全局（u8）
 constexpr uintptr_t G_ITEMMIXLINKBASE_N_RECORD_COUNT_VMA = 0x301a6a; // ITEMMIXLINKBASE 记录数全局（u16）
@@ -597,6 +603,21 @@ constexpr uintptr_t F_SAVE_LOAD_SAVE_SLOT_VMA = 0x1298dc;      // int (int32_t, 
 constexpr uintptr_t F_SAVE_LOAD_CHARACTER_ALL_VMA = 0x129c98;  // void () 读档挂接全部角色（SAVE_LoadFile 成功后调用；内部唯一 bl SAVE_Save@0x129f24 是读档期原版 backup 调用点，地址不落代码，绑定期扫描建立）
 constexpr uintptr_t F_SAVE_LOAD_CHARACTER_EX_VMA = 0x129c40;  // void* (int32_t saveSlot, int32_t mercSlot) SAVE_LoadCharacterEx：返回 CHAR* 或 NULL；先按 mercSlot 查活 CHAR，未命中才读存档
 constexpr size_t F_SAVE_LOAD_CHARACTER_ALL_SPAN = 0x32c;       // SAVE_LoadCharacterAll 函数字节长度（静态反汇编）；loading 旁路 BL 扫描窗口，窗口内命中不唯一即拒绝建立
+// ---- 同帧读档确认链（save-serial-confirm）：SAVE_Load 成功候选 → ProcessMapChange
+// SetState(0) 前同步确认 ----
+// SAVE_Load@0x12aba0：int (void)；入口 bl SAVE_LoadFile@0x129348，成功分支
+// SAVE_LoadCharacterAll@0x129c98 → MAP_Load → ... → 0x12acdc `mov w0,#1` 清理返回；
+// 失败路径尾跳 0x751a00（隐藏段，不保证回到调用方后置代码）。返回 1 只表示流程成功
+// 收尾，不保证角色对象有效。c18/monster 在 ProcessMapChange+0x1ac 直接 bl SAVE_Load；
+// c18q 该槽为 `b 0x7b5800`（隐藏段跳板），故 SAVE_Load 按符号入口 hook 覆盖间接调用。
+constexpr uintptr_t F_SAVE_LOAD_VMA = 0x12aba0;            // int (void) SAVE_Load：读档总入口（SAVE_LoadFile → 角色挂接 → MAP_Load），1=成功；入口 bl SAVE_LoadFile@0x12abc4、成功分支 bl SAVE_LoadCharacterAll@0x12ac08（七变体同构）
+constexpr uintptr_t F_SAVE_LOAD_FILE_VMA = 0x129348;       // int (void) SAVE_LoadFile：读档文件解密装载，0/1；无入参（槽号由自身从当前槽全局读取，反汇编核实）——加载尝试两相标记 hook 点
+constexpr uintptr_t F_GAMESTATE_PROCESS_MAP_CHANGE_VMA = 0x9c7ec;  // void () GAMESTATE_ProcessMapChange：切图态状态机（GAMESTATE_Process 经函数指针间接调用，无直接 BL 调用点）
+constexpr uintptr_t F_GAMESTATE_ENTER_PLAY_VMA = 0x9ca70;  // void () GAMESTATE_EnterPlay：切图完成进入 play（ProcessMapChange 内 SetState(0) 跳转表落点）
+// ProcessMapChange 内 `mov w0,#0; bl GAMESTATE_SetState`（进 play）调用点：+0x194 置参，
+// +0x198 为 BL（原字 0x9402d303，目标 GAMESTATE_SetState@0x151590；七变体逐一核对同址同字）。
+constexpr size_t F_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE_CALL_OFF = 0x198;
+constexpr uint32_t F_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE_CALL_WORD = 0x9402d303;
 constexpr uintptr_t F_SAVESLOT_GET_HERO_VMA = 0x14cda4;       // void* (void*) 取主控角色指针（[slot+0x1c] 索引 → [slot+0x4+idx*8]）
 constexpr uintptr_t F_STATE_HIDE_MODULE_MAIN_MENU_VMA = 0x152ff4;  // void () 主菜单模块隐藏桩（空实现）；同段 +0x30 = 主菜单「开始游戏」按钮 ExecuteProc（未导出局部函数，STATE_EnterMainMenu 0x151fac 经 ControlButton_Create 传入），+0x48 = 其 isAuthUser() 判定分支（cbz w0 → Hive 登录询问弹窗）
 #if !defined(__ANDROID__) || defined(__aarch64__)
@@ -701,6 +722,14 @@ constexpr uintptr_t F_ITEMSYSTEM_CREATE_PERFECT_ITEM_VMA = 0x10c600;
 //   宝石 → ITEMSYSTEM_GetJewelOptionValue@0x108f90（全库唯一调用者 = ITEMSYSTEM_MakeJewel@0x10b974，0x10bc04）
 //   词缀 → ITEMSYSTEM_GetOptionValue@0x109020（全库唯一调用者 = ITEMSYSTEM_MakeOptionEx，0x109554）
 constexpr uintptr_t F_ITEMSYSTEM_MAKE_JEWEL_VMA = 0x10b974; // void* (void* item) 给已建对象补齐宝石属性+数值；失败返回 0（调用方须回收对象，CreatePerfectItem 0x10c65c 同款）
+constexpr uintptr_t F_ITEMSYSTEM_MAKE_OPTION_VMA = 0x10dbe4; // int (void* item) ITEMSYSTEM_MakeOption 按稀有度（ITEMRARITYGRADEBASE 词条数）给已建装备掷随机词条；item+0x20 静态词条（ITEMSTATICOPTBASE）非空时原生直接跳过
+constexpr uintptr_t F_ITEMSYSTEM_MAKE_OPTION_EX_VMA = 0x10928c; // int (void* item, int count, int flag) ITEMSYSTEM_MakeOptionEx：按显式条数生成随机词条；flag=-1 为普通装备路径
+constexpr uintptr_t F_ITEM_ADD_OPTION_EX_VMA = 0x105ec4; // int (void* item, int type, int option_id, int value) ITEM_AddOptionEx：向 item+0x20 追加一个词条节点
+// ITEMOPTINFOBASE（37×12）：+2 kind(1=通用属性)、+3 attr、+4 公式文本、+6 等级门限、
+// +7 bit1=不参与随机、+8 u32 职业/类别位掩码。数据/记录数/记录大小均为 GOT 槽。
+constexpr uintptr_t G_ITEMOPTINFOBASE_DATA_VMA = 0x2f55b0;  // adrp 0x2f5000 + 0x5b0
+constexpr uintptr_t G_ITEMOPTINFOBASE_N_RECORD_SIZE_VMA = 0x2f3b08;
+constexpr uintptr_t G_ITEMOPTINFOBASE_N_RECORD_COUNT_VMA = 0x2f56e8;
 constexpr uintptr_t F_MATH_GET_RANDOM_VMA = 0xa8bcc;                   // int (int min, int max) 闭区间随机数（0xa8bcc 反汇编）
 // C18L v507+ 宝石数值表（.rodata，旧 C18 无此表）：5 档（类别 28..32）× 17 词条，
 // 每条 u16 min/max（闭区间）。由 C18 MakeJewel 的取值分派 0xfd820 使用。
@@ -940,6 +969,7 @@ constexpr uintptr_t F_UIMIX_BUTTON_RECIPE_DRAW_VMA = 0xbef40;  // void (void* ct
 //   → c18a8 MEM_ReadUint16 读记录 b0-1 → c18b0 bl MEMORYTEXT_GetText。
 // 它与配方按钮同 id、但走**不同函数**，故模块改名时必须单独标记本函数的绘制窗口。
 constexpr uintptr_t F_UIMIX_DRAW_VMA = 0xc1654;  // void () 面板绘制主函数
+constexpr uintptr_t F_UIMIX_PROCESS_VMA = 0xc1008; // void () UIMix_Process：面板每帧处理（UIDesc/配方滚动）
 // UIMix_ButtonMenuListDraw：5 个页签按钮的 DrawProc（文本取 SYMBOLBASE[146+idx]，索引 1 = 35291，
 // 与配方按钮/标题**同 id**）。它在 UIMix_Draw 内被嵌套调用，故需用它把「页签那一段」显式标成
 // 不替换，避免页签被一起改名。
@@ -949,25 +979,23 @@ constexpr uintptr_t F_UIMIX_INIT_MIXING_STATE_VMA = 0xc0038;   // void () UIMix_
 constexpr uintptr_t F_UIMIX_RESET_STUFF_ITEM_CONTROL_VMA = 0xc0240; // void () UIMix_ResetStuffItemControl：清空填入格（readelf .dynsym 核对）
 // ---- UIMix 自定义配方 Form 分派（custom-craft-recipe §4.11，readelf .dynsym 核对）----
 constexpr uintptr_t F_UIMIX_SET_TYPE_VMA = 0xbfe44;  // void (int64_t) UIMix_SetType：写 [g+0x38] 类型字节（配方点击 hook 换型用；type 仅限 0..4，禁 SetType(5)）
+// UIMix_SetOn/SetOffRecipeListControl：配方列表箭头开合（readelf .dynsym 核对）；
+// UIMix_ButtonRecipeListOpenExe(0xbffe8) 只在 IsOn 后调用二者之一，箭头 Draw 依据 IsOn 翻转。
+constexpr uintptr_t F_UIMIX_RECIPE_LIST_SET_ON_VMA = 0xbfce0;  // void () UIMix_SetOnRecipeListControl
+constexpr uintptr_t F_UIMIX_RECIPE_LIST_SET_OFF_VMA = 0xbfd24; // void () UIMix_SetOffRecipeListControl
 constexpr uintptr_t F_CONTROL_OBJECT_GET_CURSOR_VMA = 0x9ea7c; // void* (void*) ControlObject_GetCursor：父控件返回选中子控件 [+0x70]，否则 0（readelf .dynsym 核对）
+constexpr uintptr_t F_CONTROL_OBJECT_DELETE_CURSOR_VMA = 0x9f6b4; // void (void*) ControlObject_DeleteCursor：清父控件选中子控件（readelf .dynsym 核对）
 constexpr size_t F_UIMIX_START_MIX_RESET_STUFF_CALL_OFF = 0x258; // UIMix_StartMix 内 bl UIMix_ResetStuffItemControl 调用点偏移（0xc0ac8，原字 0x97fffdde）
 // 三个按钮 ExecuteProc 初值 GOT 槽（新建按钮即从这些槽读取；R_AARCH64_RELATIVE 核对）。
 constexpr uintptr_t G_UIMIX_DESC_EXE_GOT_VMA = 0x2f4598;   // → UIMix_ButtonInvenItemSelectExe(0xc2328)
 constexpr uintptr_t G_UIMIX_MENU_EXE_GOT_VMA = 0x2f6658;   // → UIMix_ButtonMenuListExe(0xc05c0)
 constexpr uintptr_t G_UIMIX_RECIPE_EXE_GOT_VMA = 0x2f40d0; // → UIMix_ButtonRecipeExe(0xc0390)
 constexpr uintptr_t G_UIMIX_CRAFT_EXE_GOT_VMA = 0x2f6d60;  // → UIMix_ButtonMixingExe(0xc21ec)；0xbf7d0 ldr x1,[x1,#0xd60] → ControlButton_Create
+constexpr uintptr_t F_SCENE_TERMINATE_MIX_VMA = 0x14b3ac;     // void () Scene_Terminate_POPUP_SC_MIX：合成器场景销毁（先清理模块覆盖控件）
 constexpr uintptr_t F_SCENE_EVENT_MIX_VMA = 0x14b52c;         // u64 (u64,u64,u64) Scene_Event_POPUP_SC_MIX（合成器 popup state event 回调）
 constexpr uintptr_t F_SCENE_DRAW_MIX_GRPX_END_CALL_VMA = 0x14b474; // Scene_Draw_POPUP_SC_MIX 内 bl GRPX_End 调用点（原字 0x97fd0fa8，BL patch 挂 draw_end wrapper）
 constexpr uintptr_t F_SAVE_SAVE_INVENTORY_VMA = 0x127d8c;     // SAVE_SaveInventory 存档背包（子物品检查位段）
 constexpr uintptr_t F_SAVE_SAVE_INVENTORY_CALLSITE_VMA = 0x129770; // SAVE_Save 内唯一 bl 调用点（BL→门禁 wrapper）
-constexpr uintptr_t F_SAVE_CALLSITE_REVIVE_VMA = 0xc4488; // UINpcRevive_Revive_Confirm → SAVE_Save
-constexpr uintptr_t F_SAVE_CALLSITE_QUEST_CLEAR_1_VMA = 0xcbea0; // UIQuestMenu_ClearUIInAppProcess → SAVE_Save
-constexpr uintptr_t F_SAVE_CALLSITE_QUEST_CLEAR_2_VMA = 0xcbf4c; // UIQuestMenu_ClearUIInAppProcess → SAVE_Save
-constexpr uintptr_t F_SAVE_CALLSITE_QUEST_REVIEW_VMA = 0x125c88; // QUESTSYSTEM_AcceptReivew → SAVE_Save
-constexpr uintptr_t F_SAVE_CALLSITE_PROCESS_VMA = 0x129850; // SAVE_ProcessSave → SAVE_Save
-constexpr uintptr_t F_SAVE_CALLSITE_NETWORK_ADD_VMA = 0x15d708; // NetworkStore_AddItem → SAVE_Save
-constexpr uintptr_t F_SAVE_CALLSITE_NETWORK_PROCESS_1_VMA = 0x15da84; // NetworkStore_Process → SAVE_Save
-constexpr uintptr_t F_SAVE_CALLSITE_NETWORK_PROCESS_2_VMA = 0x15dcf0; // NetworkStore_Process → SAVE_Save
 constexpr uintptr_t F_SAVE_ITEM_ON_EMPTY_CALL_VMA = 0xb8cc0; // bl INVEN_SaveItemOnEmpty(0x104be0) 的 callsite（drop gate 门禁 wrapper；原字 0x94012fc8）
 constexpr uintptr_t F_ITEM_DRAW_PORTING_CALL_VMA = 0xaaf28; // ControlItem_Draw 内 bl ITEM_DrawPorting 的 callsite（draw gate 门禁 wrapper；原字 0x94016d49）
 constexpr uintptr_t F_SAVE_LOAD_INVENTORY_VMA = 0x127ea4;     // SAVE_LoadInventory 读档背包（子物品检查位段）
@@ -1280,6 +1308,9 @@ using IsEnchantScrollFn = int (*)(int32_t);
 // 属性显示范围（attribute-range-display）
 using ItemSystemGetOptionValueFn = int (*)(int option_index, int level, int flag, void* item); // ITEMSYSTEM_GetOptionValue
 using ItemSystemGetJewelOptionValueFn = int (*)(int type, void* item);                          // ITEMSYSTEM_GetJewelOptionValue
+using ItemSystemMakeOptionFn = int (*)(void* item); // ITEMSYSTEM_MakeOption：按稀有度给已建装备掷随机词条（静态词条非空时原生跳过）
+using ItemSystemMakeOptionExFn = int (*)(void* item, int count, int flag); // ITEMSYSTEM_MakeOptionEx
+using ItemAddOptionExFn = int (*)(void* item, int type, int option_id, int value); // ITEM_AddOptionEx
 using MathGetRandomFn = int (*)(int min, int max);                                              // MATH_GetRandom
 using UiDescAddOptionFn = void (*)(void* builder, int type, int option_index, int value);       // UIDesc_AddOption
 using UiDescMakeItemFn = uintptr_t (*)(void* item, void* character, void* arg2);                // UIDesc_MakeItem（x0 透传）
@@ -1522,6 +1553,7 @@ using ControlButtonDrawFn = void (*)(void* ctrl);
 
 // ---- UIMix 宝石合成操作优化函数签名（gem-craft-optimization 阶段1）----
 using ControlObjectGetCursorFn = void* (*)(void*);          // ControlObject_GetCursor(ctrl)
+using ControlObjectDeleteCursorFn = void (*)(void*);        // ControlObject_DeleteCursor(ctrl)
 using UIMixGetTypeFn = int (*)();                           // UIMix_GetType()
 using UIMixButtonInvenItemSelectExeFn = void (*)(void*);    // UIMix_ButtonInvenItemSelectExe(ctrl)
 using UIMixButtonMenuListExeFn = void (*)(void*);           // UIMix_ButtonMenuListExe(ctrl)
@@ -1535,6 +1567,7 @@ using UIMixResetStuffItemControlFn = void (*)();            // UIMix_ResetStuffI
 
 // ---- UIMix 自定义配方 Form 分派函数签名（custom-craft-recipe §4.11）----
 using UIMixSetTypeFn = void (*)(int64_t);                     // UIMix_SetType(type)：写 [g+0x38]（仅 0..4）
+using UIMixRecipeListSetOnOffFn = void (*)();                 // UIMix_SetOn/SetOffRecipeListControl：无参（操作全局 g_uimix）
 // ---- UIDesc 描述刷新链签名（custom-craft-recipe 模块配方描述文案修正）----
 // 描述文案替换钩在两条写入路径的共用文本落点 X_TEXTCTRL_SetTextControl@0xb181c。
 using XTextCtrlSetTextControlFn = void (*)(void* ctrl, const char* text, uint32_t max_len,

@@ -63,9 +63,16 @@ const Def kCatalog[] = {
      /*cost_word_id=*/kTierUpCostWordId, CountRule::kQualityAndAttributeTier,
      Form::kTargetAndCreate,
      kPageGroupJewelCraft},
+    // C18Q 专用占位：不执行、不显示描述，只为让 RECIPEBASE 下标 98（快捷锻造打开入口）
+    // 落在有效记录上。active_catalog_len() 仅在 C18Q 返回 3。
+    // group >= 8 时 recipe_group_bit 返回 0：占位记录保留 bit5 计数但不出现在任何页，
+    // 避免快捷锻造把 98 当成第三个「合成」按钮；其记录本身也不被执行。
+    {kNativeLabelWordId, Kind::kNativePassThrough, nullptr, 0, 0, CountRule::kFixed,
+     Form::kConsumeToCreate, 0xFF},
 };
 
 constexpr size_t kCatalogLen = sizeof(kCatalog) / sizeof(kCatalog[0]);
+bool g_c18q_catalog_placeholder = false;
 
 // ---- 3 格隐式配方表（§2.8 冻结，唯一真源；表序即匹配优先级）----
 // 物品类别（== itemId）：4=背包（大）、5=恢复药水（小）、16=低级武器强化卷轴、
@@ -149,8 +156,14 @@ QolResult catalog_error(int32_t code, const char* message) {
 
 }  // namespace
 
+void set_c18q_catalog_placeholder(bool enabled) { g_c18q_catalog_placeholder = enabled; }
+
+size_t active_catalog_len() {
+    return g_c18q_catalog_placeholder ? kCatalogLen : kCatalogLen - 1;
+}
+
 const Def* catalog(size_t* out_count) {
-    if (out_count != nullptr) *out_count = kCatalogLen;
+    if (out_count != nullptr) *out_count = active_catalog_len();
     return kCatalog;
 }
 
@@ -414,6 +427,11 @@ void set_dynamic_three_slot_recipes(const ThreeSlotRecipe* recipes, size_t count
 
 size_t dynamic_three_slot_recipe_count() { return g_dynamic_recipe_count; }
 
+const ThreeSlotRecipe* dynamic_three_slot_recipes(size_t* out_count) {
+    if (out_count != nullptr) *out_count = g_dynamic_recipe_count;
+    return g_dynamic_recipes;
+}
+
 uint64_t dynamic_recipe_generation() { return g_dynamic_recipe_generation; }
 
 const ThreeSlotRecipe* match_three_slot(const uint16_t slots[3],
@@ -451,7 +469,7 @@ const Def* def_for_mix_type(uint32_t mix_type) {
     if (!g_bound) return nullptr;
     if (mix_type < static_cast<uint32_t>(g_base_record_count)) return nullptr;
     const size_t index = static_cast<size_t>(mix_type - g_base_record_count);
-    if (index >= kCatalogLen) return nullptr;
+    if (index >= active_catalog_len()) return nullptr;
     return &kCatalog[index];
 }
 

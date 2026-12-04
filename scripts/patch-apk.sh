@@ -13,15 +13,18 @@ usage() {
             -> 集成 Inotia4_<name>_<version>_<debug|release>_<lspatch|npatch>.apk；
   release 模块在通道段后追加模块版本号：
             -> Inotia4_<name>_<version>_release_<模块版本>_<lspatch|npatch>.apk。
-  <name> 变体映射：原版->Original、大修->Overhaul、monster->Monster、C18L->C18L、C18->C18、幻想->Fantasy、狂暴->Rampage；
-  <version> 从原始 APK 文件名透传（如 v507、v29、v1.3.2）；
+  <name> 变体映射：原版->Original、大修->Overhaul、monster->Monster、C18Q->C18Q、C18L->C18L、C18->C18、幻想->Fantasy、狂暴->Rampage；
+  <version> 从原始 APK 文件名透传（如 v507、v29、v1.3.2），文件名中的逗号规范成点（v1,3 -> v1.3）；
   <debug|release> 取模块 APK 文件名中的构建通道（..._debug_... / ..._release_...）；
   <lspatch|npatch> 取所用 JAR（JAR 文件名含 npatch 即 NPatch，否则 LSPatch；当前默认 LSPatch）。
   不符合固定命名的游戏 APK 直接失败。
   - 第二位置参数（新包名）不支持，传入会明确报错。
-  - 生成前删除 output/ 下全部集成包（Inotia4_*.apk），再按当前源游戏 APK 重新生成，
-    不做按版本比对的过期判定；模块包（inotia4_qol_lsposed_*，小写前缀）与非 APK 文件
-    不匹配该 glob，原样保留。
+  - --only <子串>：只处理文件名包含该子串的游戏 APK；未传时处理全部。此时生成前只
+    清理与选中目标对应的旧集成包（按 Inotia4_<name>_<version> 前缀匹配），未选中
+    变体的集成包保留。
+  - 生成前删除 output/ 下旧集成包，再按当前源游戏 APK 重新生成，不做按版本比对的
+    过期判定；未传 --only 时删除全部集成包（Inotia4_*_<lspatch|npatch>.apk）；
+    模块包（inotia4_qol_lsposed_*，小写前缀）与非 APK 文件不匹配该 glob，原样保留。
 
 默认值：
   LSPatch JAR：tools/lspatch/lspatch-v1.2-492-release.jar
@@ -29,6 +32,7 @@ usage() {
 选项：
   --all               输出全部处理明细与集成工具日志
   --lspatch-jar PATH  使用指定版本的 LSPatch JAR
+  --only SUBSTR       只处理 apk/game-apk/ 下文件名包含 SUBSTR 的游戏 APK；默认处理全部
   --name NAME         设置 LSPatch 输出应用名称；未指定时按目标 APK 变体自动命名
   --debuggable        将输出 APK 标记为 debuggable
   --sigbypasslv N     设置 signature bypass level（0/1/2/3，默认 2）
@@ -43,6 +47,7 @@ lspatch_jar=${LSPATCH_JAR:-"$repo_root/tools/lspatch/lspatch-v1.2-492-release.ja
 debuggable=false
 sigbypasslv=2
 name_override=
+only=
 all_output=false
 positional=()
 
@@ -70,6 +75,12 @@ while [[ $# -gt 0 ]]; do
         --sigbypasslv)
             [[ $# -ge 2 ]] || usage
             sigbypasslv=$2
+            shift 2
+            ;;
+        --only)
+            [[ $# -ge 2 ]] || usage
+            [[ -n "$2" ]] || { printf '%s\n' '--only 不能为空。' >&2; exit 2; }
+            only=$2
             shift 2
             ;;
         -h|--help)
@@ -200,6 +211,19 @@ if [[ ${#game_apks[@]} -eq 0 ]]; then
     exit 1
 fi
 
+# --only <子串>：只处理文件名包含该子串的游戏 APK；未指定时处理全部。
+if [[ -n "$only" ]]; then
+    selected_apks=()
+    for apk in "${game_apks[@]}"; do
+        [[ "$(basename "$apk")" == *"$only"* ]] && selected_apks+=("$apk")
+    done
+    if [[ ${#selected_apks[@]} -eq 0 ]]; then
+        printf 'apk/game-apk/ 下没有文件名包含 %s 的 .apk\n' "$only" >&2
+        exit 1
+    fi
+    game_apks=("${selected_apks[@]}")
+fi
+
 if ! mkdir -p "$repo_root/output"; then
     printf '无法创建输出目录：%s\n' "$repo_root/output" >&2
     exit 1
@@ -207,7 +231,8 @@ fi
 
 # 发布文件名：原始 APK 固定命名 艾诺迪亚4_<name>_<version>.apk，集成 APK 固定命名为
 #   Inotia4_<name>_<version>_<debug|release>_<lspatch|npatch>.apk（后两段由调用方拼装）。
-#   <name> 按变体映射（先判 C18L 再判 C18，避免子串误匹配）：
+#   <name> 按变体映射（先判 C18Q、C18L，再判 C18，避免子串误匹配）：
+#     艾诺迪亚4_C18Q_v1,3.apk     -> Inotia4_C18Q_v1.3
 #     艾诺迪亚4_C18L_v507.apk     -> Inotia4_C18L_v507
 #     艾诺迪亚4_C18_v0.2.apk      -> Inotia4_C18_v0.2
 #     艾诺迪亚4_monster_v29.apk   -> Inotia4_Monster_v29
@@ -215,10 +240,12 @@ fi
 #     艾诺迪亚4_盗版大修_v0810.apk -> Inotia4_Overhaul_v0810
 #     艾诺迪亚4_幻想_v1.2.apk      -> Inotia4_Fantasy_v1.2
 #     艾诺迪亚4_狂暴_v1.4.4.apk    -> Inotia4_Rampage_v1.4.4
-#   <version> 取尾部 v 开头的版本号原样透传；变体未登记或无版本号则失败。
+#   <version> 取尾部 v 开头的版本号透传，文件名中的逗号规范成点（v1,3 -> v1.3）；
+#   变体未登记或无版本号则失败。
 release_stem() {
-    local stem=$1 name=
+    local stem=$1 name= version=
     case "$stem" in
+        *C18Q*|*c18q*) name=C18Q ;;
         *C18L*) name=C18L ;;
         *C18*) name=C18 ;;
         *幻想*) name=Fantasy ;;
@@ -230,23 +257,37 @@ release_stem() {
             return 1
             ;;
     esac
-    if [[ ! "$stem" =~ (v[0-9][0-9A-Za-z._-]*)$ ]]; then
+    if [[ ! "$stem" =~ (v[0-9][0-9A-Za-z.,_-]*)$ ]]; then
         printf '无法从文件名提取版本号：%s\n' "$stem" >&2
         return 1
     fi
-    printf 'Inotia4_%s_%s' "$name" "${BASH_REMATCH[1]}"
+    version=${BASH_REMATCH[1]//,/.}
+    printf 'Inotia4_%s_%s' "$name" "$version"
 }
 
 printf '模块 APK：%s\n' "$(basename $module_apk)"
 printf '模块通道：%s\n' "$module_channel"
 [[ -n "$module_version" ]] && printf '模块版本：%s\n' "$module_version"
+[[ -n "$only" ]] && printf '筛选：--only %s\n' "$only"
 printf '集成工具：%s\n' "$patcher"
 printf 'LSPatch JAR：%s\n' "$(basename $lspatch_jar)"
 printf '游戏 APK 数量：%d\n' "${#game_apks[@]}"
 
-# 生成前删除 output/ 下全部集成包，再按当前源游戏 APK 重新生成；
+# 生成前删除 output/ 下旧集成包，再按当前源游戏 APK 重新生成；不做按版本比对的
+# 过期判定。默认清理当前集成工具的全部集成包；--only 模式按选中目标的 release_stem
+# 前缀匹配，只清理与选中目标对应的旧集成包，未选中变体的集成包保留。
 shopt -s nullglob
-old_outputs=("$repo_root/output/Inotia4_"*"_${patcher}.apk")
+if [[ -n "$only" ]]; then
+    old_outputs=()
+    for target_apk in "${game_apks[@]}"; do
+        target_name=$(basename "$target_apk")
+        if output_stem=$(release_stem "${target_name%.apk}"); then
+            old_outputs+=("$repo_root/output/${output_stem}_"*"_${patcher}.apk")
+        fi
+    done
+else
+    old_outputs=("$repo_root/output/Inotia4_"*"_${patcher}.apk")
+fi
 shopt -u nullglob
 cleaned=0
 if (( ${#old_outputs[@]} > 0 )) ; then

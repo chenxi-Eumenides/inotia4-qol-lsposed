@@ -61,6 +61,15 @@ const qol::contracts::OwnershipOps& ownership_ops();
 bool enabled();
 bool set_enabled(bool enabled);
 
+// 新左侧覆盖视图的当前动作。结果层只把它当作“本次放料/合成走哪条语义”的输入，
+// 不再依赖注入的 mixType 96/97；停止覆盖时写 kNone，旧面板残留操作 fail-closed。
+enum class UiMode : uint8_t { kNone = 0, kCraft = 1, kUpgrade = 2 };
+void set_ui_mode(UiMode mode);
+UiMode ui_mode();
+// 升阶借用的原生布局 type：type 3（C18Q 菜单第 4 项「混沌合成」）提供目标格+材料格+
+// 两个底部按钮，正是升阶页需要的形态；type 2 是「装备继承」，布局不匹配。
+int32_t upgrade_ui_type();
+
 // 作废在途的三格合成待确认（弹窗取消 / 弹窗创建失败 / 需要放弃确认时）。
 // 仅插件内部使用：不写物品、不随机、不扣料、不保存，也不清空已填格。
 void cancel_pending_confirmation();

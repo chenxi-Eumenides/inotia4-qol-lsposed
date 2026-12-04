@@ -288,3 +288,10 @@ ENCRYPT_Process2(就地加密) → FILE_Open → FILE_Write → FILE_Close
 - **反复重载会累积并最终失败**：同一进程内于主菜单反复刷新槽区（`SAVE_DestroySaveSlot` + `SAVE_CreateSaveSlot`）实测约 20 余轮后三槽全部加载失败（`hero_level=0`，进档预检 `corrupt/character/7`，`/api/health` 仍 `ok`），进程重启即恢复；游戏自身每次打开存档面板都先做 `GAME_Initialize`，故不累积。⇒ 槽区重载不得在主菜单停留期内反复发生。
 - `SAVE_DestroySaveSlot` / `SAVESLOT_Unload` 在原版、9 个盗版大修版本、7 个 monster 版本中均导出且 VMA 相同（0x128a08 / 0x128974），模块按符号名解析即可跨变体使用。
 - 模块侧对策：`game/access/game_access.h` 的 `save_slots_reload()`（先释放再重载）/ `save_slots_refresh_if_stale()`（同一次主菜单停留内只重载一次，文件改动或离开主菜单后重新置脏）/ `save_slots_mark_stale()`（导入、删档、新建档等改动槽文件后置脏）。
+
+## 17. c18q 读档串行确认点（arm64 反汇编）
+
+- `GAME_StartResumeGame` 开始加载时即执行 `STATE_Set(5)`；state 5 只表示加载过程开始，不能当作 world-ready 确认。
+- `SAVE_Load` 调用 `SAVE_LoadFile`、`SAVE_LoadCharacterAll` 与 `MAP_Load`；成功返回 1，失败路径尾跳 `0x751a00`。
+- `GAMESTATE_ProcessMapChange+0x198` 调用 `GAMESTATE_SetState(0)`。
+- 模块同帧确认使用 `SAVE_LoadFile`/`SAVE_LoadCharacterAll` 的结果与 `ProcessMapChange` 的 `SetState(0)` 调用点，不使用 state 5。

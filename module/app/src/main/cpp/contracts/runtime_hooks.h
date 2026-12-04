@@ -15,7 +15,9 @@ namespace qol::contracts {
 
 // minor=1：帧任务字段由 legacy frame_task 直通改为 infra::scheduler 直通（同位同签名）。
 // minor=3：移除 save-enter pending/ready 两个过渡字段（由事件状态取代）。
-constexpr QolVersion kQolRuntimeHooksVersion{1, 3};
+// minor=4：同帧读档确认（save-serial-confirm）尾部追加 save_pending_info /
+// save_try_confirm_on_play_entry / gamestate_set_state_0 三个 thunk。
+constexpr QolVersion kQolRuntimeHooksVersion{1, 4};
 
 // 帧点位（与 infra scheduler 帧点位同值；W31 核验）：0=渲染前、1=逻辑前。
 constexpr int32_t kQolRuntimeFramePointRenderPre = 0;
@@ -69,7 +71,30 @@ typedef struct QolRuntimeHooksApi {
     void (*save_load_bypass_end)(uint64_t invocation);
     // 已存在未就绪读档转换（API/按钮 wrapper 已 begin）时返回 true，入口 hook 直接透传。
     bool (*save_has_unready_load_transition)(int32_t* out_target);
+
+    // ---- 同帧读档确认（save-serial-confirm，P3c 尾部追加）----
+    // 读档确认不再走 RenderPre observe：SAVE_Load 正常返回 1 时 core.save 记录「成功候选」，
+    // GAMESTATE_ProcessMapChange 的 SetState(0) 调用点（+0x198）前经 save_try_confirm_on_play_entry
+    // 同步确认；外层 ProcessMapChange wrapper 返回时仍未确认则同帧 cancel。
+
+    // 只读查询 core 未决转换（core pending 的唯一真相，不依赖会被清空的 game 层镜像）。
+    // 存在返回 true；out_kind 为 QolSaveTransitionKind 值域（0=kResume 1=kBeginNew）。
+    bool (*save_pending_info)(uint64_t* out_token, int32_t* out_slot, uint32_t* out_kind);
+
+    // SetState(0) 前的同步确认门：pending kResume + token/slot 匹配 + SAVE_Load 成功候选
+    // 三重门控后才执行 save_transition_confirm。返回 kQolPlayConfirm*；kFailed 时外层
+    // ProcessMapChange wrapper 会在本次返回时同帧 cancel（session 保持非 ready、保存被拒）。
+    uint32_t (*save_try_confirm_on_play_entry)();
+
+    // ProcessMapChange+0x198 被 call patch 改指 wrapper 后，原版 `GAMESTATE_SetState(0)`
+    // 调用的复刻点（game 域写原语；wrapper 在确认门之后调用）。
+    void (*gamestate_set_state_0)();
 } QolRuntimeHooksApi;
+
+// save_try_confirm_on_play_entry 的返回值域（与 core.save 门裁决同值）。
+inline constexpr uint32_t kQolPlayConfirmIdle = 0;     // 无可确认转换（普通切图/新档 selection）
+inline constexpr uint32_t kQolPlayConfirmDone = 1;     // 已同步确认（save_transition_confirm 成功）
+inline constexpr uint32_t kQolPlayConfirmFailed = 2;   // 待确认但门拒绝（无候选/对象未就绪/确认失败）
 
 static_assert(sizeof(QolVersion) == 4, "QolVersion ABI changed");
 static_assert(std::is_standard_layout<QolRuntimeHooksApi>::value,

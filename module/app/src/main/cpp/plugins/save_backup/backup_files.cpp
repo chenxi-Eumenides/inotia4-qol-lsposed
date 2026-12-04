@@ -219,6 +219,90 @@ bool collect_c18_native_bag(int slot, SlotSnapshot& out, std::string& err) {
     return true;
 }
 
+// C18Q 单文件探测：absent（ENOENT，调用方跳过）、error（err 已置）、read（已读出字节）。
+enum class C18QProbe : uint8_t { kAbsent = 0, kError = 1, kRead = 2 };
+
+// lstat 探测 + 普通/大小预检 + 读文件。所有伴生文件按原始字节备份，不做格式解析。
+C18QProbe read_c18q_companion(const std::string& path, std::vector<uint8_t>& out,
+                              std::string& err) {
+    struct stat info{};
+    if (::lstat(path.c_str(), &info) != 0) {
+        if (errno == ENOENT) return C18QProbe::kAbsent;
+        err = "C18Q companion read failed";
+        return C18QProbe::kError;
+    }
+    if (!S_ISREG(info.st_mode)) {
+        err = "C18Q companion read failed";
+        return C18QProbe::kError;
+    }
+    if (static_cast<uint64_t>(info.st_size) > ::save_backup::kMaxC18QFileBytes) {
+        err = "C18Q companion file too large";
+        return C18QProbe::kError;
+    }
+    if (!g_source.read_file_bytes(path, out)) {
+        err = "C18Q companion read failed";
+        return C18QProbe::kError;
+    }
+    if (out.size() > ::save_backup::kMaxC18QFileBytes) {
+        err = "C18Q companion file too large";
+        return C18QProbe::kError;
+    }
+    return C18QProbe::kRead;
+}
+
+// 是否管理 C18Q 只看 game_identity（series_name=="c18q"），不调用任何游戏函数；
+// 目录不可得视为该类别 absent，不失败。
+bool collect_c18q(int slot, SlotSnapshot& out, std::string& err) {
+    out.c18q.managed = true;
+    std::string save_dir;
+    const bool have_save_dir =
+        g_source.locate_save_directory != nullptr && g_source.locate_save_directory(save_dir);
+    std::string data_dir;
+    const bool have_data_dir =
+        g_source.get_data_directory != nullptr && g_source.get_data_directory(data_dir) &&
+        !data_dir.empty();
+    if (have_save_dir) {
+        const std::string i4sum_path = save_dir + "/save" + std::to_string(slot) + ".dat.i4sum";
+        std::vector<uint8_t> bytes;
+        const C18QProbe probe = read_c18q_companion(i4sum_path, bytes, err);
+        if (probe == C18QProbe::kError) return false;
+        if (probe == C18QProbe::kRead) {
+            out.c18q.has_i4sum = true;
+            out.c18q.i4sum = std::move(bytes);
+        }
+    }
+    if (have_data_dir) {
+        const std::string gems_path = data_dir + "/i4_gems_" + std::to_string(slot) + ".dat";
+        std::vector<uint8_t> bytes;
+        const C18QProbe probe = read_c18q_companion(gems_path, bytes, err);
+        if (probe == C18QProbe::kError) return false;
+        if (probe == C18QProbe::kRead) {
+            out.c18q.has_gems = true;
+            out.c18q.gems = std::move(bytes);
+        }
+        const std::vector<std::string> prefix_files = list_c18q_prefix_files(data_dir, slot);
+        if (prefix_files.size() > ::save_backup::kMaxC18QPrefixFiles) {
+            SAVE_BACKUP_LOG_WARN("save backup export slot=%d: too many c18q prefix files (%zu)",
+                    slot, prefix_files.size());
+            err = "too many C18Q prefix files";
+            return false;
+        }
+        for (const std::string& path : prefix_files) {
+            std::vector<uint8_t> bytes;
+            const C18QProbe probe = read_c18q_companion(path, bytes, err);
+            if (probe == C18QProbe::kError) return false;
+            if (probe == C18QProbe::kAbsent) continue;  // 列表与读取之间被删除：按 absent 处理
+            ::save_backup::C18QCompanionFile file;
+            file.name = path.substr(path.find_last_of('/') + 1);
+            file.data = std::move(bytes);
+            out.c18q.prefix.push_back(std::move(file));
+        }
+    }
+    SAVE_BACKUP_LOG_DEBUG("save backup export slot=%d: c18q collected i4sum=%d gems=%d prefix=%zu",
+           slot, out.c18q.has_i4sum ? 1 : 0, out.c18q.has_gems ? 1 : 0, out.c18q.prefix.size());
+    return true;
+}
+
 }  // namespace
 
 const BackupFileClass* backup_file_classes(size_t* count) {
@@ -268,6 +352,50 @@ std::vector<std::string> list_c18_native_bag_files(const std::string& data_dir, 
     return paths;
 }
 
+std::vector<std::string> list_c18q_prefix_files(const std::string& data_dir, int slot) {
+    std::vector<std::string> paths;
+    if (slot < 0 || slot > 2) return paths;
+    // `prefix{slot}.` 含结尾点：prefix10.* 不会命中 slot1。
+    const std::string prefix = "prefix" + std::to_string(slot) + ".";
+    DIR* dir = ::opendir(data_dir.c_str());
+    if (dir == nullptr) return paths;
+    while (dirent* ent = ::readdir(dir)) {
+        const std::string name = ent->d_name;
+        if (name.compare(0, prefix.size(), prefix) != 0) continue;
+        if (!::save_backup::valid_c18q_prefix_name(name)) continue;
+        const std::string full = data_dir + "/" + name;
+        struct stat info{};
+        if (::lstat(full.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) continue;
+        paths.push_back(full);
+    }
+    ::closedir(dir);
+    std::sort(paths.begin(), paths.end());
+    return paths;
+}
+
+std::vector<std::string> list_c18q_delete_files(const std::string& save_dir,
+                                                const std::string& data_dir, int slot) {
+    std::vector<std::string> paths;
+    if (slot < 0 || slot > 2) return paths;
+    if (!save_dir.empty()) {
+        const std::string i4sum = save_dir + "/save" + std::to_string(slot) + ".dat.i4sum";
+        struct stat info{};
+        if (::lstat(i4sum.c_str(), &info) == 0 && S_ISREG(info.st_mode)) {
+            paths.push_back(i4sum);
+        }
+    }
+    if (!data_dir.empty()) {
+        const std::string gems = data_dir + "/i4_gems_" + std::to_string(slot) + ".dat";
+        struct stat info{};
+        if (::lstat(gems.c_str(), &info) == 0 && S_ISREG(info.st_mode)) {
+            paths.push_back(gems);
+        }
+        const std::vector<std::string> prefix_files = list_c18q_prefix_files(data_dir, slot);
+        paths.insert(paths.end(), prefix_files.begin(), prefix_files.end());
+    }
+    return paths;
+}
+
 void backup_files_bind_source(const BackupFilesSource& source) { g_source = source; }
 
 bool collect_slot_snapshot(int slot, SlotSnapshot& out, std::string& err) {
@@ -284,7 +412,12 @@ bool collect_slot_snapshot(int slot, SlotSnapshot& out, std::string& err) {
     if (!g_source.read_original_dat(slot, out.dat, err)) return false;
     if (!g_source.read_module_sidecar(slot, out.module, err)) return false;
     if (!collect_warehouse(slot, out, err)) return false;
-    return collect_c18_native_bag(slot, out, err);
+    if (!collect_c18_native_bag(slot, out, err)) return false;
+    // C18Q 伴生文件只在游戏为 c18q 变体时收集；is_c18q 不可用视为不管理。
+    if (g_source.is_c18q != nullptr && g_source.is_c18q()) {
+        if (!collect_c18q(slot, out, err)) return false;
+    }
+    return true;
 }
 
 }  // namespace qol::features::save_backup

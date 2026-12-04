@@ -3,6 +3,7 @@
 // 观测槽校验、token id 显式复用（禁止槽相同复用）、同槽重入新 epoch、取消不恢复 dat、
 // journal 严格分派（stage0 恒阻断 / stage1 经协调器 verdict）、prepare_stop。
 #include "contracts/slot_data.h"
+#include "contracts/runtime_hooks.h"
 #include "host/owner_identity.h"
 #include "infra/slot_operation_gate.h"
 #include "plugins/core.save/save_journal.h"
@@ -436,6 +437,192 @@ int main() {
     CHECK(succeeded(save_transition_cancel(normal_timeout_token)));
     CHECK(succeeded(qol::infra::slot_operation::acquire(stranger, 1u << 2, &probe)));
     CHECK(succeeded(qol::infra::slot_operation::release(stranger, &probe)));
+
+    // ---- 同帧读档确认（save-serial-confirm）：候选 / 确认门 / attempt 同帧收敛 ----
+    {
+        g_journal_bytes.clear();  // 清除 journal 分派节的残留字节，确认序不被旧 journal 阻断。
+        const uint32_t kIdle = qol::contracts::kQolPlayConfirmIdle;
+        const uint32_t kDone = qol::contracts::kQolPlayConfirmDone;
+        const uint32_t kFailed = qol::contracts::kQolPlayConfirmFailed;
+        uint64_t ptoken = 7;
+        int32_t pslot = -1;
+        uint32_t pkind = 99;
+        uint64_t ctoken = 7;
+        int32_t cslot = -1;
+        uint64_t cframe = 9;
+        // 无 pending：候选拒绝、pending 查询 false、门 Idle、attempt 快照 0、收敛无取消。
+        CHECK(!save_transition_note_load_success(12345, 1, 100));
+        CHECK(!save_transition_pending_info(&ptoken, &pslot, &pkind));
+        CHECK(ptoken == 0 && pslot == -1 && pkind == 0);
+        CHECK(save_transition_try_confirm_on_play() == kIdle);
+        CHECK(save_transition_map_change_entry() == 0);
+        CHECK(save_transition_fail_load_attempt() == -1);
+
+        // pending kResume：候选记录门控（错 token / 错槽一律拒绝且清旧候选）。
+        uint64_t resume = 0;
+        CHECK(succeeded(save_transition_begin(static_cast<uint32_t>(TransitionKind::kResume), 1,
+                                              &resume)));
+        CHECK(save_transition_pending_info(&ptoken, &pslot, &pkind));
+        CHECK(ptoken == resume && pslot == 1 &&
+              pkind == static_cast<uint32_t>(TransitionKind::kResume));
+        CHECK(!save_transition_note_load_success(resume + 1, 1, 100));
+        CHECK(!save_transition_load_candidate(&ctoken, &cslot, &cframe));
+        CHECK(ctoken == 0 && cslot == -1 && cframe == 0);
+        CHECK(!save_transition_note_load_success(resume, 0, 100));
+        CHECK(!save_transition_load_candidate(&ctoken, &cslot, &cframe));
+        CHECK(save_transition_note_load_success(resume, 1, 100));
+        CHECK(save_transition_load_candidate(&ctoken, &cslot, &cframe));
+        CHECK(ctoken == resume && cslot == 1 && cframe == 100);
+
+        // 外层 wrapper entry 快照 attempt；未过门的返回不做同帧 cancel。
+        CHECK(save_transition_map_change_entry() == resume);
+        CHECK(save_transition_fail_load_attempt() == -1);
+        CHECK(succeeded(save_transition_query(resume, &transition_result)));
+        CHECK(transition_result.state == TransitionResultState::kInProgress);
+
+        // 门：候选 + token/slot 匹配 → 同步 confirm（pending 消费、候选清空、无取消）。
+        CHECK(save_transition_try_confirm_on_play() == kDone);
+        CHECK(succeeded(save_transition_query(resume, &transition_result)));
+        CHECK(transition_result.state == TransitionResultState::kReady);
+        CHECK(!save_transition_load_candidate(&ctoken, &cslot, &cframe));
+        CHECK(save_transition_fail_load_attempt() == -1);
+
+        // 无候选（SAVE_Load 失败/尾跳未回）→ 门 Failed；外层 wrapper 返回同帧 cancel。
+        uint64_t failed = 0;
+        CHECK(succeeded(save_transition_begin(static_cast<uint32_t>(TransitionKind::kResume), 2,
+                                              &failed)));
+        CHECK(save_transition_map_change_entry() == failed);
+        CHECK(save_transition_try_confirm_on_play() == kFailed);
+        CHECK(save_transition_fail_load_attempt() == 2);
+        CHECK(succeeded(save_transition_query(failed, &transition_result)));
+        CHECK(transition_result.state == TransitionResultState::kCancelled);
+        CHECK(!save_transition_load_candidate(&ctoken, &cslot, &cframe));
+
+        // 门未过（patch 缺失/切图中间态）：entry 快照后直接返回不 cancel（看门狗收敛）。
+        uint64_t unconfirmed = 0;
+        CHECK(succeeded(save_transition_begin(static_cast<uint32_t>(TransitionKind::kResume), 0,
+                                              &unconfirmed)));
+        CHECK(save_transition_map_change_entry() == unconfirmed);
+        CHECK(save_transition_fail_load_attempt() == -1);
+        CHECK(succeeded(save_transition_query(unconfirmed, &transition_result)));
+        CHECK(transition_result.state == TransitionResultState::kInProgress);
+        CHECK(succeeded(save_transition_cancel(unconfirmed)));
+
+        // 新档 selection pending：门 Idle（三重门控含 kind）、候选拒绝、attempt 不快照。
+        uint64_t selection = 0;
+        CHECK(succeeded(save_transition_begin(static_cast<uint32_t>(TransitionKind::kBeginNew), 1,
+                                              &selection)));
+        CHECK(save_transition_map_change_entry() == 0);
+        CHECK(!save_transition_note_load_success(selection, 1, 200));
+        CHECK(save_transition_try_confirm_on_play() == kIdle);
+        CHECK(save_transition_fail_load_attempt() == -1);
+        CHECK(succeeded(save_transition_query(selection, &transition_result)));
+        CHECK(transition_result.state == TransitionResultState::kInProgress);
+        CHECK(succeeded(save_transition_cancel(selection)));
+    }
+
+    // ---- SAVE_LoadFile 两相标记与同帧失败收敛（候选不再依赖 SAVE_Load 入口 hook）----
+    {
+        const uint32_t kDone = qol::contracts::kQolPlayConfirmDone;
+        const uint32_t kFailed = qol::contracts::kQolPlayConfirmFailed;
+        uint64_t ctoken = 0;
+        int32_t cslot = -1;
+        uint64_t cframe = 0;
+        // 无 pending：attempt 拒绝、result/failed 标记 no-op、settle 无取消。
+        CHECK(!save_transition_note_load_file_begin(999, 1, 10));
+        save_transition_note_load_file_result(false);
+        save_transition_note_load_attempt_failed();
+        CHECK(save_transition_fail_load_attempt() == -1);
+
+        // 异槽：attempt 不记录。
+        uint64_t wrong_slot = 0;
+        CHECK(succeeded(save_transition_begin(static_cast<uint32_t>(TransitionKind::kResume), 1,
+                                              &wrong_slot)));
+        CHECK(!save_transition_note_load_file_begin(wrong_slot, 0, 10));
+        save_transition_note_load_file_result(false);
+        CHECK(save_transition_map_change_entry() == wrong_slot);
+        CHECK(save_transition_fail_load_attempt() == -1);  // 未记录：不 cancel。
+        CHECK(succeeded(save_transition_query(wrong_slot, &transition_result)));
+        CHECK(transition_result.state == TransitionResultState::kInProgress);
+        CHECK(succeeded(save_transition_cancel(wrong_slot)));
+
+        // SAVE_LoadFile 返回 0（普通返回，已知失败）→ 紧随 settle 同帧 cancel，无门参与。
+        uint64_t file_failed = 0;
+        CHECK(succeeded(save_transition_begin(static_cast<uint32_t>(TransitionKind::kResume), 1,
+                                              &file_failed)));
+        CHECK(save_transition_note_load_file_begin(file_failed, 1, 10));
+        save_transition_note_load_file_result(false);
+        CHECK(save_transition_map_change_entry() == file_failed);
+        CHECK(save_transition_fail_load_attempt() == 1);
+        CHECK(succeeded(save_transition_query(file_failed, &transition_result)));
+        CHECK(transition_result.state == TransitionResultState::kCancelled);
+
+        // SAVE_Load 返回非 1（文件成功但挂接/地图阶段失败）→ 同帧收敛。
+        uint64_t load_failed = 0;
+        CHECK(succeeded(save_transition_begin(static_cast<uint32_t>(TransitionKind::kResume), 1,
+                                              &load_failed)));
+        CHECK(save_transition_note_load_file_begin(load_failed, 1, 11));
+        save_transition_note_load_file_result(true);
+        save_transition_note_load_attempt_failed();
+        CHECK(save_transition_map_change_entry() == load_failed);
+        CHECK(save_transition_fail_load_attempt() == 1);
+        CHECK(succeeded(save_transition_query(load_failed, &transition_result)));
+        CHECK(transition_result.state == TransitionResultState::kCancelled);
+
+        // 新链：LoadFile 成功 → CharacterAll 入口建立候选 → 门同步 confirm。
+        uint64_t full = 0;
+        CHECK(succeeded(save_transition_begin(static_cast<uint32_t>(TransitionKind::kResume), 1,
+                                              &full)));
+        CHECK(save_transition_note_load_file_begin(full, 1, 12));
+        save_transition_note_load_file_result(true);
+        CHECK(save_transition_note_load_characters_begin(12));
+        CHECK(save_transition_load_candidate(&ctoken, &cslot, &cframe));
+        CHECK(ctoken == full && cslot == 1 && cframe == 12);
+        CHECK(save_transition_map_change_entry() == full);
+        CHECK(save_transition_try_confirm_on_play() == kDone);
+        CHECK(succeeded(save_transition_query(full, &transition_result)));
+        CHECK(transition_result.state == TransitionResultState::kReady);
+        CHECK(!save_transition_load_candidate(&ctoken, &cslot, &cframe));
+
+        // LoadFile 成功但 CharacterAll 未调用 → 候选缺失 → 门 Failed → settle 同帧 cancel。
+        uint64_t no_characters = 0;
+        CHECK(succeeded(save_transition_begin(static_cast<uint32_t>(TransitionKind::kResume), 1,
+                                              &no_characters)));
+        CHECK(save_transition_note_load_file_begin(no_characters, 1, 13));
+        save_transition_note_load_file_result(true);  // CharacterAll 未被调用：候选不建立。
+        CHECK(save_transition_map_change_entry() == no_characters);
+        CHECK(save_transition_try_confirm_on_play() == kFailed);
+        CHECK(save_transition_fail_load_attempt() == 1);
+        CHECK(succeeded(save_transition_query(no_characters, &transition_result)));
+        CHECK(transition_result.state == TransitionResultState::kCancelled);
+
+        // begin 重入清空 attempt 标记：上次 load_failed 不泄漏到下一次加载。
+        uint64_t retry = 0;
+        CHECK(succeeded(save_transition_begin(static_cast<uint32_t>(TransitionKind::kResume), 1,
+                                              &retry)));
+        CHECK(save_transition_note_load_file_begin(retry, 1, 14));
+        save_transition_note_load_file_result(false);
+        CHECK(succeeded(save_transition_cancel(retry)));  // 清 attempt 标记。
+        uint64_t fresh_attempt = 0;
+        CHECK(succeeded(save_transition_begin(static_cast<uint32_t>(TransitionKind::kResume), 1,
+                                              &fresh_attempt)));
+        CHECK(save_transition_map_change_entry() == fresh_attempt);
+        CHECK(save_transition_fail_load_attempt() == -1);  // load_failed 已随 cancel/begin 清空。
+        CHECK(succeeded(save_transition_query(fresh_attempt, &transition_result)));
+        CHECK(transition_result.state == TransitionResultState::kInProgress);
+        CHECK(succeeded(save_transition_cancel(fresh_attempt)));
+
+        // 新档 selection pending：file attempt 不记录、characters 候选拒绝、settle 无取消。
+        uint64_t selection2 = 0;
+        CHECK(succeeded(save_transition_begin(static_cast<uint32_t>(TransitionKind::kBeginNew), 1,
+                                              &selection2)));
+        CHECK(!save_transition_note_load_file_begin(selection2, 1, 15));
+        save_transition_note_load_file_result(true);
+        CHECK(!save_transition_note_load_characters_begin(15));
+        CHECK(save_transition_map_change_entry() == 0);
+        CHECK(save_transition_fail_load_attempt() == -1);
+        CHECK(succeeded(save_transition_cancel(selection2)));
+    }
     save_transition_reset_for_test();
     slot_data_set_available(false);
     save_transition_shutdown();

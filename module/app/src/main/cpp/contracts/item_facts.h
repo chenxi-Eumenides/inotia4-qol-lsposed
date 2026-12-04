@@ -11,7 +11,7 @@
 namespace qol::contracts {
 
 constexpr const char* kItemFactsCapabilityId = "item.facts";
-constexpr QolVersion kItemFactsVersion{4, 0};
+constexpr QolVersion kItemFactsVersion{4, 1};
 constexpr uint16_t kItemFactsVersionMajor = kItemFactsVersion.major;
 constexpr uint16_t kItemFactsVersionMinor = kItemFactsVersion.minor;
 
@@ -27,6 +27,9 @@ using ItemFactsCountEncodingFn = QolResult (*)(QolItemHandle item,
                                                 QolItemCountEncoding* out_encoding);
 using ItemFactsQuoteFn = QolResult (*)(QolItemHandle item, uint32_t sale_path,
                                        struct QolSaleQuote* out);
+// 按 ITEMDATABASE 下标读取静态名称（启动期下发的 kItemName 表），写 NUL 结尾 UTF-8。
+using ItemFactsDisplayNameFn = QolResult (*)(int32_t item_id, char* out, uint32_t capacity,
+                                             uint32_t* out_len);
 
 using ItemFactsItemRefAtFn = QolResult (*)(int32_t bag, int32_t slot,
                                            QolInventoryItemRef* out);
@@ -51,6 +54,7 @@ struct ItemFactsApi {
     ItemFactsCountLimitFn count_limit;
     ItemFactsCountEncodingFn count_encoding;
     ItemFactsQuoteFn quote;
+    ItemFactsDisplayNameFn display_name;
 };
 
 inline bool item_facts_api_size_valid(const ItemFactsApi* api) {

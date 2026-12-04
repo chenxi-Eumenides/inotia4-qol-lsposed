@@ -74,6 +74,9 @@ extern int g_host_ui_step_calls;
 extern int g_host_ui_cancel_calls;
 extern int g_host_ui_not_ready_reads;
 extern std::string g_host_ui_snapshot;
+MemoryTextGetTextEFn fn_memorytext_get_text_e = nullptr;
+CalCalculateFn fn_cal_calculate = nullptr;
+
 namespace qol::game {
 void test_desc_hook_set_target(void* button, void* data, void** execute_slot,
                                void* original_proc);
@@ -296,6 +299,7 @@ const char* game_series_name(GameSeries series) {
         case GameSeries::kOverhaul: return "overhaul";
         case GameSeries::kMonster: return "monster";
         case GameSeries::kC18: return "c18";
+        case GameSeries::kC18Q: return "c18q";
         case GameSeries::kFantasy: return "fantasy";
         case GameSeries::kRampage: return "rampage";
         case GameSeries::kUnknown: return "unknown";
@@ -438,6 +442,8 @@ void craft_reset_stuff_item_control() {}
 void craft_refresh_inven_items() {}
 int craft_select_first_empty_stuff_slot() { return 1; }
 void craft_set_ui_type(int64_t) {}
+bool craft_enter_type_view(int64_t) { return true; }
+bool craft_set_left_controls_visible(bool) { return true; }
 void craft_play_sound(int16_t) {}
 void craft_show_text(uint32_t) {}
 // 忠实 yesno 夹具：可注入创建失败；成功路径仍由 adapter 保证两个回调非空。

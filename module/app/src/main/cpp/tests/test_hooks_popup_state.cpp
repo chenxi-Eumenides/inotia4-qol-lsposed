@@ -44,6 +44,7 @@ namespace {
 using qol::hooks::PopupStateEntry;
 using qol::hooks::PopupStateHooks;
 using qol::hooks::popup_state_acquire;
+using qol::hooks::popup_state_entry_generation;
 using qol::hooks::popup_state_reset_for_test;
 using qol::hooks::popup_state_resolve;
 using qol::hooks::popup_state_resolve_symbol;
@@ -246,12 +247,64 @@ void test_restore_total_and_reacquire() {
     CHECK(std::memcmp(entry, snapshot, POPUP_ENTRY_SIZE) == 0);
     CHECK(out.slot == nullptr);
     CHECK(out.state_id == -1);
+    CHECK(out.generation == 0);
 
     // 释放后同一条目可被重新 acquire。
     PopupStateEntry re{};
     CHECK(popup_state_resolve(vma_of(&fake_enter), &re));
     CHECK(popup_state_acquire(&re, h));
     CHECK(entry_field_eq(entry, POPUP_ENTRY_ENTER, reinterpret_cast<uintptr_t>(&fake_enter)));
+}
+
+// 身份代：acquire 写入单调代（非 0），幂等重入保持同代，restore 后条目代与占用表
+// 查询同时失效；重新 acquire 得到新一代。restore 类操作凭代失配拒绝写回。
+void test_generation_identity_lifecycle() {
+    arm_fake_table();
+    put_entry(1, 3, &fake_enter);
+    PopupStateEntry first{};
+    CHECK(popup_state_resolve(vma_of(&fake_enter), &first));
+    CHECK(first.generation == 0);  // resolve 只定位，不写代
+    CHECK(popup_state_entry_generation(&first) == 0);
+
+    const PopupStateHooks h = hooks_of(&fake_enter);
+    CHECK(popup_state_acquire(&first, h));
+    CHECK(first.generation != 0);
+    CHECK(popup_state_entry_generation(&first) == first.generation);
+
+    // 幂等重入：回填同一代，不是新占用。
+    PopupStateEntry again{};
+    CHECK(popup_state_resolve(vma_of(&fake_enter), &again));
+    CHECK(popup_state_acquire(&again, h));
+    CHECK(again.generation == first.generation);
+
+    popup_state_restore(&first);
+    CHECK(first.generation == 0);
+    CHECK(popup_state_entry_generation(&first) == 0);
+
+    // 重新 acquire 得到新一代（≠ 旧代），旧持有方的代已失效。
+    PopupStateEntry next{};
+    CHECK(popup_state_resolve(vma_of(&fake_enter), &next));
+    CHECK(popup_state_acquire(&next, h));
+    CHECK(next.generation != 0 && next.generation != first.generation);
+    CHECK(popup_state_entry_generation(&next) == next.generation);
+    popup_state_restore(&next);
+
+    // 不同条目各自独立的代。
+    put_entry(2, 4, &fake_process);
+    PopupStateEntry other{};
+    CHECK(popup_state_resolve(vma_of(&fake_process), &other));
+    const PopupStateHooks h2 = hooks_of(&fake_process);
+    CHECK(popup_state_acquire(&other, h2));
+    CHECK(other.generation != next.generation);
+    popup_state_restore(&other);
+}
+
+void test_query_invalid_args() {
+    arm_fake_table();
+    CHECK(popup_state_entry_generation(nullptr) == 0);
+    PopupStateEntry empty{};
+    empty.slot = nullptr;
+    CHECK(popup_state_entry_generation(&empty) == 0);
 }
 
 void test_restore_noop_on_empty() {
@@ -302,6 +355,8 @@ int main() {
     test_same_owner_idempotent();
     test_acquire_null_args();
     test_restore_total_and_reacquire();
+    test_generation_identity_lifecycle();
+    test_query_invalid_args();
     test_restore_noop_on_empty();
     test_resolve_symbol();
     std::printf("hooks_popup_state: pass=%d fail=%d\n", g_pass, g_fail);

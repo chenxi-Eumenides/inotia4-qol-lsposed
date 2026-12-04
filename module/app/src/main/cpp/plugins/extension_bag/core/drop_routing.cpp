@@ -396,10 +396,11 @@ bool route_projected_session_drop_locked(::qol::extension_bag::ReentryLock& lock
     void* target_item = target_slot >= 0 && target_slot < runtime_state().objects.bag.capacities[target_bag]
         ? qol::extension_bag::ui_state().objects.module_objects[target_bag][target_slot] : nullptr;
     const bool source_is_apply_material = item_is_apply_material(material);
-    // S-03 apply 准入（R-50）：同袋 + 扩展 apply 材料源（宝石/卷轴/拆卸器）+ 目标为装备类 +
-    // IsApplyStuff 判真。目标类型用 item.facts.item_type 判定（不可用按非装备
-    // fail-closed），普通物品目标不得进入 apply；不设提前 return，统一落到
-    // 下方事务分支（交换/移动）并保证 session_finish_transaction 必然执行。
+    // S-03 apply 准入（R-50）：同袋 + 扩展 apply 材料源（宝石/卷轴/拆卸器/应用材料/
+    // 宝石强化卷轴）+ 原生 IsApplyStuff 判真。目标是否可作用（装备、散装宝石或
+    // 变体新组合）完全由原生 can_apply_stuff 判定，模块不负责目标类型效果判断；
+    // 不设提前 return，统一落到下方事务分支（交换/移动）并保证
+    // session_finish_transaction 必然执行。
     int32_t apply_stuff_value = 0;
     const bool apply_stuff_allowed =
         runtime_state().host.game != nullptr && runtime_state().host.character_extras->read.can_apply_stuff != nullptr &&
@@ -408,7 +409,7 @@ bool route_projected_session_drop_locked(::qol::extension_bag::ReentryLock& lock
             target_item, material, &apply_stuff_value)) && apply_stuff_value != 0;
     const bool apply_candidate = extension_bag_is_apply_candidate(
         source_bag == target_bag && target_slot >= 0, source_is_apply_material,
-        target_item != nullptr && item_type_is(target_item, qol::contracts::QolItemType::kEquipment), apply_stuff_allowed);
+        apply_stuff_allowed);
     if (apply_candidate) {
         qol::contracts::QolItemHandle material_handle{};
         qol::contracts::QolItemHandle target_handle{};

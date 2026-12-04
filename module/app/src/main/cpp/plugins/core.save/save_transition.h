@@ -6,8 +6,10 @@
 
 namespace qol::features::core_save {
 
-// ---- 选角/进档转换状态机（读档/新档发起经宿主 save_route 转接 native_call；
-// RenderPre 帧驱动确认序）----
+// ---- 选角/进档转换状态机（读档/新档发起经宿主 save_route 转接 native_call）----
+// 读档（kResume）确认走同帧串行门：SAVE_Load 返回 1 记录成功候选，ProcessMapChange 的
+// SetState(0) 调用点前同步 confirm，外层 wrapper 返回仍未确认则同帧 cancel；RenderPre
+// 观测只保留 catch-up 补加载、新档 selection 确认与漏钩诊断，超时仅作长 deadline 看门狗。
 enum class TransitionKind : uint32_t { kResume = 0, kBeginNew = 1 };
 enum class TransitionPhase : uint32_t {
     kDetached = 0,       // 旧 session 准入已撤销，等待选角。
@@ -61,6 +63,45 @@ void publish_save_ready(bool ready, int32_t slot);
 // 确认序观测面（RenderPre 帧驱动）：存在等待确认的转换时返回其 token 与 target 槽。
 // phase 已进入确认中/终态时返回 false（不重复确认）。
 bool save_transition_pending_observation(uint64_t* out_token, int32_t* out_target);
+// 只读 pending 查询（同帧串行确认与 bypass scope 的输入；kResume/kBeginNew 均可查）。
+// phase 已进入确认中/终态时返回 false。out_kind 为 TransitionKind 值域。
+bool save_transition_pending_info(uint64_t* out_token, int32_t* out_slot, uint32_t* out_kind);
+// ---- 同帧读档确认（save-serial-confirm；调用方限游戏主线程 hook wrapper）----
+// 加载尝试标记（SAVE_LoadFile hook，phase 1）：pending kResume 且 token/slot 匹配时
+// 记录 attempt 并清 file_loaded/load_failed；无 pending/异槽/新档不记录。
+// SAVE_LoadFile 失败是普通返回（w0==0），不依赖 SAVE_Load 的失败尾跳。
+bool save_transition_note_load_file_begin(uint64_t token, int32_t slot, uint64_t frame);
+// SAVE_LoadFile 正常返回（w0==1 / w0==0）：仅当 attempt 已记录时更新标记。
+void save_transition_note_load_file_result(bool loaded);
+// SAVE_Load 正常返回非 1（文件成功但挂接/地图阶段失败等已知失败）：标记 load_failed，
+// 紧随的 ProcessMapChange settle 同帧收敛；attempt 未记录（加载早期失败）时不标记。
+void save_transition_note_load_attempt_failed();
+// 成功候选（SAVE_LoadCharacterAll hook，phase 2）：attempt 已记录且文件加载成功
+//（file_loaded）且与 pending kResume token/slot 匹配时建立候选——SAVE_LoadCharacterAll
+// 只在 SAVE_LoadFile 成功后被 SAVE_Load 直接调用，不依赖 SAVE_Load 入口 hook 命中。
+bool save_transition_note_load_characters_begin(uint64_t frame);
+// SAVE_Load 正常返回 1：pending kResume 且 token/slot 匹配时记录成功候选（覆盖旧候选）。
+// 生产路径已由 note_load_characters_begin 承接（SAVE_Load 可能为间接调用，未命中不得
+// 阻断候选建立）；本入口保留为候选原语与测试缝。
+bool save_transition_note_load_success(uint64_t token, int32_t slot, uint64_t frame);
+// 成功候选只读查询（漏钩诊断用）：存在且未消费时返回 true。
+bool save_transition_load_candidate(uint64_t* out_token, int32_t* out_slot, uint64_t* out_frame);
+// ProcessMapChange 外层 wrapper entry：记录本次 invocation 的 pending kResume token
+//（无则 0）并重置确认门标记；返回该 token。
+uint64_t save_transition_map_change_entry();
+// SetState(0) 确认门已运行标记（含门拒绝结果）：外层 wrapper 返回时据此决定同帧 cancel，
+// 防止跨 invocation 的切图状态机在中间态（如 SAVE_Load 所在 invocation）被误判未确认。
+void save_transition_note_play_gate_ran();
+// SetState(0) 前的同步确认门：pending kResume + token/slot 匹配 + 成功候选三重门控后
+// 同步 save_transition_confirm。返回 kQolPlayConfirm*（contracts/runtime_hooks.h 同值域）：
+// kIdle=无可确认转换；kDone=已确认（pending 已消费）；kFailed=不确认（外层 wrapper 返回
+// 时经 save_transition_fail_load_attempt 同帧 cancel）。对象有效性由调用链上游
+// （game 层事实）前置校验，不在本函数裁决范围。
+uint32_t save_transition_try_confirm_on_play();
+// ProcessMapChange 外层 wrapper 返回：本次 invocation 已过确认门且 attempt token 对应的
+// kResume pending 仍未确认时，同帧 cancel（释放 token/lease，provider 撤销 transitioning，
+// session 回 Unavailable）。返回被取消的 target 槽（-1 = 无取消）。
+int32_t save_transition_fail_load_attempt();
 // SAVE_Save loading 旁路探针的凭据：未决读档转换的 lease（覆盖 target 槽）。
 // 无未决转换返回 false（调用方对 SAVE_Save fail-closed）。
 bool save_transition_bypass_lease(contracts::QolSlotOperationLease* out_lease,

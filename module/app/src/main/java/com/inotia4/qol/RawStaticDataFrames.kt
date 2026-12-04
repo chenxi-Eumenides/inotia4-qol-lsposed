@@ -237,6 +237,18 @@ internal object RawStaticDataFrames {
                     val container = gameContainer
                     while (tablePos < names.size && SystemClock.uptimeMillis() < deadline) {
                         val name = names[tablePos]
+                        val tableIndex = RawStaticData.TABLE_INDEX[name] ?: -1
+                        if (!RawStaticData.tableIndexPresent(container, tableIndex)) {
+                            // 容器内没有该序号（C18Q 的 CHARGEDITEMPRODUCTBASE=99 即属此类）：
+                            // 永久缺失，直接跳过；不能按 RETRY_FRAMES 重试 8 次把 TABLES 阶段
+                            // 拖住，否则 PROGRESS_TABLES/派生数据会晚数十秒到数分钟。
+                            LogFile.warn(
+                                LogDomain.HTTP,
+                                "raw table absent in container name=$name index=$tableIndex result=skip",
+                            )
+                            tablePos++
+                            continue
+                        }
                         if (RawStaticData.prepareTableRaw(context, name, container)) {
                             tablePos++
                         } else {

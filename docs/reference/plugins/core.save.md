@@ -68,6 +68,16 @@ descriptor 不声明 required/optional capability；它发布以上三个 capabi
 - **原版保存与转换**：`SAVE_Save` wrapper 限定游戏主线程；普通保存经 `save_route` 进入同一协调器，session 未就绪时仅经 Adapter bypass 探针准入。新档 hook 先 begin，选角取消释放转换凭据；确认序执行 reset/ensure、journal 检查和 slot-data session 激活（`module/app/src/main/cpp/plugins/core.save/plugin.cpp:153-228,253-347,354-426`；`module/app/src/main/cpp/plugins/core.save/save_transition.cpp:143-249,253-267`）。
 - **生命周期**：install 校验三项 ports、owner-bound store 与 Adapter 接口，初始化 slot-data/transition/coordinator，再绑定 save route、typed result handler 与帧任务。RenderPre 任务推进 slot-data、转换观测和保存协调；LogicPre 时钟推进转换超时。`on_disabled` 关闭 slot-data 准入；deactivate 先关准入，再解绑路由、停协调器/转换、清 transition ticket contexts 并注销 typed handler/帧任务（`module/app/src/main/cpp/plugins/core.save/plugin.cpp:333-347,824-1021`）。
 
+### 读档同帧串行确认
+
+读档确认不再由 RenderPre observe 和跨帧超时驱动，而按本次原版调用链同步收敛：
+
+1. `SAVE_LoadFile@0x129348` 入口记录 load attempt；普通返回值 1 设置 `file_loaded`，0 设置 `load_failed`。
+2. `SAVE_LoadCharacterAll@0x129c98` 正常返回后建立 success candidate。loading bypass scope 仅覆盖该函数，不延伸到整个读档或地图加载过程。
+3. `GAMESTATE_ProcessMapChange+0x198`（`0x9c984`，原指令 `0x9402d303`）调用 `GAMESTATE_SetState(0)` 前，同帧调用确认门；外层 `ProcessMapChange` wrapper 在本次 invocation 返回时，对 `load_failed` 或已过确认门但未确认的 pending 同帧 cancel。
+
+`SAVE_Load@0x12aba0` 仅用于诊断，不作为候选成立条件；c18q 可能通过间接调用到达相关函数。失败后 session 保持 Unavailable，普通保存 fail-closed，catch-up 设置屏障。600 帧看门狗仅是 hook 完全未命中或进程异常时的最后兜底，不是正常读档结算机制。该实现尚无真机验收，状态 **NOT_ACCEPTED**。
+
 ## 6. 文件地图
 
 | 子职责 | 文件 | 关键位置/事实 |

@@ -35,7 +35,7 @@ int main() {
 
     // 版本与帧点位常量（W31：与 infra 同值；infra 侧 static_assert 复核）。
     CHECK(qol::contracts::kQolRuntimeHooksVersion.major == 1);
-    CHECK(qol::contracts::kQolRuntimeHooksVersion.minor == 3);
+    CHECK(qol::contracts::kQolRuntimeHooksVersion.minor == 4);
     CHECK(qol::contracts::kQolRuntimeFramePointRenderPre == 0);
     CHECK(qol::contracts::kQolRuntimeFramePointLogicPre == 1);
 
@@ -68,6 +68,19 @@ int main() {
     static_assert(std::is_same<decltype(QolRuntimeHooksApi::save_has_unready_load_transition),
                                bool (*)(int32_t*)>::value,
                   "save_has_unready_load_transition signature drift");
+    // minor=4：同帧读档确认（save-serial-confirm）尾部字段。
+    static_assert(std::is_same<decltype(QolRuntimeHooksApi::save_pending_info),
+                               bool (*)(uint64_t*, int32_t*, uint32_t*)>::value,
+                  "save_pending_info signature drift");
+    static_assert(std::is_same<decltype(QolRuntimeHooksApi::save_try_confirm_on_play_entry),
+                               uint32_t (*)()>::value,
+                  "save_try_confirm_on_play_entry signature drift");
+    static_assert(std::is_same<decltype(QolRuntimeHooksApi::gamestate_set_state_0),
+                               void (*)()>::value,
+                  "gamestate_set_state_0 signature drift");
+    CHECK(qol::contracts::kQolPlayConfirmIdle == 0);
+    CHECK(qol::contracts::kQolPlayConfirmDone == 1);
+    CHECK(qol::contracts::kQolPlayConfirmFailed == 2);
     static_assert(std::is_same<decltype(&qol::contracts::qol_runtime_hooks),
                                const QolRuntimeHooksApi& (*)()>::value,
                   "accessor signature drift");

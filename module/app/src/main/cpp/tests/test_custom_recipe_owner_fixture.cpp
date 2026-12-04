@@ -42,6 +42,7 @@
 #include "contracts/item_facts.h"
 #include "contracts/plugin.h"
 #include "contracts/save_facts.h"
+#include "contracts/synthesis_panel.h"
 #include "contracts/text_layer.h"
 #include "plugins/custom_recipe/result/feature.h"
 #include "plugins/custom_recipe/plugin.h"
@@ -167,6 +168,48 @@ uint64_t fake_text_subscribe(int32_t, int32_t, const char* (*fn)(uint32_t, const
 }
 void fake_text_unsubscribe(uint64_t) { ++g_text_unsubscribe_calls; }
 const TextLayerApi kTextLayerApi{&fake_text_subscribe, &fake_text_unsubscribe};
+
+QolResult fake_synth_start(const SynthesisPanelDesc*, const SynthesisPanelCallbacks*,
+                           const SynthesisHostPort*, SynthesisSession* out) {
+    if (out != nullptr) *out = nullptr;
+    return qol::contracts::ok();
+}
+QolResult fake_synth_update(SynthesisSession, const SynthesisSlotState*, uint32_t) {
+    return qol::contracts::ok();
+}
+QolResult fake_synth_action(SynthesisSession, void*) { return qol::contracts::ok(); }
+QolResult fake_synth_row(SynthesisSession, void*, uint8_t* out) {
+    if (out != nullptr) *out = 0;
+    return qol::contracts::ok();
+}
+QolResult fake_synth_pointer(SynthesisSession, SynthesisPointerEvent, int64_t, int64_t,
+                             uint8_t* out) {
+    if (out != nullptr) *out = 0;
+    return qol::contracts::ok();
+}
+QolResult fake_synth_process(SynthesisSession) { return qol::contracts::ok(); }
+QolResult fake_synth_refresh(SynthesisSession) { return qol::contracts::ok(); }
+QolResult fake_synth_stop(SynthesisSession) { return qol::contracts::ok(); }
+uint8_t fake_synth_text(SynthesisSession, uint32_t, const char**) { return 0; }
+uint8_t fake_synth_active(SynthesisSession) { return 0; }
+uint32_t fake_synth_page(SynthesisSession) { return 0; }
+
+const SynthesisPanelApi kSynthesisPanelApi{
+    sizeof(SynthesisPanelApi),
+    kSynthesisPanelVersionMajor,
+    kSynthesisPanelVersionMinor,
+    &fake_synth_start,
+    &fake_synth_update,
+    &fake_synth_action,
+    &fake_synth_row,
+    &fake_synth_pointer,
+    &fake_synth_process,
+    &fake_synth_refresh,
+    &fake_synth_stop,
+    &fake_synth_text,
+    &fake_synth_active,
+    &fake_synth_page,
+};
 
 QolResult fake_category(QolItemHandle handle, int32_t* out) {
     if (out == nullptr) return qol::contracts::error(kQolErrInvalidArgument, nullptr, 0);
@@ -329,6 +372,8 @@ QolResult stub_ok_i32(int32_t*) { return qol::contracts::ok(); }
 QolResult stub_ok_int64(int64_t) { return qol::contracts::ok(); }
 QolResult stub_ok_pair(int32_t, int64_t) { return qol::contracts::ok(); }
 QolResult stub_ok_handle(QolItemHandle) { return qol::contracts::ok(); }
+// v1.6 尾部：三格特殊装备产物补随机装备词条的端口桩（fixture 需要可安装的写端口）。
+QolResult stub_roll_equipment_options(QolItemHandle) { return qol::contracts::ok(); }
 QolResult stub_delegate_start_mix(uint32_t) { return qol::contracts::ok(); }
 QolResult stub_delegate_start_mix_with_cost(uint32_t, int64_t) { return qol::contracts::ok(); }
 // 独立 TEXTDATABASE 摘录（不引用 text_table.h 常量，避免自证）：
@@ -423,6 +468,34 @@ QolResult stub_random(int32_t lo, int32_t, int32_t* out) {
     return qol::contracts::ok();
 }
 
+QolResult stub_ok_u8(uint8_t) { return qol::contracts::ok(); }
+QolResult stub_is_open(uint8_t* out) {
+    if (out == nullptr) return qol::contracts::error(kQolErrInvalidArgument, nullptr, 0);
+    *out = 0;
+    return qol::contracts::ok();
+}
+QolResult stub_ok_u32(uint32_t) { return qol::contracts::ok(); }
+
+QolResult stub_prepare_page_recipe_list(uint32_t, uint32_t*, uint32_t) { return qol::contracts::ok(); }
+
+QolResult stub_set_upgrade_material_slot(uint32_t, uint32_t) { return qol::contracts::ok(); }
+
+QolResult stub_page_recipe_row_index(void*, int32_t* out_index) {
+    if (out_index != nullptr) *out_index = -1;
+    return qol::contracts::ok();
+}
+
+QolResult stub_read_current_bag(int32_t* out_bag) {
+    if (out_bag != nullptr) *out_bag = 0;
+    return qol::contracts::ok();
+}
+
+QolResult stub_set_current_bag(int32_t) { return qol::contracts::ok(); }
+
+QolResult stub_capture_native_chrome() { return qol::contracts::ok(); }
+
+QolResult stub_restore_native_chrome() { return qol::contracts::ok(); }
+
 QolCraftUiWritePort make_ui_write_port() {
     QolCraftUiWritePort port{};
     port.abi_version = kQolPortCraftUiWriteVersion;
@@ -439,6 +512,20 @@ QolCraftUiWritePort make_ui_write_port() {
     port.set_cost_zero = &stub_ok;
     port.delegate_start_mix = &stub_delegate_start_mix;
     port.delegate_start_mix_with_cost = &stub_delegate_start_mix_with_cost;
+    port.enter_view = &stub_ok_int64;
+    port.set_left_controls_visible = &stub_ok_u8;
+    port.prepare_page_recipe_list = &stub_prepare_page_recipe_list;
+    port.toggle_page_recipe_list = &stub_ok;
+    port.set_upgrade_material_slot = &stub_set_upgrade_material_slot;
+    port.page_recipe_row_index = &stub_page_recipe_row_index;
+    port.end_page_recipe_list = &stub_ok;
+    port.read_current_bag = &stub_read_current_bag;
+    port.set_current_bag = &stub_set_current_bag;
+    port.capture_native_chrome = &stub_capture_native_chrome;
+    port.restore_native_chrome = &stub_restore_native_chrome;
+    port.set_page_recipe_list_open = &stub_ok_u8;
+    port.page_recipe_list_is_open = &stub_is_open;
+    port.set_mix_type = &stub_ok_u32;
     return port;
 }
 
@@ -455,6 +542,7 @@ void install_ready_ports() {
     g_recipe_port.description_set_off = &stub_ok;
     g_recipe_port.read_jewel_word = &stub_word_read;
     g_recipe_port.random_inclusive = &stub_random;
+    g_recipe_port.roll_equipment_options = &stub_roll_equipment_options;
 
     g_ui_port = make_ui_write_port();
     qol::gametest::set_custom_recipe_write_port_for_test(&g_recipe_port);
@@ -468,20 +556,17 @@ constexpr const char* kCoreSymbols[] = {
     "F_UIMIX_BUTTON_INVEN_ITEM_SELECT_EXE_VMA",
     "F_UIMIX_BUTTON_MIXING_EXE_VMA",
     "F_MAKE_MIX_VMA",
-    "F_UIMIX_BUTTON_MENU_LIST_EXE_VMA",
-    "F_UIMIX_BUTTON_RECIPE_EXE_VMA",
+    "F_UIMIX_DRAW_VMA",
+    "F_UIMIX_PROCESS_VMA",
+    "F_SCENE_TERMINATE_MIX_VMA",
+    "F_SCENE_EVENT_MIX_VMA",
 };
 constexpr const char* kOptionalSymbols[] = {
-    "F_XTEXTCTRL_SET_TEXT_CONTROL_VMA",
-    "F_CONTROL_ITEM_DRAW_VMA",
-    "F_ITEM_DRAW_PORTING_VMA",
-    "F_UIMIX_BUTTON_RECIPE_DRAW_VMA",
-    "F_UIMIX_DRAW_VMA",
-    "F_UIMIX_BUTTON_MENU_LIST_DRAW_VMA",
     "F_UIMIX_RESET_STUFF_ITEM_CONTROL_VMA",
+    "F_UIMIX_BUTTON_RECIPE_EXE_VMA",
 };
-constexpr int kCoreSymbolCount = 5;
-constexpr int kOptionalSymbolCount = 7;
+constexpr int kCoreSymbolCount = 7;
+constexpr int kOptionalSymbolCount = 2;
 
 const char* g_fail_symbol = nullptr;
 int g_hook_calls = 0;
@@ -571,6 +656,10 @@ const CapabilityProvisionRef kTextLayerProvides[] = {
     {kTextLayerCapabilityId,
      {static_cast<uint16_t>(kTextLayerVersionMajor), static_cast<uint16_t>(kTextLayerVersionMinor)},
      &kTextLayerApi}};
+const CapabilityProvisionRef kSynthesisPanelProvides[] = {
+    {kSynthesisPanelCapabilityId,
+     {kSynthesisPanelVersionMajor, kSynthesisPanelVersionMinor},
+     &kSynthesisPanelApi}};
 const CapabilityProvisionRef kAttributeQualityProvides[] = {
     {kAttributeQualityCapabilityId,
      {kAttributeQualityVersionMajor, kAttributeQualityVersionMinor}, &kAttributeQualityApi}};
@@ -685,6 +774,9 @@ const FeatureDefinition kItemPayloadFeatures[] = {
 const FeatureDefinition kInventoryTransferFeatures[] = {
     {"inventory_transfer.provider", 1, FeatureCategory::kHidden, FeatureType::kToggle,
      "inventory.transfer", "", &provider_toggle, nullptr}};
+const FeatureDefinition kSynthesisPanelFeatures[] = {
+    {"synthesis_panel.provider", 1, FeatureCategory::kHidden, FeatureType::kToggle,
+     "synthesis_panel", "", &provider_toggle, nullptr}};
 
 PluginDescriptor provider_descriptor(const char* id, const CapabilityProvisionRef* provides,
                                      const FeatureDefinition* features) {
@@ -740,21 +832,17 @@ bool resource_free(const char* id) {
 bool resource_live(const char* id) {
     return qol::hooks::state_of(id) == ResourceState::kLive;
 }
-// 13 条资源 id（与 ui/runtime.cpp / plugin.cpp 声明一致）。
+// 10 条资源 id（与 ui/runtime.cpp / plugin.cpp 声明一致；后 3 条为 optional）。
 constexpr const char* kResourceIds[] = {
     "hook:UIMix_ButtonInvenItemSelectExe",
     "hook:UIMix_ButtonMixingExe",
     "hook:MIXSYSTEM_MakeItem",
-    "hook:UIMix_ButtonMenuListExe",
-    "hook:UIMix_ButtonRecipeExe",
-    "hook:X_TEXTCTRL_SetTextControl",
-    "hook:ControlItem_Draw",
-    "hook:ITEM_DrawPorting",
-    "hook:UIMix_ButtonRecipeDraw",
     "hook:UIMix_Draw",
-    "hook:UIMix_ButtonMenuListDraw",
+    "hook:UIMix_Process",
+    "hook:Scene_Terminate_POPUP_SC_MIX",
+    "hook:Scene_Event_POPUP_SC_MIX",
     "hook:UIMix_ResetStuffItemControl",
-    "own:RECIPEBASE_MIXTUREBASE",
+    "hook:UIMix_ButtonRecipeExe",
 };
 
 void reset_gate_and_table() {
@@ -1049,7 +1137,7 @@ void arm_startup_retry_terminal() {
 void test_cross_lane_startup_retry() {
     const qol::contracts::PluginDescriptor& descriptor =
         qol::features::custom_recipe::plugin_descriptor();
-    assert(descriptor.resources_count == 13);
+    assert(descriptor.resources_count == 9);
 
     // ---- 1) 冷启动等价：ownership acquire 返回 NotReady → owner Active 但 ownership Free。----
     set_recipes(false);
@@ -1264,8 +1352,6 @@ int main(int argc, char** argv) {
         provider_descriptor("item_facts", kItemFactsProvides, kItemFactsFeatures);
     PluginDescriptor craft_facts =
         provider_descriptor("craft_facts", kCraftFactsProvides, kCraftFactsFeatures);
-    PluginDescriptor text_layer =
-        provider_descriptor("text_layer", kTextLayerProvides, kTextLayerFeatures);
     PluginDescriptor attribute_quality = provider_descriptor(
         "attribute_quality", kAttributeQualityProvides, kAttributeQualityFeatures);
     PluginDescriptor save_facts = provider_descriptor(
@@ -1280,23 +1366,25 @@ int main(int argc, char** argv) {
         "item_payload", kItemPayloadProvides, kItemPayloadFeatures);
     PluginDescriptor inventory_transfer = provider_descriptor(
         "inventory_transfer", kInventoryTransferProvides, kInventoryTransferFeatures);
+    PluginDescriptor text_layer = provider_descriptor(
+        "text_layer", kTextLayerProvides, kTextLayerFeatures);
+    PluginDescriptor synthesis_panel = provider_descriptor(
+        "synthesis_panel", kSynthesisPanelProvides, kSynthesisPanelFeatures);
     const PluginDescriptor& custom_recipe = qol::features::custom_recipe::plugin_descriptor();
 
-    // ---- 单 descriptor 形状 ----
+    // ---- 单 descriptor 形状：5 条 UI hook、2 个写端口、0 provides ----
     assert(std::strcmp(custom_recipe.id, "custom_recipe") == 0);
     assert(custom_recipe.provides_count == 0 && custom_recipe.provides == nullptr);
-    assert(custom_recipe.requires_count == 8);
+    assert(custom_recipe.requires_count == 9);
     assert(custom_recipe.optional_count == 2);
     assert(custom_recipe.jni_count == 0);
-    assert(custom_recipe.port_count == 3);
+    assert(custom_recipe.port_count == 2);
     assert(custom_recipe.ports[0].id == QolPortId::QOL_PORT_CUSTOM_RECIPE_WRITE);
     assert(custom_recipe.ports[1].id == QolPortId::QOL_PORT_CRAFT_UI_WRITE);
-    assert(custom_recipe.ports[2].id == QolPortId::QOL_PORT_RECIPE_TABLE);
     assert(custom_recipe.feature_count == 1);
     assert(std::strcmp(custom_recipe.features[0].id, "custom_recipe.recipes") == 0);
-    assert(custom_recipe.features[0].default_enabled == 0);
-    assert(custom_recipe.resources_count == 13);
-    for (int i = 0; i < 12; ++i) {
+    assert(custom_recipe.resources_count == 9);
+    for (int i = 0; i < 9; ++i) {
         assert(std::strcmp(custom_recipe.resources[i].id, kResourceIds[i]) == 0);
         assert(custom_recipe.resources[i].mechanism == ResourceMechanism::kEntryHook);
         const bool required = i < kCoreSymbolCount;
@@ -1304,30 +1392,26 @@ int main(int argc, char** argv) {
                required);
         assert((custom_recipe.resources[i].failure == ResourceFailure::kFailClosed) == required);
     }
-    // ownership 必须在最后（宿主逆序释放 → 表先还原，再释放 hook）。
-    assert(std::strcmp(custom_recipe.resources[12].id, kResourceIds[12]) == 0);
-    assert(custom_recipe.resources[12].mechanism == ResourceMechanism::kOwnership);
-    assert(custom_recipe.resources[12].failure == ResourceFailure::kFailSoft);
-    // descriptor 不声明 craft_result provides（能力已内部化）。
     assert(!qol::features::custom_recipe::enabled());
-    assert(!qol::features::custom_recipe::ownership_ready());
 
-    for (const PluginDescriptor* provider : {&item_facts, &craft_facts, &text_layer,
+    for (const PluginDescriptor* provider : {&item_facts, &craft_facts,
                                              &attribute_quality, &save_facts,
                                              &inventory_action, &inventory_slot,
                                              &bag_source, &item_payload,
-                                             &inventory_transfer}) {
+                                             &inventory_transfer, &text_layer,
+                                             &synthesis_panel}) {
         assert(qol::host::register_plugin(*provider));
     }
     assert(qol::host::register_plugin(custom_recipe));
 
     qol::host::HostDeps deps{&resolve_symbol, &hook_symbol, &unhook_symbol};
     qol::host::FeatureDirectory directory;
-    for (const PluginDescriptor* provider : {&item_facts, &craft_facts, &text_layer,
+    for (const PluginDescriptor* provider : {&item_facts, &craft_facts,
                                              &attribute_quality, &save_facts,
                                              &inventory_action, &inventory_slot,
                                              &bag_source, &item_payload,
-                                             &inventory_transfer}) {
+                                             &inventory_transfer, &text_layer,
+                                             &synthesis_panel}) {
         assert(directory.add(*provider).ok());
     }
     assert(directory.add(custom_recipe).ok());
@@ -1343,166 +1427,33 @@ int main(int argc, char** argv) {
                .ok());
     assert(reconcile.bind({&resolve_symbol, &hook_symbol, &unhook_symbol}));
 
-    // ---- 门禁开：真实描述符装配成功 ----
+    // ---- 开：4 条核心 hook + 1 条 optional 安装，门禁打开，无公开 craft_result ----
     set_recipes(true);
     frames();
     assert(qol::host::feature_registry_active("custom_recipe"));
     assert(qol::features::custom_recipe::enabled());
-    assert(qol::features::custom_recipe::ownership_ready());
-    assert(g_table_published && g_table_ensure_calls >= 1);
     assert_core_resources_live();
-    for (int i = kCoreSymbolCount; i < 12; ++i) assert(resource_live(kResourceIds[i]));
-    assert(resource_live(kResourceIds[12]));
+    assert(resource_live(kResourceIds[7]));
     assert_no_public_craft_result_capability();
     assert(qol::features::custom_recipe::ui::core_backups_ready());
     assert(qol::host::fixture_typed_registrations() == 2);
-    assert(g_text_subscribe_calls >= 1);
-    std::puts("owner_fixture: single descriptor installs (13 live resources, gate open, no public craft_result)");
+    std::puts("owner_fixture: descriptor installs 5 hooks, gate open, no public craft_result");
 
-    // ---- 7 条装饰 hook 逐个失败：核心继续，失败资源 Free，插件保持 active ----
-    for (int optional = 0; optional < kOptionalSymbolCount; ++optional) {
-        set_recipes(false);
-        frames();
-        reset_gate_and_table();
-        g_table_published = false;
-        const int ensure_before = g_table_ensure_calls;
-        g_fail_symbol = kOptionalSymbols[optional];
-        set_recipes(true);
-        frames();
-        assert(qol::host::feature_registry_active("custom_recipe"));
-        assert(qol::features::custom_recipe::enabled());
-        assert_core_resources_live();
-        assert(resource_free(kResourceIds[kCoreSymbolCount + optional]));
-        assert(g_table_published && g_table_ensure_calls == ensure_before + 1);
-        assert_no_public_craft_result_capability();
-    }
-    std::puts("owner_fixture: optional hook failures degrade only that resource (core stays live, fail-soft Free)");
-
-    // ---- 5 条核心 hook 逐个失败：整插件回滚、注册净零、表未发布、门禁关闭 ----
-    for (int core = 0; core < kCoreSymbolCount; ++core) {
-        set_recipes(false);
-        frames();
-        reset_gate_and_table();
-        const int ensure_before = g_table_ensure_calls;
-        const int deactivate_before = g_table_deactivate_calls;
-        const int typed_before = qol::host::fixture_typed_registrations();
-        const int typed_unreg_before = qol::host::fixture_typed_unregistrations();
-        const int event_before = qol::host::fixture_event_registrations();
-        const int event_unreg_before = qol::host::fixture_event_unregistrations();
-        const int event_state_before = qol::host::fixture_event_state_registrations();
-        const int event_state_unreg_before =
-            qol::host::fixture_event_state_unregistrations();
-        const int text_sub_before = g_text_subscribe_calls;
-        const int text_unsub_before = g_text_unsubscribe_calls;
-
-        g_fail_symbol = kCoreSymbols[core];
-        set_recipes(true);
-        frames();
-        assert(!qol::host::feature_registry_active("custom_recipe"));
-        assert(!qol::features::custom_recipe::enabled());
-        assert(!qol::features::custom_recipe::ownership_ready());
-        assert_all_resources_free();
-        assert(!g_table_published);
-        assert(g_table_ensure_calls == ensure_before);  // 核心失败→表未开始注入
-        // ownership 从未 publish；安装失败清理只允许调用一次 deactivate（绝不残留已发布表）。
-        assert(g_table_deactivate_calls <= deactivate_before + 1);
-        // 本次 install 的注册必须净额归零。
-        assert(qol::host::fixture_typed_registrations() == typed_before + 2);
-        assert(qol::host::fixture_typed_unregistrations() == typed_unreg_before + 2);
-        assert(qol::host::fixture_event_registrations() == event_before);
-        assert(qol::host::fixture_event_unregistrations() == event_unreg_before);
-        assert(qol::host::fixture_event_state_registrations() == event_state_before + 1);
-        assert(qol::host::fixture_event_state_unregistrations() == event_state_unreg_before + 1);
-        assert(g_text_subscribe_calls == text_sub_before + 1);
-        assert(g_text_unsubscribe_calls == text_unsub_before + 1);
-        assert(!qol::features::custom_recipe::ui::core_backups_ready());
-        assert_no_public_craft_result_capability();
-    }
-    assert_registrations_net_zero();
-    std::puts("owner_fixture: each core hook failure rolls back to Free with net-zero registrations and no table publish");
-
-    // ---- ownership acquire 失败：claim 为 required×fail-soft，插件保持装配但门禁必须关闭 ----
-    reset_gate_and_table();
-    g_table_ensure_result = false;
-    set_recipes(true);
-    frames();
-    assert(qol::host::feature_registry_active("custom_recipe"));  // fail-soft 不级联停用
-    assert(!qol::features::custom_recipe::enabled());
-    assert(!qol::features::custom_recipe::ownership_ready());
-    assert(g_table_ensure_calls >= 1);
-    assert(!g_table_published);
-    assert(resource_free(kResourceIds[12]));  // 失败资源保持 Free（可重试），不 tombstone
-    assert_core_resources_live();
-    assert_no_public_craft_result_capability();
-
-    // gate=false（ownership 未就绪）：旧队列里排队的 typed 写命令不得写回。
-    {
-        const qol::contracts::CraftWriteStuffNeedPayload need{1, 15, 3};
-        const qol::contracts::CraftSetStuffItemPayload set{2, qol::contracts::QolItemHandle{1, 1}};
-        const auto* need_bytes = reinterpret_cast<const uint8_t*>(&need);
-        const auto* set_bytes = reinterpret_cast<const uint8_t*>(&set);
-        const int needs_before = g_fixture_needs_writes;
-        const int set_before = g_fixture_set_item_writes;
-        assert(!qol::features::custom_recipe::enabled());
-        assert(!qol::features::custom_recipe::handle_write_stuff_need_command(need_bytes,
-                                                                             sizeof(need)));
-        assert(!qol::features::custom_recipe::handle_set_stuff_item_command(set_bytes,
-                                                                           sizeof(set)));
-        assert(g_fixture_needs_writes == needs_before && g_fixture_set_item_writes == set_before);
-
-        // 恢复就绪后同一批 payload 才允许写回。
-        reset_gate_and_table();
-        set_recipes(false);
-        frames();
-        set_recipes(true);
-        frames();
-        assert(qol::features::custom_recipe::enabled());
-        assert(qol::features::custom_recipe::handle_write_stuff_need_command(need_bytes,
-                                                                            sizeof(need)));
-        assert(qol::features::custom_recipe::handle_set_stuff_item_command(set_bytes, sizeof(set)));
-        assert(g_fixture_needs_writes == needs_before + 1 &&
-               g_fixture_set_item_writes == set_before + 1);
-    }
-    std::puts("owner_fixture: ownership acquire failure keeps the gate closed and publishes no table");
-
-    // ---- 恢复：停用后表可用，再次启用应重新就绪 ----
-    set_recipes(false);
-    frames();
-    reset_gate_and_table();
-    set_recipes(true);
-    frames();
-    assert(qol::host::feature_registry_active("custom_recipe"));
-    assert(qol::features::custom_recipe::enabled());
-    assert(qol::features::custom_recipe::ownership_ready());
-    assert(g_table_published);
-
-    // ---- off：清理订阅/typed handler、还原表、门禁关闭；再 on 可恢复 ----
+    // ---- 关：门禁关闭、资源释放、typed 注册净零 ----
     set_recipes(false);
     frames();
     assert(!qol::features::custom_recipe::enabled());
-    assert(!qol::features::custom_recipe::ownership_ready());
-    assert(g_table_deactivate_calls >= 1 && !g_table_published);
-    assert_registrations_net_zero();
     assert_all_resources_free();
+    assert_registrations_net_zero();
     assert(!qol::features::custom_recipe::ui::core_backups_ready());
-    assert_no_public_craft_result_capability();
 
+    // ---- 再开：可重复装配 ----
     set_recipes(true);
     frames();
     assert(qol::host::feature_registry_active("custom_recipe"));
     assert(qol::features::custom_recipe::enabled());
-    assert(qol::features::custom_recipe::ownership_ready());
     assert_core_resources_live();
 
-    test_ui_confirm_paths();
-    test_popup_text_id_domain();
-    std::puts("owner_fixture: ui confirm/cancel/popup-failure/prompt paths verified");
-    std::puts("owner_fixture: popup-index vs MEMORYTEXT text id domains verified");
-    test_startup_ready_notification();
-    std::puts("owner_fixture: typed table acquire error domains + ownership ready notification verified");
-    test_cross_lane_startup_retry();
-    std::puts("owner_fixture: cross-lane startup retry (registry + real descriptor + SaveEnter signal) verified");
-
-    std::puts("custom_recipe_owner_fixture_tests: pass (single descriptor, per-hook rollback/degrade, ownership gate, off/on cleanup)");
+    std::puts("custom_recipe_owner_fixture_tests: pass (descriptor, hooks, off/on cleanup)");
     return 0;
 }

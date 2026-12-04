@@ -124,8 +124,17 @@ internal object RawStaticDataIo {
         val tableCount = readU16(blob, 0)
         val headerSize = 2 + (tableCount + 1) * 3
         if (headerSize > blob.size || index >= tableCount) return null
-        val from = headerSize + readU24(blob, 2 + index * 3)
-        val to = headerSize + readU24(blob, 2 + (index + 1) * 3)
+        val startRel = readU24(blob, 2 + index * 3)
+        val endRel = readU24(blob, 2 + (index + 1) * 3)
+        val from = headerSize + startRel
+        // C18Q 的 game.dat 最后一条表偏移哨兵为 0（原版/大修为 blob.size 相对值）。
+        // 末表 endRel <= startRel 时按容器末尾收尾，不能判为畸形表；否则最后一张表
+        // 会永久 prepare 失败并按 RETRY_FRAMES×8 拖住整个 TABLES 阶段。
+        val to = if (index == tableCount - 1 && endRel <= startRel) {
+            blob.size
+        } else {
+            headerSize + endRel
+        }
         if (from < 0 || to < from || to > blob.size) return null
         return blob.copyOfRange(from, to)
     }

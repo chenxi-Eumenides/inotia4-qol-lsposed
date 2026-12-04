@@ -424,6 +424,8 @@ void* ui_create_label(void*, UiRect, const char*, UiDrawProc) { return nullptr; 
 void* ui_find_child_in_area(void*, UiRect) { return nullptr; }
 void* ui_main_menu_more_games_button() { return nullptr; }
 bool ui_set_control_show(void*, bool) { return false; }
+bool ui_set_control_active(void*, bool) { return false; }
+bool ui_control_absolute_rect(void*, ::UiRect*) { return false; }
 void ui_main_menu_observe_screen(const char* screen) {
     ++g_menu_screen_observations;
     g_last_menu_screen_observation = screen;
@@ -1093,8 +1095,16 @@ int main() {
                   "text width must append after item detail open");
     static_assert(offsetof(qol::contracts::QolUiAdapter, text_width) +
                       sizeof(adapter->text_width) ==
+                  offsetof(qol::contracts::QolUiAdapter, control_absolute_rect),
+                  "control absolute rect must append after text width");
+    static_assert(offsetof(qol::contracts::QolUiAdapter, control_absolute_rect) +
+                      sizeof(adapter->control_absolute_rect) ==
+                  offsetof(qol::contracts::QolUiAdapter, set_control_active),
+                  "set control active must append after control absolute rect");
+    static_assert(offsetof(qol::contracts::QolUiAdapter, set_control_active) +
+                      sizeof(adapter->set_control_active) ==
                   sizeof(qol::contracts::QolUiAdapter),
-                  "text width must remain the final adapter field");
+                  "set control active must remain the final adapter field");
     uint64_t param[2]{};
     int source_control = 0;
     std::memcpy(&param[1], &source_control, sizeof(source_control));

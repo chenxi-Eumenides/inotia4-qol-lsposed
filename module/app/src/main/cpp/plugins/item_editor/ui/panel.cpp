@@ -250,6 +250,8 @@ const char* item_type_name(QolItemType type) {
         case QolItemType::kUseAfterConfirm: return "确认后使用";
         case QolItemType::kOther: return "其他";
         case QolItemType::kGemRemover: return "宝石拆卸器";
+        case QolItemType::kApplyMaterial: return "应用材料";
+        case QolItemType::kGemEnhanceScroll: return "宝石强化卷";
         case QolItemType::kUnknown:
         default: return "未知";
     }

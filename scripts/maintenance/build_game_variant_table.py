@@ -99,6 +99,8 @@ VERSION_LABEL_OVERRIDES = {
     "艾诺迪亚4_盗版大修_v0830.apk": "20260830",
     "艾诺迪亚4_monster_v19.apk": "v1.3.2",
     "Inotia4_v1.4.0_APKPure.xapk": "",
+    # 发布包文件名把版本号写成 “v1,3”；运行时标签沿用更新说明中的 v1.3。
+    "艾诺迪亚4_C18Q_v1,3.apk": "v1.3",
 }
 
 # This special-edition APK was not part of the frozen variant set; only the
@@ -112,10 +114,13 @@ EXCLUDED_SOURCES = {
 # 文件名解析
 # ---------------------------------------------------------------------------
 def parse_series(name: str) -> str:
-    """系列：monster / c18 / fantasy(幻想) / rampage(狂暴) / overhaul(盗版大修) / original(原版) / unknown。"""
+    """系列：monster / c18 / c18q / fantasy(幻想) / rampage(狂暴) / overhaul(盗版大修) / original(原版) / unknown。"""
     lower = name.lower()
     if "monster" in lower:
         return "monster"
+    # C18Q 必须在 c18 之前判断，否则会落入 c18 并错误继承 C18L 专属语义。
+    if "c18q" in lower:
+        return "c18q"
     if "c18" in lower:
         return "c18"
     if "幻想" in name:
@@ -260,8 +265,20 @@ def collect() -> tuple[list[dict], list[str]]:
     return entries, sources
 
 
-SERIES_ORDER = {"original": 0, "overhaul": 1, "monster": 2, "c18": 3, "fantasy": 4,
-                "rampage": 5, "unknown": 6}
+SERIES_ORDER = {"original": 0, "overhaul": 1, "monster": 2, "c18": 3, "c18q": 4, "fantasy": 5,
+                "rampage": 6, "unknown": 7}
+
+# GameSeries 枚举名不是系列的简单首字母大写（c18q → C18Q 而非 C18q），显式映射。
+SERIES_ENUM = {
+    "original": "Original",
+    "overhaul": "Overhaul",
+    "monster": "Monster",
+    "c18": "C18",
+    "c18q": "C18Q",
+    "fantasy": "Fantasy",
+    "rampage": "Rampage",
+    "unknown": "Unknown",
+}
 
 # 现有表体行：{GameSeries::kMonster, "v29", 0x00000003u, {0x4c, 0x33, ...}},
 TABLE_ROW_RE = re.compile(
@@ -357,14 +374,14 @@ def render(entries: list[dict], sources: list[str]) -> str:
     for src in sources:
         lines.append(f"//   {src}")
     lines.append("//")
-    lines.append("// 排序：系列(original/overhaul/monster/c18/fantasy/rampage/unknown) → 版本标签 → md5")
+    lines.append("// 排序：系列(original/overhaul/monster/c18/c18q/fantasy/rampage/unknown) → 版本标签 → md5")
     lines.append("// 能力位：bit0 kCapHiddenSegment / bit1 kCapWarehouse / bit2 kCapWarehouseInline / bit3 kCapC18NativeBagLayoutCandidate")
     lines.append("// 条目为 qol::GameVariant 聚合初始化；known 由运行时命中后置位。")
     lines.append("")
     lines.append("static const GameVariant kGameVariantTable[] = {")
     for e in ordered:
         lines.append(
-            f"    {{GameSeries::k{e['series'].capitalize()}, \"{e['version']}\", "
+            f"    {{GameSeries::k{SERIES_ENUM[e['series']]}, \"{e['version']}\", "
             f"0x{e['caps']:08x}u, {{{md5_bytes_literal(e['md5'])}}}}},"
         )
     lines.append("};")

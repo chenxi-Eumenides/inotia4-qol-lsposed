@@ -16,6 +16,7 @@
 #include "panels/debug_scroll.h"
 #include "panels/debug_help.h"
 #include "panels/stack.h"
+#include "synthesis_panel.h"
 #include "text_mechanism.h"
 #include "ui_components.h"
 #include "ui_confirmation.h"
@@ -73,6 +74,12 @@ const contracts::CapabilityProvisionRef kProvides[] = {
         contracts::kTextLayerCapabilityId,
         {contracts::kTextLayerVersionMajor, contracts::kTextLayerVersionMinor},
         &kTextLayerApi,
+    },
+    {
+        // 通用合成面板：页面编排/固定布局/回调分发；原生槽位和背包由调用方 port 提供。
+        contracts::kSynthesisPanelCapabilityId,
+        {contracts::kSynthesisPanelVersionMajor, contracts::kSynthesisPanelVersionMinor},
+        synthesis_panel_api(),
     },
 };
 
@@ -358,7 +365,7 @@ const contracts::PluginDescriptor kDescriptor = {
     0, nullptr,      // requires
     static_cast<uint32_t>(sizeof(kOptionalRequires) / sizeof(kOptionalRequires[0])),
     kOptionalRequires, // ui.state and optional Debug HTTP capabilities
-    5, kProvides,    // provides（ui_components / ui_panels / text_layer / ui_confirmation，ui_choice）
+    6, kProvides,    // provides（ui_components / ui_panels / text_layer / ui_confirmation / ui_choice / synthesis_panel）
     4, kResources,   // resources（选择控件 3 条 + 文本 GetText 共享资源）
     0, nullptr,      // jni
     &plugin_install,

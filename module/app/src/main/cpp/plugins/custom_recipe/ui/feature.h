@@ -55,12 +55,12 @@ using UIMixButtonMixingExeFn = void (*)(void*);
 using MakeMixFn = int (*)(int32_t, void**);
 using UIMixButtonMenuListExeFn = void (*)(void*);
 using UIMixButtonRecipeExeFn = void (*)(void*);
-using XTextCtrlSetTextControlFn = void (*)(void*, const char*, uint32_t, uint32_t, uint32_t,
-                                           int32_t);
 using ControlItemDrawFn = void (*)(void*);
 using ItemDrawPortingFn = void (*)(void*, int32_t, int32_t, int32_t, int32_t);
 using UIMixButtonRecipeDrawFn = void (*)(void*);
 using UIMixDrawFn = void (*)();
+using UIMixProcessFn = void (*)();
+using UIMixSceneEventFn = uint64_t (*)(uint64_t event, uint64_t param, uint64_t param2);
 using UIMixButtonMenuListDrawFn = void (*)(void*);
 using UIMixResetStuffItemControlFn = void (*)();
 
@@ -76,11 +76,13 @@ void set_item_facts(const contracts::ItemFactsApi* facts);
 void set_craft_facts(const contracts::CraftFactsApi* facts);
 void set_write_port(const contracts::QolCraftUiWritePort* port);
 void set_recipe_write_port(const contracts::QolCustomRecipeWritePort* port);
+const contracts::QolCraftUiWritePort* write_port();
 const contracts::ItemFactsApi* item_facts();
 const contracts::QolHostSdk* host_sdk();
 void log_message(int32_t level, const char* format, ...);
 
 uint32_t craft_mix_type();
+bool craft_set_mix_type(uint32_t mix_type);
 int64_t craft_ui_type();
 int64_t craft_selected_recipe_at(int64_t type);
 void craft_set_selected_recipe_at(int64_t type, int64_t value);
@@ -115,6 +117,14 @@ void craft_set_stuff_item(size_t index, contracts::QolItemHandle item);
 void craft_select_first_empty_stuff_slot();
 void craft_reset_stuff_item_control();
 void craft_refresh_inventory_items();
+// 读当前选中袋（0..5，含扩展袋投影页）；端口缺失/读取失败返回 false。
+bool craft_read_current_bag(int32_t* out);
+// 写当前选中袋；端口缺失/写入失败返回 false。
+bool craft_set_current_bag(int32_t bag);
+// 刷新背包并保持当前选中袋：原生 RefreshInvenItem 会把袋签重置回原版袋 0，
+// 先保存→刷新→写回；写回后袋值仍与保存值不符（重置未恢复）再刷新一次，
+// 保证选中袋的网格内容与数量同步。读不到袋（端口缺失/读取失败）时退化为直接刷新。
+void craft_refresh_inventory_preserving_bag();
 void craft_init_mixing_state();
 void craft_set_ui_type(int64_t type);
 void craft_play_sound(int16_t sound_id);
@@ -122,6 +132,30 @@ void craft_show_text(uint32_t text_id);
 bool craft_show_yesno(uint32_t text_id, contracts::QolCraftPopupCallback ok,
                       contracts::QolCraftPopupCallback cancel);
 int craft_panel_state();
+
+// ---- 覆盖视图原生配方列表（craft_ui_write_port v1.5）----
+// game 层保证：prepare 后原生配方组变为 visible 行（行是原生 ControlButton），并把前 visible
+// 行实际的 MEMORYTEXT id 写入 out_text_ids（供文本消费者替换为「合成/升阶」）；toggle 按
+// 原生 IsOn 开关滚动列表。失败（端口缺失/调用失败）返回 false。
+bool craft_prepare_page_recipe_list(uint32_t visible, uint32_t* out_text_ids,
+                                    uint32_t capacity);
+bool craft_toggle_page_recipe_list();
+// 覆盖视图配方列表当前是否展开；未 prepare/端口缺失返回 false。
+bool craft_page_recipe_list_is_open();
+// 强制把配方列表置为 open 状态（craft_ui_write_port v1.6，幂等）：已处于目标状态时
+// 无操作；open=0 时已收起为无操作，不产生反向 toggle。不清页面列表激活标志
+//（craft_page_recipe_row_index 的行命中门禁仍依赖它）。失败（端口缺失/调用失败）返回 false。
+bool craft_set_page_recipe_list_open(bool open);
+// 行命中识别：control 是原生配方行按钮且覆盖视图页面列表已激活时返回 true 并写
+// out_index（第 0 行=合成、第 1 行=升阶）；非页面行/端口缺失返回 false。
+// runtime 的 ButtonRecipeExe hook 用它区分覆盖视图页面行与普通原版配方行。
+bool craft_page_recipe_row_index(void* control, int32_t* out_index);
+// 关闭并去激活原生页面列表（原生 SetOff + 清激活）。端口缺失时无操作。
+void craft_end_page_recipe_list();
+// 升阶页材料组收成 1 槽居中并写 stuffList（itemId/held/need，其余条 need=0）。
+bool craft_set_upgrade_material_slot(uint32_t item_id, uint16_t need);
+// 当前原生填入格数量；facts 不可用时返回 0。
+uint32_t craft_stuff_slot_count();
 
 // ---- 文案与音效：界面层的知识（出什么结果该说什么话）----
 constexpr uint32_t kTextNoBagSpace = 5;             // 「背包空间不足，无法进行操作。」

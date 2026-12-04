@@ -7,4 +7,6 @@ add_library(qol_plugin_custom_recipe STATIC
     plugin.cpp
     ui/feature.cpp
     ui/runtime.cpp
+    ui/overlay.cpp
+    ui/synthesis_host_port.cpp
 )

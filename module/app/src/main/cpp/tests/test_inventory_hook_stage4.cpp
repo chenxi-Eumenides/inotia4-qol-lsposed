@@ -219,26 +219,31 @@ static void test_object_operations() {
     CHECK(!extension_bag_is_equip_control_source(0x02, true, true, true));
     CHECK(extension_bag_is_equip_control_source(0x04, true, true, true));
 
-    // S-03/R-50 apply 准入判据：宝石/卷轴 + 装备类目标 + IsApplyStuff 判真才进入
-    // apply；宝石/卷轴 + 普通物品目标必须非 apply（回退扩展交换/移动）；普通物品
-    // 源 + 任意目标一律非 apply；类别数据不可用由调用方映射为 target_is_equip=false，
-    // 与普通物品目标同路径 fail-closed。
-    CHECK(extension_bag_is_apply_candidate(true, true, true, true));
-    CHECK(extension_bag_is_apply_candidate(true, true, true, false) == false);
-    CHECK(extension_bag_is_apply_candidate(true, true, false, true) == false);
-    CHECK(extension_bag_is_apply_candidate(true, true, false, false) == false);
-    CHECK(extension_bag_is_apply_candidate(false, true, true, true) == false);
-    CHECK(extension_bag_is_apply_candidate(true, false, true, true) == false);
-    CHECK(extension_bag_is_apply_candidate(false, false, false, false) == false);
+    // S-03/R-50 apply 准入判据：同袋 + apply 材料源 + 原生 IsApplyStuff 判真即准入；
+    // 目标是否可作用（装备/散装宝石/变体组合）完全由原生 can_apply_stuff 裁决，
+    // 模块不判断目标类型。非 apply 材料源、跨袋、原生判否一律非 apply
+    // （回退扩展交换/移动）。
+    CHECK(extension_bag_is_apply_candidate(true, true, true));
+    // 非 apply 材料源（普通物品）：拒绝。
+    CHECK(extension_bag_is_apply_candidate(true, false, true) == false);
+    // 跨袋：拒绝。
+    CHECK(extension_bag_is_apply_candidate(false, true, true) == false);
+    // 原生 can_apply_stuff 判否：拒绝。
+    CHECK(extension_bag_is_apply_candidate(true, true, false) == false);
     // 作用材料分类：monster 宝石拆卸器与宝石/卷轴同为 apply 材料，但拆卸器为永久
-    // 道具，apply 成功后不消耗自身。
+    // 道具，apply 成功后不消耗自身；C18Q 应用材料（保养套装/前缀书/强化卷轴等）
+    // 与 C18Q 宝石强化卷轴同为 apply 材料，apply 成功后按消耗处理。
     CHECK(extension_bag_item_type_is_apply_material(qol::contracts::QolItemType::kJewel));
     CHECK(extension_bag_item_type_is_apply_material(qol::contracts::QolItemType::kEnchantScroll));
     CHECK(extension_bag_item_type_is_apply_material(qol::contracts::QolItemType::kGemRemover));
+    CHECK(extension_bag_item_type_is_apply_material(qol::contracts::QolItemType::kApplyMaterial));
+    CHECK(extension_bag_item_type_is_apply_material(qol::contracts::QolItemType::kGemEnhanceScroll));
     CHECK(!extension_bag_item_type_is_apply_material(qol::contracts::QolItemType::kPotion));
     CHECK(!extension_bag_item_type_is_apply_material(qol::contracts::QolItemType::kOther));
     CHECK(extension_bag_item_type_consumes_on_apply(qol::contracts::QolItemType::kJewel));
     CHECK(extension_bag_item_type_consumes_on_apply(qol::contracts::QolItemType::kEnchantScroll));
+    CHECK(extension_bag_item_type_consumes_on_apply(qol::contracts::QolItemType::kApplyMaterial));
+    CHECK(extension_bag_item_type_consumes_on_apply(qol::contracts::QolItemType::kGemEnhanceScroll));
     CHECK(!extension_bag_item_type_consumes_on_apply(qol::contracts::QolItemType::kGemRemover));
     // 1018 只在 monster 变体是宝石拆卸器；c18 同下标为随机饰品，overhaul 越界。
     CHECK(qol::is_gem_remover_category(qol::GameSeries::kMonster, 1018));

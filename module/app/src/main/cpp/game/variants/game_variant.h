@@ -18,6 +18,7 @@ enum class GameSeries : uint8_t {
     kC18,
     kFantasy,
     kRampage,
+    kC18Q,
 };
 
 enum : uint32_t {
@@ -53,7 +54,7 @@ inline bool is_gem_remover_category(GameSeries series, int category) {
     return false;
 }
 
-// "unknown" / "original" / "overhaul" / "monster" / "c18" / "fantasy" / "rampage"
+// "unknown" / "original" / "overhaul" / "monster" / "c18" / "fantasy" / "rampage" / "c18q"
 const char* game_series_name(GameSeries s);
 bool sell_multiplier(GameSeries series, uint32_t sale_path, uint32_t* num, uint32_t* den);
 
@@ -62,8 +63,9 @@ namespace game_variant_detail {
 bool md5_hex_equals(const uint8_t md5[16], const char* hex32);
 // 命中返回表内条目指针，未命中返回 nullptr。
 const GameVariant* lookup(const uint8_t md5[16]);
-// 基础回退分类：libgame 可执行映射里命中 WH4JRN01 → kMonster，否则 kUnknown；C18 签名另行判定。
-GameSeries classify_fallback(bool has_wh4_marker);
+// 基础回退分类：libgame 可执行映射里命中 WH4JRN01 → kMonster；否则命中 C18Q 的
+// i4lua_init 隐藏段标记 → kC18Q；否则 kUnknown。C18 签名另行判定。
+GameSeries classify_fallback(bool has_wh4_marker, bool has_c18q_marker);
 }  // namespace game_variant_detail
 
 }  // namespace qol

@@ -369,6 +369,9 @@ bool bridge_init() {
     fn_item_system_get_option_value = reinterpret_cast<ItemSystemGetOptionValueFn>(g_base + fn_resolve("F_ITEMSYSTEM_GET_OPTION_VALUE_VMA", F_ITEMSYSTEM_GET_OPTION_VALUE_VMA));
     fn_item_create_perfect_item = reinterpret_cast<ItemCreatePerfectItemFn>(g_base + fn_resolve("F_ITEMSYSTEM_CREATE_PERFECT_ITEM_VMA", F_ITEMSYSTEM_CREATE_PERFECT_ITEM_VMA));
     fn_item_system_get_jewel_option_value = reinterpret_cast<ItemSystemGetJewelOptionValueFn>(g_base + fn_resolve("F_ITEMSYSTEM_GET_JEWEL_OPTION_VALUE_VMA", F_ITEMSYSTEM_GET_JEWEL_OPTION_VALUE_VMA));
+    fn_item_system_make_option = reinterpret_cast<ItemSystemMakeOptionFn>(g_base + fn_resolve("F_ITEMSYSTEM_MAKE_OPTION_VMA", F_ITEMSYSTEM_MAKE_OPTION_VMA));
+    fn_item_system_make_option_ex = reinterpret_cast<ItemSystemMakeOptionExFn>(g_base + fn_resolve("F_ITEMSYSTEM_MAKE_OPTION_EX_VMA", F_ITEMSYSTEM_MAKE_OPTION_EX_VMA));
+    fn_item_add_option_ex = reinterpret_cast<ItemAddOptionExFn>(g_base + fn_resolve("F_ITEM_ADD_OPTION_EX_VMA", F_ITEM_ADD_OPTION_EX_VMA));
     fn_math_get_random = reinterpret_cast<MathGetRandomFn>(g_base + fn_resolve("F_MATH_GET_RANDOM_VMA", F_MATH_GET_RANDOM_VMA));
     fn_inven_find_save_slot = reinterpret_cast<InvenFindSaveSlotFn>(g_base + fn_resolve("F_INVEN_FIND_SAVE_SLOT_VMA", F_INVEN_FIND_SAVE_SLOT_VMA));
     fn_inven_save_item = reinterpret_cast<InvenSaveItemFn>(g_base + fn_resolve("F_INVEN_SAVE_ITEM_VMA", F_INVEN_SAVE_ITEM_VMA));
@@ -513,8 +516,15 @@ bool bridge_init() {
     // ---- UIMix 自定义配方 Form 分派（custom-craft-recipe §4.11）----
     fn_uimix_set_type = reinterpret_cast<UIMixSetTypeFn>(
         g_base + fn_resolve("F_UIMIX_SET_TYPE_VMA", F_UIMIX_SET_TYPE_VMA));
+    // ---- UIMix 覆盖视图原生页面列表（v1.5）----
+    fn_uimix_recipe_list_set_on = reinterpret_cast<UIMixRecipeListSetOnOffFn>(
+        g_base + fn_resolve("F_UIMIX_RECIPE_LIST_SET_ON_VMA", F_UIMIX_RECIPE_LIST_SET_ON_VMA));
+    fn_uimix_recipe_list_set_off = reinterpret_cast<UIMixRecipeListSetOnOffFn>(
+        g_base + fn_resolve("F_UIMIX_RECIPE_LIST_SET_OFF_VMA", F_UIMIX_RECIPE_LIST_SET_OFF_VMA));
     fn_control_object_get_cursor = reinterpret_cast<ControlObjectGetCursorFn>(
         g_base + fn_resolve("F_CONTROL_OBJECT_GET_CURSOR_VMA", F_CONTROL_OBJECT_GET_CURSOR_VMA));
+    fn_control_object_delete_cursor = reinterpret_cast<ControlObjectDeleteCursorFn>(
+        g_base + fn_resolve("F_CONTROL_OBJECT_DELETE_CURSOR_VMA", F_CONTROL_OBJECT_DELETE_CURSOR_VMA));
     fn_popup_create_ok_from_textdata = reinterpret_cast<UiPopupMsgCreateOkFromTextDataFn>(
         g_base + fn_resolve("F_UI_POPUP_MSG_CREATE_OK_FROM_TEXT_DATA_VMA", F_UI_POPUP_MSG_CREATE_OK_FROM_TEXT_DATA_VMA));
 fn_ui_equip_update_char_equip = reinterpret_cast<UiEquipUpdateCharEquipFn>(g_base + fn_resolve("F_UIEQUIP_UPDATE_CHAR_EQUIP_VMA", F_UIEQUIP_UPDATE_CHAR_EQUIP_VMA));

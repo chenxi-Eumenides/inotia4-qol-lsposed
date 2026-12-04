@@ -171,6 +171,28 @@ static void test_lookup_c18_native_bag_layout_candidate() {
     check_c18_native_bag_layout_candidate(v038, "v0.38", false);
 }
 
+static void test_lookup_c18q_entries() {
+    // C18Q v1.3 / v1.0 的实算 md5；原版底包 + 隐藏 Lua MOD 段，无 WH4、无 C18 背包标记。
+    const uint8_t v13[16] = {0x00, 0x8e, 0xe5, 0x71, 0xab, 0x9d, 0x96, 0x4d,
+                             0xbb, 0x39, 0x2d, 0x16, 0x4f, 0x87, 0xee, 0x66};
+    const uint8_t v10[16] = {0x2b, 0xbb, 0xcd, 0x99, 0xdf, 0xc3, 0x71, 0xc6,
+                             0xce, 0x73, 0x94, 0x13, 0x34, 0x11, 0x58, 0x09};
+    const qol::GameVariant* hit = qol::game_variant_detail::lookup(v13);
+    CHECK(hit != nullptr);
+    if (hit != nullptr) {
+        CHECK(hit->series == qol::GameSeries::kC18Q);
+        CHECK(std::strcmp(hit->version_label, "v1.3") == 0);
+        CHECK(hit->capabilities == qol::kCapHiddenSegment);
+    }
+    const qol::GameVariant* older = qol::game_variant_detail::lookup(v10);
+    CHECK(older != nullptr);
+    if (older != nullptr) {
+        CHECK(older->series == qol::GameSeries::kC18Q);
+        CHECK(std::strcmp(older->version_label, "v1.0") == 0);
+        CHECK(older->capabilities == qol::kCapHiddenSegment);
+    }
+}
+
 static void test_c18_signature_detection_and_unknown_fallback() {
     const std::string paired = "prefix C18BAG01 asset C18Lbag.dat suffix";
     const std::string magic_only = "prefix C18BAG01 suffix";
@@ -326,8 +348,65 @@ static void test_lookup_miss() {
 }
 
 static void test_classify_fallback() {
-    CHECK(qol::game_variant_detail::classify_fallback(true) == qol::GameSeries::kMonster);
-    CHECK(qol::game_variant_detail::classify_fallback(false) == qol::GameSeries::kUnknown);
+    CHECK(qol::game_variant_detail::classify_fallback(true, false) == qol::GameSeries::kMonster);
+    CHECK(qol::game_variant_detail::classify_fallback(false, false) == qol::GameSeries::kUnknown);
+    CHECK(qol::game_variant_detail::classify_fallback(false, true) == qol::GameSeries::kC18Q);
+    // wh4 优先级高于 c18q。
+    CHECK(qol::game_variant_detail::classify_fallback(true, true) == qol::GameSeries::kMonster);
+}
+
+static void test_c18q_fallback() {
+    const uint8_t c18q_md5[16] = {0x00, 0x8e, 0xe5, 0x71, 0xab, 0x9d, 0x96, 0x4d,
+                                  0xbb, 0x39, 0x2d, 0x16, 0x4f, 0x87, 0xee, 0x66};
+    qol::RuntimeMarkers c18q_markers{};
+    c18q_markers.has_c18q_marker = true;
+    const qol::GameVariant fallback =
+        qol::game_variant_detail::fallback_variant(c18q_md5, c18q_markers);
+    CHECK(fallback.series == qol::GameSeries::kC18Q);
+    CHECK((fallback.capabilities & qol::kCapHiddenSegment) != 0);
+    CHECK((fallback.capabilities & qol::kCapC18NativeBagLayoutCandidate) == 0);
+    CHECK(!fallback.known);
+    CHECK(std::strcmp(fallback.version_label, "") == 0);
+    CHECK(std::memcmp(fallback.md5, c18q_md5, sizeof(c18q_md5)) == 0);
+    uint32_t sell_num = 0;
+    uint32_t sell_den = 0;
+    CHECK(qol::sell_multiplier(fallback.series, qol::contracts::kDetailSell, &sell_num, &sell_den));
+    CHECK(sell_num == 0 && sell_den == 10);
+
+    // C18Q 标记不得携带 C18 背包语义位；wh4 同时在场时按 kMonster 分类且无 C18Q 能力位。
+    qol::RuntimeMarkers conflicted = c18q_markers;
+    conflicted.has_wh4_marker = true;
+    conflicted.has_wh4_executable_marker = true;
+    const qol::GameVariant monster = qol::game_variant_detail::fallback_variant(c18q_md5, conflicted);
+    CHECK(monster.series == qol::GameSeries::kMonster);
+    CHECK((monster.capabilities & qol::kCapHiddenSegment) == 0);
+    CHECK((monster.capabilities & qol::kCapC18NativeBagLayoutCandidate) == 0);
+    CHECK(!monster.known);
+}
+
+static void test_c18q_mapping_marker_requires_executable() {
+    const auto bytes = [](const std::string& text) {
+        return reinterpret_cast<const uint8_t*>(text.data());
+    };
+    const std::string payload = "prefix i4lua_init suffix";
+
+    qol::RuntimeMarkers executable{};
+    const qol::MemoryMappingView exec_view{bytes(payload), payload.size(), "r-xp",
+                                           "/data/app/package/lib/arm64-v8a/libgame.so"};
+    qol::collect_mapping_markers(exec_view, executable);
+    CHECK(executable.has_c18q_marker);
+
+    qol::RuntimeMarkers readable{};
+    const qol::MemoryMappingView read_view{bytes(payload), payload.size(), "r--p",
+                                           "/data/app/package/lib/arm64-v8a/libgame.so"};
+    qol::collect_mapping_markers(read_view, readable);
+    CHECK(!readable.has_c18q_marker);
+
+    qol::RuntimeMarkers other_library{};
+    const qol::MemoryMappingView other_view{bytes(payload), payload.size(), "r-xp",
+                                            "/data/app/package/lib/arm64-v8a/libother.so"};
+    qol::collect_mapping_markers(other_view, other_library);
+    CHECK(!other_library.has_c18q_marker);
 }
 
 static void test_c18_gem_table_supported() {
@@ -367,6 +446,7 @@ static void test_series_names() {
     CHECK(std::strcmp(qol::game_series_name(qol::GameSeries::kC18), "c18") == 0);
     CHECK(std::strcmp(qol::game_series_name(qol::GameSeries::kFantasy), "fantasy") == 0);
     CHECK(std::strcmp(qol::game_series_name(qol::GameSeries::kRampage), "rampage") == 0);
+    CHECK(std::strcmp(qol::game_series_name(qol::GameSeries::kC18Q), "c18q") == 0);
 }
 
 static void test_sell_multipliers() {
@@ -380,6 +460,8 @@ static void test_sell_multipliers() {
         {qol::GameSeries::kOverhaul, 7, 10},
         {qol::GameSeries::kMonster, 7, 10},
         {qol::GameSeries::kC18, 17, 20},
+        // C18Q 是原版底包 + Lua MOD，出售倍率沿用原版 0/10，不是 kC18 的 17/20。
+        {qol::GameSeries::kC18Q, 0, 10},
         {qol::GameSeries::kFantasy, 0, 10},
         {qol::GameSeries::kRampage, 7, 10},
         {qol::GameSeries::kUnknown, 0, 10},
@@ -424,10 +506,13 @@ int main() {
     test_lookup_fantasy_entry();
     test_lookup_rampage_entry();
     test_lookup_c18_native_bag_layout_candidate();
+    test_lookup_c18q_entries();
     test_c18_signature_detection_and_unknown_fallback();
     test_runtime_mapping_fixture_filters_and_table_authority();
     test_lookup_miss();
     test_classify_fallback();
+    test_c18q_fallback();
+    test_c18q_mapping_marker_requires_executable();
     test_c18_gem_table_supported();
     test_series_names();
     test_sell_multipliers();

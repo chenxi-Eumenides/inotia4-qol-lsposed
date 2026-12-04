@@ -426,6 +426,7 @@ const char* series_display_name(const char* series) {
     if (std::strcmp(series, "overhaul") == 0) return "盗版大修";
     if (std::strcmp(series, "monster") == 0) return "Monster版";
     if (std::strcmp(series, "c18") == 0) return "C18版";
+    if (std::strcmp(series, "c18q") == 0) return "C18Q版";
     if (std::strcmp(series, "fantasy") == 0) return "幻想版";
     if (std::strcmp(series, "rampage") == 0) return "狂暴版";
     return "未知版本";

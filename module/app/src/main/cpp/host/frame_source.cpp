@@ -27,6 +27,7 @@
 #include "infra/log/qol_log.h"
 #include "game/access/patches.h"
 #include "game/access/game_access.h"
+#include "game/access/save.h"
 #include "game/access/save_transaction.h"
 #include "game/adapter_ports/game_host_port.h"
 #include "hooks/registry.h"
@@ -345,6 +346,70 @@ void host_save_transition_cancel_thunk(uint64_t transition) {
     (void)qol::host::save_route::dispatch_native_call_for_plugin("core.save", &call, &status);
 }
 
+// ---- 同帧读档确认（save-serial-confirm）----
+
+// kPendingInfo 派发体：core pending 只读查询（transition=token、slot=target、
+// reserved=kind、state=kDone/kPending）。宿主 thunk 与确认门共用，避免双份派发代码。
+bool core_save_pending_info(uint64_t* out_token, int32_t* out_slot, uint32_t* out_kind) {
+    if (out_token != nullptr) *out_token = 0;
+    if (out_slot != nullptr) *out_slot = -1;
+    if (out_kind != nullptr) *out_kind = 0;
+    contracts::QolSaveNativeCall call{};
+    call.size = sizeof(call);
+    call.kind = static_cast<uint32_t>(contracts::QolSaveCallKind::kPendingInfo);
+    call.target_slot = -1;
+    call.class_index = -1;
+    call.origin = static_cast<uint32_t>(contracts::QolSaveOrigin::kOrdinary);
+    contracts::QolSaveDomainStatus status{};
+    status.size = sizeof(status);
+    const QolResult result =
+        qol::host::save_route::dispatch_native_call_for_plugin("core.save", &call, &status);
+    if (out_token != nullptr) *out_token = status.transition;
+    if (out_slot != nullptr) *out_slot = status.slot;
+    if (out_kind != nullptr) *out_kind = status.reserved;
+    return contracts::succeeded(result) &&
+           status.state == static_cast<uint32_t>(contracts::QolSaveState::kDone);
+}
+
+// 只读查询 core 未决转换：patch/game 层重试与 bypass scope 的输入；core pending 是
+// 唯一真相（不依赖会被清空的 game 层 g_pending_transition 镜像）。
+bool host_save_pending_info(uint64_t* out_token, int32_t* out_slot, uint32_t* out_kind) {
+    return core_save_pending_info(out_token, out_slot, out_kind);
+}
+
+// SetState(0) 前的同帧确认门：无 pending kResume 时直接 Idle（不派发）；对象有效性
+// （主控/背包必要对象）是 game 层事实，经 call.class_index 携带给 core.save 门裁决
+// （缺失同样落「门已运行」标记，外层 ProcessMapChange wrapper 返回时同帧 cancel）。
+uint32_t host_save_try_confirm_on_play_entry() {
+    uint64_t pending_token = 0;
+    int32_t pending_target = -1;
+    uint32_t pending_kind = 0;
+    if (!core_save_pending_info(&pending_token, &pending_target, &pending_kind) ||
+        pending_kind != static_cast<uint32_t>(contracts::QolSaveTransitionKind::kResume)) {
+        return contracts::kQolPlayConfirmIdle;
+    }
+    contracts::QolSaveNativeCall call{};
+    call.size = sizeof(call);
+    call.kind = static_cast<uint32_t>(contracts::QolSaveCallKind::kTryConfirmOnPlay);
+    call.target_slot = pending_target;
+    // kTryConfirmOnPlay 借用 class_index 携带 game 层对象有效性（1=就绪）。
+    call.class_index = qol::game::save_play_objects_ready() ? 1 : 0;
+    call.origin = static_cast<uint32_t>(contracts::QolSaveOrigin::kOrdinary);
+    contracts::QolSaveDomainStatus status{};
+    status.size = sizeof(status);
+    const QolResult result =
+        qol::host::save_route::dispatch_native_call_for_plugin("core.save", &call, &status);
+    if (!contracts::succeeded(result) ||
+        status.state == static_cast<uint32_t>(contracts::QolSaveState::kFailed))
+        return contracts::kQolPlayConfirmFailed;
+    return status.state;  // kPending→Idle / kDone→Done（值域对齐）。
+}
+
+// ProcessMapChange+0x198 被 call patch 改指 wrapper 后，原版 SetState(0) 的复刻点。
+void host_gamestate_set_state_0() {
+    if (fn_gamestate_set_state != nullptr) fn_gamestate_set_state(0);
+}
+
 // W31：contracts 帧点位常量必须与 infra scheduler 同值（0=渲染前、1=逻辑前）。
 static_assert(kQolRuntimeFramePointRenderPre ==
                   static_cast<int32_t>(qol::infra::FramePoint::kRenderPre),
@@ -364,6 +429,9 @@ const QolRuntimeHooksApi kQolRuntimeHooksApi{
     &qol::game::save_load_bypass_begin,
     &qol::game::save_load_bypass_end,
     &qol::game::save_has_unready_load_transition,
+    &host_save_pending_info,
+    &host_save_try_confirm_on_play_entry,
+    &host_gamestate_set_state_0,
 };
 
 }  // namespace

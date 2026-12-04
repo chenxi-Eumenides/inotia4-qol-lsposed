@@ -84,6 +84,13 @@ int save_is_ok() {
     return fn_save_is_ok == nullptr ? -1 : (fn_save_is_ok() != 0 ? 1 : 0);
 }
 
+bool save_play_objects_ready() {
+    // 与 save_game() 的世界就绪前置同源：主控角色缺失即世界对象未就绪（进档异步加载期
+    // 调保存链会解引用空角色指针）。背包槽数组指针属同一初始化批次，主控就绪即代表
+    // 背包/地图记录可用；这里只校验崩溃风险的对象，不做地图 id 猜测。
+    return member_or_null(0) != nullptr;
+}
+
 bool save_load_deps_ready() {
     return fn_save_load_data != nullptr && fn_mem_free != nullptr;
 }
@@ -264,7 +271,7 @@ std::string enter_slot_locked(int32_t slot) {
     void* slot_struct = fn_save_get_save_slot(slot);
     if (slot_struct == nullptr || fn_saveslot_get_hero(slot_struct) == nullptr) return op_err("slot corrupt");
     // P3c：所有读档入口统一先进入 core.save 转换状态机（prepare_detach 拒绝时阻断原版
-    // 转换；确认序由 core.save 在 RenderPre 完成）。
+    // 转换；确认序由 ProcessMapChange SetState(0) 前的同帧串行门完成）。
     uint64_t transition = 0;
     {
         const auto& hooks = contracts::qol_runtime_hooks();
@@ -284,19 +291,13 @@ std::string enter_slot_locked(int32_t slot) {
     uint8_t** flag_ptr = reinterpret_cast<uint8_t**>(g_base + G_GAME_RESUME_FLAG_GOT_VMA);
     if (*flag_ptr != nullptr) **flag_ptr = 0;
     const bool handle_transition = begin_item_handle_lifecycle_transition();
-    // 与按钮读档共用受控转换上下文：统一设置未就绪 transition + invocation，作用域释放。
-    const uint64_t bypass = save_load_bypass_begin(
-        transition, slot, static_cast<uint32_t>(contracts::QolSaveCallKind::kResume));
-    if (bypass == 0) {
-        if (handle_transition) finish_item_handle_lifecycle_transition(false);
-        return op_err("enter slot bypass scope unavailable");
-    }
+    // loading bypass scope 已收窄到 SAVE_LoadCharacterAll（SAVE_LoadCharacterAll hook
+    // wrapper 建管），本入口不再围绕 GAME_StartResumeGame 建宽 scope。
     int r = fn_game_start_resume_game(slot);
-    save_load_bypass_end(bypass);
     if (handle_transition) finish_item_handle_lifecycle_transition(r != 0);
     else if (r != 0) invalidate_all_item_handles();
     if (!r) return op_err("enter slot failed");
-    transition_guard.disarmed = true;  // 原版已启动：确认序接管 token。
+    transition_guard.disarmed = true;  // 原版已启动：同帧串行确认门接管 token。
 
     // v0.4.49：进档后清理残留教学暂停——obj170=6（药水教学）是持久状态，
     // 回主菜单（GAMESTATE_SetState(4)）与 GAME_StartResumeGame 均不清理，

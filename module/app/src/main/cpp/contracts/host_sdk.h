@@ -260,6 +260,8 @@ using QolHooksInterceptBlocksFn = int32_t (*)(const char* resource_id, void* ctx
 
 // PopupState 的跨边界 POD 镜像。backup 必须完整保留原版 0x40 字节状态，slot/state_id
 // 仅由宿主定位并填充；插件只持有该快照并通过 hooks API 交还宿主。
+// generation 与 hooks::PopupStateEntry 同义（acquire 写入、restore 失效）：restore 前
+// 宿主据此核对「entry 仍是本次 acquire」，pop 延迟提交或条目被重建时拒绝写回。
 struct QolPopupStateHooks {
     void (*enter)();
     void (*process)();
@@ -272,6 +274,7 @@ struct QolPopupStateEntry {
     uint8_t backup[0x40];
     uint8_t* slot;
     int32_t state_id;
+    uint64_t generation;
 };
 
 // 动态 UI 描述按钮槽的类型化绑定句柄。槽地址、写入和还原均由宿主执行。

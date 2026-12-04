@@ -9,6 +9,7 @@
 #include "../model/result.h"
 #include "../table/text_table.h"
 #include "feature.h"
+#include "overlay.h"
 #include "../plugin.h"
 
 // ===========================================================================
@@ -19,17 +20,18 @@
 //   本文件 = **界面**。配方判定与扣料/产物决策调用同插件父命名空间的结果 API
 //   （custom_recipe::craft_result_api()），不再经 capability registry。
 //
-// 挂钩清单（同一 UIMix 函数只挂一次，声明的 12 条资源由宿主安装）：
+// 挂钩清单（同一 UIMix 函数只挂一次，声明的 9 条资源由宿主安装）：
 //   · UIMix_ButtonInvenItemSelectExe  放料
 //   · UIMix_ButtonMixingExe           合成按钮
 //   · UIMix_ButtonMenuListExe         页签（进入视图）
-//   · UIMix_ButtonRecipeExe           配方点击
+//   · UIMix_ButtonRecipeExe           配方点击（覆盖视图页面行命中 → 组件消费切页；普通行转调原版）
 //   · MIXSYSTEM_MakeItem              产物
-//   · X_TEXTCTRL_SetTextControl       描述文本落点（装饰性）
-//   · ControlItem_Draw / ITEM_DrawPorting  3 格填入格不显示整堆数量（装饰性）
 //   · UIMix_ButtonRecipeDraw / UIMix_Draw / UIMix_ButtonMenuListDraw  模块文案窗口（装饰性）
-//   · UIMix_ResetStuffItemControl     清空填入格 → 补选中第一个空格（装饰性，但**不随开关门控**：
-//     清空可能来自模块 3 格配方，也可能来自原版成功链，两者都需要它）
+//   · ControlItem_Draw / ITEM_DrawPorting  3 格填入格不显示整堆数量（装饰性）
+//   · UIMix_ResetStuffItemControl     清空填入格 → 补选中第一个空格（装饰性）：
+//     原版清空始终执行；补选只在覆盖页会话激活时附加（craft_reselect_mode_active），
+//     清空可能来自模块 3 格配方、升阶页或委托原版成功链，也可能来自 type0/2/4
+//     变体自带合成——后者必须保持原版选中行为。
 
 namespace qol::features::custom_recipe::ui {
 namespace {
@@ -42,11 +44,13 @@ constexpr const char* kResourceMixing = "hook:UIMix_ButtonMixingExe";
 constexpr const char* kResourceMakeItem = "hook:MIXSYSTEM_MakeItem";
 constexpr const char* kResourceMenu = "hook:UIMix_ButtonMenuListExe";
 constexpr const char* kResourceRecipe = "hook:UIMix_ButtonRecipeExe";
-constexpr const char* kResourceSetDescText = "hook:X_TEXTCTRL_SetTextControl";
 constexpr const char* kResourceControlItemDraw = "hook:ControlItem_Draw";
 constexpr const char* kResourceItemDrawPorting = "hook:ITEM_DrawPorting";
 constexpr const char* kResourceButtonRecipeDraw = "hook:UIMix_ButtonRecipeDraw";
 constexpr const char* kResourceUimixDraw = "hook:UIMix_Draw";
+constexpr const char* kResourceUimixProcess = "hook:UIMix_Process";
+constexpr const char* kResourceSceneTerminate = "hook:Scene_Terminate_POPUP_SC_MIX";
+constexpr const char* kResourceSceneEvent = "hook:Scene_Event_POPUP_SC_MIX";
 constexpr const char* kResourceMenuListDraw = "hook:UIMix_ButtonMenuListDraw";
 constexpr const char* kResourceResetStuff = "hook:UIMix_ResetStuffItemControl";
 
@@ -71,25 +75,62 @@ PendingTierUpConfirm g_pending_tier_up;
 
 UIMixButtonMenuListExeFn g_backup_menu = nullptr;
 UIMixButtonRecipeExeFn g_backup_recipe = nullptr;
-XTextCtrlSetTextControlFn g_backup_set_desc_text = nullptr;
 ControlItemDrawFn g_backup_control_item_draw = nullptr;
 ItemDrawPortingFn g_backup_item_draw_porting = nullptr;
 UIMixButtonRecipeDrawFn g_backup_button_recipe_draw = nullptr;
 UIMixDrawFn g_backup_uimix_draw = nullptr;
+UIMixProcessFn g_backup_uimix_process = nullptr;
+UIMixProcessFn g_backup_scene_terminate = nullptr;
+UIMixSceneEventFn g_backup_scene_event = nullptr;
 UIMixButtonMenuListDrawFn g_backup_menu_list_draw = nullptr;
 UIMixResetStuffItemControlFn g_backup_reset_stuff = nullptr;
+
+const contracts::TextLayerApi* g_text_api = nullptr;
+uint64_t g_text_subscription = 0;
+bool g_title_text_pending = false;
+
+// 结果 API 在父命名空间；同进程直接调用，不做能力查找。
+const result::CraftResultApi* craft_api() { return &craft_result_api(); }
+
+const char* title_text_consumer(uint32_t text_id, const char* current, void*) {
+    // 一次订阅同时处理标题与描述：
+    //   标题 = UIMix_Draw 内第一次 GetText（g_title_text_pending 标记）。
+    //   标题只在覆盖视图打开（kCraft/kUpgrade）时替换；菜单态（kNone）必须显示
+    //   原「融合器」。pending 仍要消费，否则残留到下一帧会误替换首个命中文本。
+    if (g_title_text_pending) {
+        g_title_text_pending = false;
+        const UiMode mode = ui_mode();
+        if (current_text_scope() == kTextScopePanelTitle &&
+            (mode == UiMode::kCraft || mode == UiMode::kUpgrade)) {
+            return mode == UiMode::kUpgrade ? "升阶" : "合成";
+        }
+    }
+    if (craft_panel_state() == 1 && ui_mode() != UiMode::kNone && text_id != 0) {
+        // 覆盖视图行文本（页面行「合成/升阶」等）由合成面板组件按 text_id 查询替换。
+        const char* replacement = nullptr;
+        if (overlay_text_lookup(text_id, &replacement) && replacement != nullptr) {
+            return replacement;
+        }
+    }
+    // 原生 type1 描述：进入 QoL 前已把变体 mixType 归零，这里按原文本替换为模块文案；
+    // 5% 提示作为同一字符串的第二行随文本控制一起绘制。
+    if (craft_panel_state() == 1 && current_text_scope() == kTextScopePanelTitle &&
+        craft_api()->desc_should_replace(craft_mix_type(), current)) {
+        const char* description = overlay_description_text();
+        if (description != nullptr && description[0] != '\0') return description;
+    }
+    return current;
+}
 
 // 3 格填入格「不显示整堆数量」：ControlItem_Draw 识别到本模式填入格时置位，ITEM_DrawPorting
 // 把 show_count 压成 0（只影响本模式填入格；背包等其它界面数量照常）。
 std::atomic<bool> g_drawing_three_slot_slot{false};
 
-// 结果 API 在父命名空间；同进程直接调用，不做能力查找。
-const result::CraftResultApi* craft_api() { return &craft_result_api(); }
-
 bool core_backups_ready_impl() {
     return g_backup_place != nullptr && g_backup_mixing != nullptr &&
-           g_backup_make_item != nullptr && g_backup_menu != nullptr &&
-           g_backup_recipe != nullptr;
+           g_backup_make_item != nullptr && g_backup_uimix_draw != nullptr &&
+           g_backup_uimix_process != nullptr && g_backup_scene_terminate != nullptr &&
+           g_backup_scene_event != nullptr;
 }
 
 // 物品类别 = `item + I_TYPE`(u16) 的 bits6-15；对用到的类别而言 == itemId。
@@ -144,6 +185,8 @@ bool valid_item_type(contracts::QolItemType type) {
         case QolItemType::kSynthSet:
         case QolItemType::kOther:
         case QolItemType::kGemRemover:
+        case QolItemType::kApplyMaterial:
+        case QolItemType::kGemEnhanceScroll:
             return true;
     }
     return false;
@@ -248,6 +291,7 @@ void on_cancel_three_slot() {
 // 3 格合成的 YesNo 确认回调（经 x3 传入，void() 形态；原版该槽位是 UIMix_StartMix@0xc0870）。
 // 上下文只能用模块自有全局（x6/param 会被原版当钱数渲染）。结果由结果层回传，界面按枚举收尾。
 void on_confirm_three_slot() {
+    overlay_mark_action_dirty();
     const result::CraftResultApi* api = craft_api();
     result::CraftExecuteInput in{};
     if (craft_read_stuff_categories(in.slot_categories).ok != kQolOk) {
@@ -294,6 +338,10 @@ void on_confirm_three_slot() {
                 craft_category_held_count(categories[2]),
             };
             g_startmix_delegate.store(true, std::memory_order_release);
+            // 原版 StartMix 清格/刷新会把选中袋重置回原版袋 0：先保存，成功后写回并
+            // 只刷新当前袋（委托失败时袋未被改动，无需恢复）。
+            int32_t pre_delegate_bag = -1;
+            (void)craft_read_current_bag(&pre_delegate_bag);
             if (!craft_delegate_start_mix(delegated_mix_type)) {
                 g_startmix_delegate.store(false, std::memory_order_release);
                 craft_show_craft_unavailable();
@@ -312,6 +360,9 @@ void on_confirm_three_slot() {
                 return;
             }
             g_startmix_delegate.store(false, std::memory_order_release);
+            // 委托成功收尾：写回执行前的选中袋并只刷新当前袋内容。
+            if (pre_delegate_bag >= 0) (void)craft_set_current_bag(pre_delegate_bag);
+            craft_refresh_inventory_preserving_bag();
             uint16_t after_categories[kStuffSlotCount]{};
             const QolResult after_read = craft_read_stuff_categories(after_categories);
             if (after_read.ok != kQolOk) {
@@ -466,8 +517,10 @@ void place_execute(void* ctrl) {
     // 清格（UIMix_InitMixingState / UIMix_ResetStuffItemControl）只清控件指针，不存在把
     // 目标格物品写回 INVEN 的路径，扩展物品无丢失风险。
     const contracts::QolItemHandle selected = craft_selected_inventory_item();
-    if (selected.slot != 0 && selected.generation != 0 &&
-        selected_item_outside_native_inven(selected)) {
+    if (selected.slot != 0 && selected.generation != 0) {
+        // 覆盖视图的升阶布局可能是 type 2/3（C18Q type 3 为符文页），原生放料会按该页
+        // 的校验拒绝装备/宝石；目标格语义只有 ControlItem_SetItem，统一直写，避免依赖
+        // 变体页面的 CheckMixture。
         craft_desc_set_off();
         craft_set_target_slot_item(selected);
     } else {
@@ -510,6 +563,7 @@ void on_cancel_tier_up() {
 
 void on_confirm_tier_up() {
     if (!g_pending_tier_up.active) return;
+    overlay_mark_action_dirty();
     const contracts::QolItemHandle target = g_pending_tier_up.target;
     const uint32_t mix_type = g_pending_tier_up.mix_type;
     g_pending_tier_up = {};
@@ -527,6 +581,9 @@ void on_confirm_tier_up() {
         craft_show_state_changed();
         return;
     }
+    // StartMix 成功后会刷新背包并把选中袋重置回原版袋 0：执行前保存当前袋。
+    int32_t saved_bag = -1;
+    (void)craft_read_current_bag(&saved_bag);
     if (!craft_delegate_start_mix_with_cost(mix_type, 0)) {
         craft_show_craft_unavailable();
         log_message(kLogWarn,
@@ -534,13 +591,19 @@ void on_confirm_tier_up() {
                     mix_type);
         return;
     }
+    // 委托成功：原版 StartMix 内部清格/刷新会把选中袋重置回原版袋 0，
+    // 写回执行前保存的袋并只刷新当前袋收尾。
+    if (saved_bag >= 0) (void)craft_set_current_bag(saved_bag);
+    craft_refresh_inventory_preserving_bag();
     // 不置 g_startmix_delegate：产物必须继续由 MakeItem wrapper 走模块升阶分支。
 }
 
 // ---------------------------------------------------------------------------
 // wrapper：合成按钮（UIMix_ButtonMixingExe）
 // ---------------------------------------------------------------------------
-void craft_execute(void* ctrl) {
+// 模块主动作完整判定链：3 格隐式配方 → 升阶门禁 → 模块确认弹窗。原生合成按钮 hook
+// 与覆盖视图的动作入口（execute_primary）共用这一实现。
+void execute_primary_impl(void* ctrl) {
     if (g_backup_mixing == nullptr) return;
     const result::CraftResultApi* api = craft_api();
     const uint32_t mix_type = craft_mix_type();
@@ -556,6 +619,28 @@ void craft_execute(void* ctrl) {
             log_message(kLogWarn,
                         "three slot prepare skipped reason=stuff read failed mixType=%u",
                         mix_type);
+            return;
+        }
+        // 空输入不进入 reset/refresh：原版 UIMix_RefreshInvenItem 会把袋签重置到原版袋 0，
+        // 而扩展袋投影不会随之切换，表现为「袋签变了但内容没变」。只提示材料不足。
+        bool any_filled = false;
+        for (int i = 0; i < 3; ++i) {
+            if (in.slot_categories[i] != 0) any_filled = true;
+        }
+        if (!any_filled) {
+            craft_show_text(kTextInsufficientMaterial);
+            return;
+        }
+        // C18Q 原生三格配方（3×混沌宝石 / 同套 3 符文）仍由变体逻辑产出：QoL 页面
+        // 只负责呈现；命中后转调原版合成入口。进入页面时已清空旧填入格并把 mixType
+        // 归零，因此不会把上一次原生符文页的残留状态误当成当前配方。
+        if (api->is_c18q_native_three_slot != nullptr &&
+            api->is_c18q_native_three_slot(in.slot_categories)) {
+            log_message(kLogDebug, "three slot c18q native delegate mixType=%u slots=%u,%u,%u",
+                        mix_type, static_cast<unsigned>(in.slot_categories[0]),
+                        static_cast<unsigned>(in.slot_categories[1]),
+                        static_cast<unsigned>(in.slot_categories[2]));
+            g_backup_mixing(ctrl);
             return;
         }
         switch (api->prepare(&in)) {
@@ -630,13 +715,9 @@ void craft_execute(void* ctrl) {
         default:
             break;
     }
-    if (!selected_item_outside_native_inven(target)) {
-        g_backup_mixing(ctrl);
-        return;
-    }
-    // 扩展袋目标：Monster 改版在 UIMix_ButtonMixingExe type 3 分支读 I_ENCHANT bits6-10；
-    // 扩展物品该字段为 0 时跳进未初始化 x7 的共享扣钱块并 SIGSEGV（libgame+0xC44AC）。
-    // 不转调原版按钮，改用同一 Yes/No 文案 + 零费用 StartMix，避开该分支。
+    // 覆盖视图统一走模块确认 + 零费用 StartMix：不转调原版合成按钮，避开变体 type 2/3
+    // 页面的 CheckMixture/未初始化分支；产物仍由 MIXSYSTEM_MakeItem hook 升级。
+    (void)ctrl;
     craft_desc_set_off();
     g_pending_tier_up.target = target;
     g_pending_tier_up.mix_type = mix_type;
@@ -649,6 +730,15 @@ void craft_execute(void* ctrl) {
                     mix_type, static_cast<unsigned int>(target.slot),
                     static_cast<unsigned int>(target.generation));
     }
+}
+
+// ---------------------------------------------------------------------------
+// wrapper：合成按钮（UIMix_ButtonMixingExe）
+// ---------------------------------------------------------------------------
+// 覆盖视图激活时动作由合成面板组件消费（组件内部路由页面动作）；未激活保持原版判定链。
+void craft_execute(void* ctrl) {
+    if (overlay_on_action(ctrl)) return;
+    execute_primary_impl(ctrl);
 }
 
 // ---------------------------------------------------------------------------
@@ -684,6 +774,9 @@ int make_item_execute(int32_t mix_type, void** out_item) {
 // ---------------------------------------------------------------------------
 void menu_execute(void* ctrl) {
     if (g_backup_menu != nullptr) g_backup_menu(ctrl);
+    // 原版页签进入始终执行；补选首空槽会改写游戏选中状态，只在覆盖页会话激活
+    // （合成/升阶页）时附加。覆盖页未激活的原生页签进入保持原版行为。
+    if (!craft_reselect_mode_active()) return;
     select_on_view_enter();
 }
 
@@ -691,6 +784,11 @@ void menu_execute(void* ctrl) {
 // wrapper：配方点击（UIMix_ButtonRecipeExe）
 // ---------------------------------------------------------------------------
 void recipe_execute(void* ctrl) {
+    // 覆盖视图的页面行（第 0/1 行 = 合成/升阶）也是原生 ControlButton，点击会进入本函数。
+    // 命中页面行时交合成面板组件消费并直接返回：不转调原生 ButtonRecipeExe
+    //（否则会选中原生配方并改写 mixType，覆盖视图不依赖原版配方选择）。
+    // 组件未激活或普通原版配方行（未命中）走下方原逻辑。
+    if (overlay_on_row_control(ctrl)) return;
     if (g_backup_recipe == nullptr) return;
     const int64_t clicked_type = craft_ui_type();
     const int64_t prev_selected = craft_selected_recipe_at(clicked_type);
@@ -710,26 +808,6 @@ void recipe_execute(void* ctrl) {
         }
     }
     select_on_view_enter();
-}
-
-// ---------------------------------------------------------------------------
-// wrapper：描述文案替换（X_TEXTCTRL_SetTextControl）
-// ---------------------------------------------------------------------------
-// 本 hook 可能处于 UI 事件路径，不得有任何级别日志（R4；诊断走 debug + 有界预算）。
-void set_desc_text_execute(void* ctrl, const char* text, uint32_t width, uint32_t f1, uint32_t f2,
-                           int32_t f3) {
-    if (g_backup_set_desc_text == nullptr) return;
-    const result::CraftResultApi* api = craft_api();
-    if (api->desc_should_replace(craft_mix_type(), text)) {
-        constexpr size_t kLen = sizeof(kModuleRecipeDesc) - 1;
-        auto* buf = const_cast<char*>(text);
-        for (size_t n = 0; n < kLen; ++n) buf[n] = kModuleRecipeDesc[n];
-        buf[kLen] = '\0';
-        if (log_budget_take()) {
-            log_message(kLogDebug, "desc replaced mixType=%u", craft_mix_type());
-        }
-    }
-    g_backup_set_desc_text(ctrl, text, width, f1, f2, f3);
 }
 
 void control_item_draw_execute(void* ctrl) {
@@ -762,9 +840,35 @@ void button_recipe_draw_execute(void* ctrl) {
     if (g_backup_button_recipe_draw != nullptr) g_backup_button_recipe_draw(ctrl);
 }
 
+void uimix_process_execute() {
+    if (g_backup_uimix_process != nullptr) g_backup_uimix_process();
+    // 控件创建/状态切换只在原生 Process 阶段执行，绘制阶段只绘制。
+    // 页面行点击的切页由合成面板组件在其内部处理，原生 hook 不直接切页。
+    overlay_process();
+}
+
 void uimix_draw_execute() {
     TextScopeGuard scope(kTextScopePanelTitle);
+    // UIMix_Draw 的第一次文本读取就是标题；只替换这一次，避免影响描述/配方文案。
+    g_title_text_pending = true;
     if (g_backup_uimix_draw != nullptr) g_backup_uimix_draw();
+    g_title_text_pending = false;
+    overlay_draw();
+}
+
+void scene_terminate_mix_execute() {
+    log_message(kLogInfo, "overlay scene terminate reason=scene_terminate");
+    // 先清理模块控件，再让游戏销毁 UIMix 子树；否则模块保存的句柄会悬垂。
+    overlay_terminate();
+    if (g_backup_scene_terminate != nullptr) g_backup_scene_terminate();
+}
+
+uint64_t scene_event_mix_execute(uint64_t event, uint64_t param, uint64_t param2) {
+    // 配方列表展开时由场景事件按两行绝对矩形命中选择页面：原生行 ExecuteProc 在
+    // C18Q 面板触摸链上不可靠（实测点击无回调），坐标命中不依赖控件事件分发。
+    if (overlay_page_list_event(event, param)) return 1;
+    if (g_backup_scene_event != nullptr) return g_backup_scene_event(event, param, param2);
+    return 0;
 }
 
 void menu_list_draw_execute(void* ctrl) {
@@ -773,16 +877,22 @@ void menu_list_draw_execute(void* ctrl) {
 }
 
 // ---------------------------------------------------------------------------
-// wrapper：清空填入格（UIMix_ResetStuffItemControl）——**不随开关门控**
+// wrapper：清空填入格（UIMix_ResetStuffItemControl）
 // ---------------------------------------------------------------------------
 void reset_stuff_execute() {
     if (g_backup_reset_stuff == nullptr) return;
+    // 原版清空始终执行；补选首空槽是 QoL 会话行为，只在覆盖页会话激活（合成/升阶页）
+    // 时附加。type0 药水、type2 装备继承、type4 传说装备等变体自带合成链的原版清空
+    // 必须保持原版选中行为，QoL 不得改写。补选判据用 ui_mode 而非覆盖页 g_active：
+    // g_active 在组件 start 返回后才置 true，覆盖不到启动期原生 enter_view 链上的
+    // 首次进入补选（ui_mode 在 start 前已置位）。
     g_backup_reset_stuff();
+    if (!craft_reselect_mode_active()) return;
     craft_select_first_empty_stuff_slot();
 }
 
 // ---------------------------------------------------------------------------
-// 12 条资源声明（5 核心 required/fail-closed + 7 装饰 optional/fail-soft）
+// 9 条资源声明（7 核心 required/fail-closed + 2 装饰 optional/fail-soft）
 // ---------------------------------------------------------------------------
 // gate=nullptr：资源跟随插件 lifecycle（唯一开关 custom_recipe.recipes）。
 #define CRAFT_CLAIM(ID, SYM, HANDLER, REQ, FAIL)                                         \
@@ -794,7 +904,8 @@ void reset_stuff_execute() {
     }
 
 const contracts::ResourceClaim kClaims[] = {
-    // 5 核心：任一失败即整体回滚（required/fail-closed）。
+    // 7 核心 required/fail-closed：放料、合成、产物、UIMix 绘制/Process 宿主与场景进出
+    //（入口按钮与左侧覆盖视图）。
     CRAFT_CLAIM("hook:UIMix_ButtonInvenItemSelectExe", "F_UIMIX_BUTTON_INVEN_ITEM_SELECT_EXE_VMA",
                 &place_execute, contracts::ResourceRequirement::kRequired,
                 contracts::ResourceFailure::kFailClosed),
@@ -804,39 +915,33 @@ const contracts::ResourceClaim kClaims[] = {
     CRAFT_CLAIM("hook:MIXSYSTEM_MakeItem", "F_MAKE_MIX_VMA", &make_item_execute,
                 contracts::ResourceRequirement::kRequired,
                 contracts::ResourceFailure::kFailClosed),
-    CRAFT_CLAIM("hook:UIMix_ButtonMenuListExe", "F_UIMIX_BUTTON_MENU_LIST_EXE_VMA", &menu_execute,
-                contracts::ResourceRequirement::kRequired,
-                contracts::ResourceFailure::kFailClosed),
-    CRAFT_CLAIM("hook:UIMix_ButtonRecipeExe", "F_UIMIX_BUTTON_RECIPE_EXE_VMA", &recipe_execute,
-                contracts::ResourceRequirement::kRequired,
-                contracts::ResourceFailure::kFailClosed),
-    // 7 装饰：失败只 degraded、不拖垮核心链。
-    CRAFT_CLAIM("hook:X_TEXTCTRL_SetTextControl", "F_XTEXTCTRL_SET_TEXT_CONTROL_VMA",
-                &set_desc_text_execute, contracts::ResourceRequirement::kOptional,
-                contracts::ResourceFailure::kFailSoft),
-    CRAFT_CLAIM("hook:ControlItem_Draw", "F_CONTROL_ITEM_DRAW_VMA", &control_item_draw_execute,
-                contracts::ResourceRequirement::kOptional,
-                contracts::ResourceFailure::kFailSoft),
-    CRAFT_CLAIM("hook:ITEM_DrawPorting", "F_ITEM_DRAW_PORTING_VMA", &item_draw_porting_execute,
-                contracts::ResourceRequirement::kOptional,
-                contracts::ResourceFailure::kFailSoft),
-    CRAFT_CLAIM("hook:UIMix_ButtonRecipeDraw", "F_UIMIX_BUTTON_RECIPE_DRAW_VMA",
-                &button_recipe_draw_execute, contracts::ResourceRequirement::kOptional,
-                contracts::ResourceFailure::kFailSoft),
     CRAFT_CLAIM("hook:UIMix_Draw", "F_UIMIX_DRAW_VMA", &uimix_draw_execute,
-                contracts::ResourceRequirement::kOptional, contracts::ResourceFailure::kFailSoft),
-    CRAFT_CLAIM("hook:UIMix_ButtonMenuListDraw", "F_UIMIX_BUTTON_MENU_LIST_DRAW_VMA",
-                &menu_list_draw_execute, contracts::ResourceRequirement::kOptional,
-                contracts::ResourceFailure::kFailSoft),
+                contracts::ResourceRequirement::kRequired, contracts::ResourceFailure::kFailClosed),
+    CRAFT_CLAIM("hook:UIMix_Process", "F_UIMIX_PROCESS_VMA", &uimix_process_execute,
+                contracts::ResourceRequirement::kRequired, contracts::ResourceFailure::kFailClosed),
+    CRAFT_CLAIM("hook:Scene_Terminate_POPUP_SC_MIX", "F_SCENE_TERMINATE_MIX_VMA",
+                &scene_terminate_mix_execute, contracts::ResourceRequirement::kRequired,
+                contracts::ResourceFailure::kFailClosed),
+    CRAFT_CLAIM("hook:Scene_Event_POPUP_SC_MIX", "F_SCENE_EVENT_MIX_VMA",
+                &scene_event_mix_execute, contracts::ResourceRequirement::kRequired,
+                contracts::ResourceFailure::kFailClosed),
+    // 清格后补选中首个空格（只在覆盖页会话激活时附加，见 reset_stuff_execute）；
+    // 失败只 degraded，不影响合成主链。
     CRAFT_CLAIM("hook:UIMix_ResetStuffItemControl", "F_UIMIX_RESET_STUFF_ITEM_CONTROL_VMA",
                 &reset_stuff_execute, contracts::ResourceRequirement::kOptional,
+                contracts::ResourceFailure::kFailSoft),
+    // 覆盖视图页面行点击识别（optional/fail-soft）：页面行命中时交合成面板组件消费
+    //（不选原生配方、不改 mixType），普通配方行仍转调原版。
+    // hook 缺失时行点击回落原生配方选择，覆盖视图切页退化为箭头入口不可用，只 degraded。
+    CRAFT_CLAIM("hook:UIMix_ButtonRecipeExe", "F_UIMIX_BUTTON_RECIPE_EXE_VMA", &recipe_execute,
+                contracts::ResourceRequirement::kOptional,
                 contracts::ResourceFailure::kFailSoft),
 };
 #undef CRAFT_CLAIM
 
 constexpr uint32_t kClaimCount = sizeof(kClaims) / sizeof(kClaims[0]);
-static_assert(kClaimCount + 1 == qol::features::custom_recipe::kResourceCount,
-              "custom_recipe: 12 UI claims + 1 ownership");
+static_assert(kClaimCount == qol::features::custom_recipe::kResourceCount,
+              "custom_recipe: UI claims must match kResourceCount");
 
 void clear_backups() {
     g_backup_place = nullptr;
@@ -844,11 +949,13 @@ void clear_backups() {
     g_backup_make_item = nullptr;
     g_backup_menu = nullptr;
     g_backup_recipe = nullptr;
-    g_backup_set_desc_text = nullptr;
     g_backup_control_item_draw = nullptr;
     g_backup_item_draw_porting = nullptr;
     g_backup_button_recipe_draw = nullptr;
     g_backup_uimix_draw = nullptr;
+    g_backup_uimix_process = nullptr;
+    g_backup_scene_terminate = nullptr;
+    g_backup_scene_event = nullptr;
     g_backup_menu_list_draw = nullptr;
     g_backup_reset_stuff = nullptr;
 }
@@ -865,8 +972,6 @@ int32_t on_resource_ready_impl(const char* resource_id, void* backup) {
         g_backup_menu = reinterpret_cast<UIMixButtonMenuListExeFn>(backup);
     } else if (std::strcmp(resource_id, kResourceRecipe) == 0) {
         g_backup_recipe = reinterpret_cast<UIMixButtonRecipeExeFn>(backup);
-    } else if (std::strcmp(resource_id, kResourceSetDescText) == 0) {
-        g_backup_set_desc_text = reinterpret_cast<XTextCtrlSetTextControlFn>(backup);
     } else if (std::strcmp(resource_id, kResourceControlItemDraw) == 0) {
         g_backup_control_item_draw = reinterpret_cast<ControlItemDrawFn>(backup);
     } else if (std::strcmp(resource_id, kResourceItemDrawPorting) == 0) {
@@ -875,6 +980,12 @@ int32_t on_resource_ready_impl(const char* resource_id, void* backup) {
         g_backup_button_recipe_draw = reinterpret_cast<UIMixButtonRecipeDrawFn>(backup);
     } else if (std::strcmp(resource_id, kResourceUimixDraw) == 0) {
         g_backup_uimix_draw = reinterpret_cast<UIMixDrawFn>(backup);
+    } else if (std::strcmp(resource_id, kResourceUimixProcess) == 0) {
+        g_backup_uimix_process = reinterpret_cast<UIMixProcessFn>(backup);
+    } else if (std::strcmp(resource_id, kResourceSceneTerminate) == 0) {
+        g_backup_scene_terminate = reinterpret_cast<UIMixProcessFn>(backup);
+    } else if (std::strcmp(resource_id, kResourceSceneEvent) == 0) {
+        g_backup_scene_event = reinterpret_cast<UIMixSceneEventFn>(backup);
     } else if (std::strcmp(resource_id, kResourceMenuListDraw) == 0) {
         g_backup_menu_list_draw = reinterpret_cast<UIMixButtonMenuListDrawFn>(backup);
     } else if (std::strcmp(resource_id, kResourceResetStuff) == 0) {
@@ -886,6 +997,28 @@ int32_t on_resource_ready_impl(const char* resource_id, void* backup) {
 }
 
 }  // namespace
+
+bool craft_reselect_mode_active() {
+    // 用 ui_mode 而非覆盖页 g_active 作判据：g_active 在组件 start 返回后才置 true，
+    // 覆盖不到启动期间原生 enter_view 链上的首次补选；ui_mode 由 start_overlay 在
+    // start 之前置位、stop/启动失败即回 kNone，功能关闭时 set_enabled(false) 也回 kNone。
+    if (!qol::features::custom_recipe::enabled()) return false;
+    return qol::features::custom_recipe::ui_mode() != UiMode::kNone;
+}
+
+void execute_primary(void* native_context) {
+    // 覆盖视图组件的动作回调入口：复用合成按钮 wrapper 的同一判定链。
+    // native_context 是触发本次动作的原生按钮指针，可为空；模块模式下分支不会转调原函数。
+    // 执行链路内的原生刷新/StartMix 会把选中袋重置回原版袋 0：执行前保存、返回后
+    // 写回并只刷新当前袋；确认是异步弹窗，真正的扣料收尾由各确认回调自行保留袋。
+    int32_t saved_bag = -1;
+    const bool known = craft_read_current_bag(&saved_bag);
+    execute_primary_impl(native_context);
+    if (known && saved_bag >= 0) (void)craft_set_current_bag(saved_bag);
+    craft_refresh_inventory_preserving_bag();
+}
+
+void request_primary_action() { execute_primary(nullptr); }
 
 const contracts::ResourceClaim* claims(uint32_t* out_count) {
     if (out_count != nullptr) *out_count = kClaimCount;
@@ -916,10 +1049,23 @@ bool bind(contracts::PluginContext& ctx, const contracts::ItemFactsApi* item_fac
     set_write_port(ui_write_port);
     set_recipe_write_port(recipe_write_port);
     set_context(ctx);
+    g_text_api = text_api;
+    if (g_text_api != nullptr && g_text_api->subscribe != nullptr && g_text_subscription == 0) {
+        g_text_subscription = g_text_api->subscribe(
+            contracts::kTextPhaseAfter, contracts::kTextConsumerModify,
+            &title_text_consumer, nullptr);
+    }
     return true;
 }
 
 void clear() {
+    if (g_text_api != nullptr && g_text_api->unsubscribe != nullptr &&
+        g_text_subscription != 0) {
+        g_text_api->unsubscribe(g_text_subscription);
+    }
+    g_text_subscription = 0;
+    g_text_api = nullptr;
+    overlay_clear();
     set_item_facts(nullptr);
     set_craft_facts(nullptr);
     set_write_port(nullptr);

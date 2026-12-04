@@ -6,9 +6,12 @@
 
 ## 摘要
 
+> 2026-12-03 重构状态：RECIPEBASE/MIXTUREBASE 注入、ownership、`QOL_PORT_RECIPE_TABLE`、旧 UIMix 配方/文案/绘制 hooks 已从运行路径删除；覆盖视图改由 `core.custom_ui` 的通用合成面板组件（`synthesis_panel`）统一编排，原生槽位/右侧背包由 `SynthesisHostPort` 保持。下文涉及 `table/`、13 条资源、文本层 scope 的段落保留为历史实现说明，不再代表当前 descriptor。
+
 `custom_recipe` 是自定义合成配方与合成结果的唯一 owner：判定三格配方结果、执行扣料与产物
-创建/保存、升阶（宝石与装备）、管理静态/动态配方目录，并持有 RECIPEBASE/MIXTUREBASE 注入记录的
-行为所有权。界面部分（原 `craft_ui`）已并入本插件的 `ui/` 子层，不再是独立 descriptor。
+创建/保存、升阶（宝石与装备）、管理静态/动态配方目录。界面部分（原 `craft_ui`）已并入本插件
+的 `ui/` 子层，不再是独立 descriptor；不再注入 RECIPEBASE/MIXTUREBASE，改为覆盖原生 UIMix
+左侧合成视图、保留右侧原生袋组/物品网格与 extension_bag 投影。
 
 - 插件 id/version：`custom_recipe` / `0.1.0`（`plugins/custom_recipe/plugin.cpp:36-37`）。
 - 唯一可见开关：descriptor feature `custom_recipe.recipes`（默认关闭、Gameplay/toggle、
@@ -21,22 +24,22 @@
 
 | 在本插件内 | 不在本插件内 |
 |---|---|
-| 两条注入配方入口（「合成」「宝石强化」）与三格匹配目录 | 原版背包/物品读写原语（`inventory_hooks`、`core.item`） |
+| 自定义合成/升阶动作与三格匹配目录 | 原版背包/物品读写原语（`inventory_hooks`、`core.item`） |
 | 三格 place/prepare/execute、确认与取消、扣料与产物保存 | 只读配方事实 `craft.facts` 与 `/api/op/craft/mix-direct`（归 `core.craft`，当前 501） |
 | 升阶的 gate、候选值、need/数值写入顺序 | 属性档位与数值区间查询（`attribute.quality`，optional 依赖） |
 | 动态特殊装备配方的播种、缓存与代际 | 特殊装备类别判定数据来源（`ITEMCLASSBASE` 静态结论，由 `special_equip` 共用同一组） |
-| RECIPEBASE/MIXTUREBASE 注入与还原（ownership） | 文本层的 `MEMORYTEXT_GetText` hook 本体（`core.custom_ui`） |
-| 配方呈现文案与提示 scope（2–11） | 通用 UI 控件/状态服务（`core.custom_ui`、`core.ui_state`） |
+| UIMix 左侧覆盖视图的视图模型/动作 | 原生右侧袋组/物品网格与 extension_bag 投影 |
+| 配方结果提示（原生 YesNo/文本） | 通用 UI 组件与 anchored 入口（`core.custom_ui`） |
 
 ## 2. Descriptor 面
 
 | 面 | 当前声明 |
 |---|---|
 | `provides` | 无。结果 API `result::CraftResultApi` 只在插件内部由 UI 子层调用。 |
-| `requires` | `item.facts` v3.6、`craft.facts` v1.0、`save.facts` v1.1、`text_layer` v1.0、`inventory.action` v3.3、`inventory.slot` v1.0、`item.payload` v1.0、`inventory.transfer` v1.1（`plugin.cpp`）。 |
+| `requires` | `item.facts`、`craft.facts`、`save.facts`、`inventory.action`、`inventory.slot`、`item.payload`、`inventory.transfer`、`text_layer`、`synthesis_panel`（`plugin.cpp`）。 |
 | `optional_requires` | `attribute.quality` v2.0、`inventory.bag_source` v1.2；缺失/失效只置 degraded，`attribute.quality` 只影响升阶路径，`inventory.bag_source` 使扩展袋物品的扣料回退原版类别入口。 |
-| `ports` | 三条：`QOL_PORT_CUSTOM_RECIPE_WRITE` v1.5、`QOL_PORT_CRAFT_UI_WRITE` v1.1、`QOL_PORT_RECIPE_TABLE` v1.0。 |
-| `resources` | 13 条：5 条核心 UI hook（required/fail-closed）+ 7 条装饰 UI hook（optional/fail-soft）+ 1 条 `own:RECIPEBASE_MIXTUREBASE`（required/fail-soft）。顺序即释放逆序，ownership 最后声明、最先释放。 |
+| `ports` | 两条：`QOL_PORT_CUSTOM_RECIPE_WRITE` v1.6、`QOL_PORT_CRAFT_UI_WRITE` v1.8（原生页面列表 prepare/toggle/行命中识别/关闭与升阶单材料槽写入）。 |
+| `resources` | 9 条 UI hook：放料、合成按钮、MakeItem、UIMix_Draw、UIMix_Process、Scene_Terminate、Scene_Event 为 required/fail-closed；ResetStuff（清格）与 UIMix_ButtonRecipeExe（页面行点击识别）为 optional/fail-soft。无 ownership/表注入。 |
 | `jni` / HTTP | 均为 0（`plugin.cpp:359-377`）。 |
 | `features` | 仅 `custom_recipe.recipes`。 |
 
@@ -49,8 +52,8 @@
 | L2 持久化 | 无 | 只经 `save.facts` 读取创建时间 seed，不写盘。 |
 | L3 事务 | `result/feature.cpp` 执行阶段 | place/prepare/execute 的阶段化写路径；明确不回滚扣料后失败。 |
 | L4 用例 | `result/feature.cpp` | `api_place/prepare/execute/material_needs/make_item/craft_gate` 等。 |
-| L5 核心适配 | `table/table_runtime.cpp`、`ui/runtime.cpp` | 端口→`TableAccess` 装配、表注入入口；12 条 hook wrapper 与 backups/claims。 |
-| L6 接口 | `plugin.cpp`、`table/text_table.h`、`ui/feature.*` | descriptor/生命周期、文案表、UIMix 控件与事实读写封装。 |
+| L5 核心适配 | `ui/runtime.cpp`、`ui/overlay.cpp` | 4+1 条 hook wrapper、原生左侧 chrome 控制、入口/覆盖视图。 |
+| L6 接口 | `plugin.cpp`、`ui/feature.*` | descriptor/生命周期、UIMix 控件与事实读写封装。 |
 
 唯一依赖规则：只允许高层 include 低层。当前 `model/` 不 include `result/`、`table/`、`ui/`；
 `result/` 不 include `ui/`，也不使用控件类型；`ui/` 与 `plugin.cpp` 向下调用 L4/L5。
@@ -74,9 +77,8 @@ UIMix 控件。
 
 | 端口 | 用途 | 来源 |
 |---|---|---|
-| `QOL_PORT_CUSTOM_RECIPE_WRITE` v1.4 | 写 stuff 需求、槽位物品、宝石字、真实闭区间随机、装备原生词条值；产物生成/入库/回滚已退役，改由 `inventory.action` 承担 | `contracts/game_ports/custom_recipe_write_port.h` |
-| `QOL_PORT_CRAFT_UI_WRITE` v1.1 | UIMix 控件状态、提示/YesNo、费用归零 | `contracts/game_ports/craft_ui_write_port.h` |
-| `QOL_PORT_RECIPE_TABLE` v1.0 | RECIPEBASE/MIXTUREBASE 槽位（base + 5 个字段指针） | `contracts/game_ports/recipe_table_port.h` |
+| `QOL_PORT_CUSTOM_RECIPE_WRITE` v1.6 | 写 stuff 需求、槽位物品、宝石字、真实闭区间随机、装备原生词条值；产物生成/入库/回滚已退役，改由 `inventory.action` 承担；v1.6 追加 `roll_equipment_options`，特殊装备创建后调用原生 `ITEMSYSTEM_MakeOption` 补随机词条（静态词条已存在时由原生跳过） | `contracts/game_ports/custom_recipe_write_port.h` |
+| `QOL_PORT_CRAFT_UI_WRITE` v1.8 | UIMix 控件状态、提示/YesNo、费用归零、进入原生 type 视图、原生页面列表 prepare/toggle/强制开合/展开查询/行命中识别/关闭、升阶单材料槽、进入 QoL 合成页重置 mixType | `contracts/game_ports/craft_ui_write_port.h` |
 
 表槽位契约要求全有或全无：`base == 0` 时 6 个字段全部为 0；实现位于
 `game/adapter_ports/recipe_table_port.cpp`，是这些 VMA 的唯一来源。
@@ -339,9 +341,11 @@ H-05 补扣承担。
 UI hooks。`plugin_deactivate` 再清理订阅、typed handlers、事件订阅、UI context/backups 与
 facts/ports（含 `save.facts`），最后解绑表端口（`plugin.cpp:243-264`）。
 
-**资源等级**：5 条核心 hook = required/fail-closed（任一失败整体回滚）；7 条装饰 hook =
+**资源等级**：9 条资源 hook = 7 条核心 required/fail-closed（任一失败整体回滚）+ 2 条
 optional/fail-soft（失败只 degraded）。`UIMix_ResetStuffItemControl` 保持 optional，且 wrapper
-不受 feature 门控，因为它同时服务原版成功链（`ui/runtime.cpp:512-518`）。
+不受 feature 门控，因为它同时服务原版成功链（`ui/runtime.cpp:512-518`）；
+`UIMix_ButtonRecipeExe` 同为 optional：行命中识别缺失/失败时，覆盖视图页面行点击回落原生
+配方选择（只影响切页入口，不影响合成主链）。
 
 ## 12. 文件地图
 
@@ -356,7 +360,9 @@ optional/fail-soft（失败只 degraded）。`UIMix_ResetStuffItemControl` 保�
 | 表运行时 | `table/table_runtime.cpp` | 绑定 `QolRecipeTablePort`、装配 `TableAccess`、ensure/deactivate、表日志与线程观测。 |
 | 呈现文案 | `table/text_table.h` | scope 与 MEMORYTEXT id 的替换映射。 |
 | UI 子层 | `ui/feature.h`、`ui/feature.cpp` | UIMix 控件/事实读写封装、放料处置映射、提示与成功收尾。 |
-| UI runtime | `ui/runtime.h`、`ui/runtime.cpp` | 12 条 hook wrapper、claims/backups、bind/clear、确认/取消与错误提示、真实随机适配。 |
+| UI 覆盖编排 | `ui/overlay.h`、`ui/overlay.cpp` | 入口与 `synthesis_panel` session；页面描述/回调；行/动作事件转发。 |
+| 原生宿主端口 | `ui/synthesis_host_port.h`、`ui/synthesis_host_port.cpp` | `SynthesisHostPort`：原生页面/列表/固定布局/升阶材料/袋快照；不改 ExecuteProc。 |
+| UI runtime | `ui/runtime.h`、`ui/runtime.cpp` | 9 条 hook wrapper、claims/backups、bind/clear、确认/取消与错误提示、真实随机适配。 |
 | 设置兼容源 | `settings_contribution.cpp` | 兼容入口不注册设置项；feature metadata 唯一来自 descriptor。 |
 | 构建 | `CMakeLists.txt` | `model/`、`table/`、`result/`、`ui/` 与 `plugin.cpp`、`settings_contribution.cpp`。 |
 
@@ -385,3 +391,30 @@ optional/fail-soft（失败只 degraded）。`UIMix_ResetStuffItemControl` 保�
 - 历史静态审计与合并设计：`docs/refactor/audits/plugin-audit/custom-recipe-20261014/`。
 - 架构整改方案与实施记录：`docs/refactor/custom-recipe/refactor-plan.md`。
 - 插件分层通用准则：`docs/refactor/plugin-architecture-guide.md`。
+
+## 15. 覆盖视图当前实现（2026-12-03）
+
+- 组件化：`ui/overlay.cpp` 只保留入口与组件编排；页面、固定布局、行/动作事件由 `core.custom_ui` 的 `synthesis_panel` 统一处理。两页描述为 page 1 `kThreeMaterialCraft`「合成」、page 2 `kJewelTierUp`「升阶」；材料需求/产物由 `ui/overlay.cpp` 的回调提供。
+- 原生归属：`ui/synthesis_host_port.cpp` 实现 `SynthesisHostPort`；原生箭头、配方行、材料/目标槽、右侧袋组与 extension_bag 投影都不重建、不改 ExecuteProc。固定布局只通过 port 改主按钮 rect/active 与副按钮 show/active，并按 generation 恢复。
+- 行点击：原生 `UIMix_ButtonRecipeExe` hook 只把控件交给组件识别；设备不触发行回调时，`Scene_Event_POPUP_SC_MIX` 坐标命中仍可用。展开状态由 port 读取原生 IsOn，不依赖模块跟踪。
+- 动作：原生 `UIMix_ButtonMixingExe` hook 调 `overlay_on_action` → 组件 `on_action` → `execute_primary`；不再 `set_click_proc` 改写原生按钮。动作/异步确认完成后 `overlay_mark_action_dirty` 请求组件 `refresh`，在下一帧重放固定布局、两行列表和材料需求，避免原生 StartMix/RefreshInvenItem 把升阶材料组恢复成多槽。
+- 变体隔离：进入 QoL 合成页时把 UIMix `mixType` 归到中性 type1 记录 12，并清空填入格；QoL 合成不再转调 C18Q 原生 3×混沌宝石/同套 3 符文入口。这样从原生符文合成切回 QoL 时，变体不会继续识别自己的配方、弹变体确认框或覆盖描述。`[+0x100+type*8]` 是配方行索引而非 RECIPEBASE 记录号；type1 行 0 对应记录 12。退出 QoL 时把 type1 选中行重置为 0，且只在当前 type==1 时写 `mixType=12`，避免从升阶页退出时污染 type3 的全局 `mixType`。
+- 特殊装备产物：`CreatePerfectItem` 只建对象并按 `ApplyGrade` 写品质，不会自动补随机装备词条；`api_execute` 在 socket/enchant payload 改写前调用 `roll_equipment_options`。优先按 `ITEMOPTINFOBASE` 的类别掩码/等级门限，为无静态词条的特殊装备手动补 6 条词条，数值经原生 `ITEMSYSTEM_GetOptionValue` 求值；手动路径失败才回退 `ITEMSYSTEM_MakeOption`/`MakeOptionEx`。`ITEMSTATICOPTBASE` 已写入静态词条的类别（`ITEMDATABASE +6` bit1，`item+0x20` 非空）不追加，保留原生静态词条。
+- 文案：标题/行名继续走 `text_layer` 消费端；行 id 由组件 `text_lookup` 返回。描述回到原有 `MEMORYTEXT` 消费端替换，不再新增 `X_TEXTCTRL` hook 或模块描述 view；5% 概率把「落叶捎来消息，a+b+c」作为同一替换字符串的第二行，只从动态特殊装备配方随机抽取，没有动态配方时不追加，材料名经 `core.item` 的 `item.facts.display_name` 查询。
+- 以下是 port/游戏的实现事实，仍适用；旧“直接改原生 chrome/按钮 click”的描述以本节组件化说明为准。
+- 入口：`core.custom_ui` view 节点 `flags=4`（decorated 原生外观）；文本 `QoL`。rect 动态对齐标题框：父控件为 `kMixPanelRoot`，使用面板局部坐标（不再做 abs→root 换算）；左缘 =「融合器」实测文字宽（`QolUiAdapter::text_width`，字体 1）右缘 +5，右缘 = 标题框右缘（面板内缩 22）−3，上下 = 标题框（高 55）上下 −2。点击只登记，`UIMix_Process` 安全点进入合成页。宿主 UI（item_editor/装备袋）关闭后若原生 state 在未触发 Scene_Terminate 的情况下回到 0，入口不再自动重试；只记录 `overlay state0 without terminate` / `overlay scene terminate` 供定位。
+- 页面列表：不再使用模块 view 胶囊。`enter_view` 后调用 `prepare_page_recipe_list` 把原生配方组 `[g_uimix+0x18]` 的滚动视口 `[+0xa8]` 收成 2 行（行高 56，宽 321，视口/组 rect `(90,39,321,112)` / `(0,0,321,112)`），隐藏其余行；同时按原生行序表 `[base+0x307768]`（RECIPEBASE 记录索引数组）读出第 0/1 行的 MEMORYTEXT id（`RECIPEBASE[index]` 的 b0-1）交给插件；不修改任何游戏全局表。插件文本消费者在覆盖视图内把这两个 id 替换为「合成」「升阶」。
+- 箭头：原生箭头按钮 `[+0x90]` 的点击回调只登记 pending，`UIMix_Process` 中调用 `toggle_page_recipe_list`（原生 `UIMix_SetOn/SetOffRecipeListControl`），箭头 Draw 由原生 IsOn 翻转；展开状态由模块 `g_list_open` 跟踪，行点击时显式收起。
+- 行点击：改为拦截原生 `UIMix_ButtonRecipeExe`（optional hook）：wrapper 开头经 `page_recipe_row_index` 识别命中第 0/1 行 → 登记 pending（1=合成、2=升阶）并**不转调原生**（不选原生配方、不改 mixType）；`UIMix_Process` 消费 pending，经 `overlay_request_page_switch` 在安全点先收起列表再切页；未命中（普通原版配方行）转调原版。切页后原生重建配方组，模块重新 prepare。`prepare_page_recipe_list` 不再 `set_click_proc` 枚举行控件。实测 C18Q 面板触摸链不会把行点击送到 ExecuteProc，因此 `Scene_Event_POPUP_SC_MIX` 在列表展开时按第 0/1 行绝对矩形做坐标命中：按下/抬起同一行即登记切页（消费事件），不依赖原生行事件分发；ButtonRecipeExe 拦截保留为备用路径。
+- 宝石数值区间：`ITEMSYSTEM_GetJewelOptionValue(type, level)` 第二参数是 MakeJewel 掷出的**随机等级**（存于宝石 word bits11-17），不是物品指针。C18Q 无表驱动数值，`attribute.quality` 通过采样该函数估区间；旧实现传物品指针会让 CAL 输入变成指针低位，区间巨大、品质恒灰，升阶值再被 11 位值域截断成三四位数。现 C18Q 从 word 取随机等级传入；其他变体保持原传参。升阶目标值仍校验 0..2047，越界记录 `tier value out of jewel word range` 并中止。每次升阶记录 `tier-up jewel type=… value=… range=[…] target=… new=…`。
+- 描述：`UIMix_Draw` 的配方描述经 `MEMORYTEXT_GetText` 绘制；文本消费者在 `ui_mode()==kCraft` 且内容匹配原版「用3个…」模板时返回 `用3个材料合成`。不再 hook `X_TEXTCTRL_SetTextControl`，不原地改写字符串。
+- 升阶材料槽：`sync_upgrade_material_slot` 每帧读目标与 `material_needs`（含 `item_ids[8]`）；签名变化或原生条数不为 1 时调用 `set_upgrade_material_slot`：`[+0xf0]=1`、`stuffList[0]={卓越灵药, held, need}`、其余 `RECIPEBASE[mixType].b6` 条目清零（`MIXSYSTEM_UseStuff` 按 b6 遍历）、材料组第 0 槽 rect `(153,0,74,74)` 居中、其余槽隐藏。
+- 底部动作：两页都只保留一个居中原生按钮 `[+0x98]`，rect `(129,0x188,205,64)`；升阶页同一按钮按当前 `ui_mode` 执行升阶，副按钮 `[+0xa0]` 始终隐藏。进入合成页时模块选中第一个空格。三格全空点合成只提示材料不足（94），不调用 reset/refresh：原版 `UIMix_RefreshInvenItem` 会把袋签重置到原版袋 0，而扩展袋投影不会随之切换。
+- 当前袋保留：原生 `enter_view`/`UIMix_RefreshInvenItem`/委托 StartMix 会把背包选中袋重置回原版袋 0。插件经 `read_current_bag`/`set_current_bag`（`QOL_PORT_CRAFT_UI_WRITE` v1.5 尾部）保留袋：`start`/`switch_mode` 在 `enter_view` 前保存、成功后立即写回并 `craft_refresh_inventory_preserving_bag`（保存→刷新→写回→袋值仍不符再刷新一次）只刷新当前袋内容；模块合成/升阶按钮（`request_primary_action`）、三格委托 StartMix、升阶 StartMix 返回后同样写回 + 当前袋刷新。端口缺失/读不到袋时退化为普通刷新（原行为）。
+- 生命周期：`stop`/`overlay_terminate`/`overlay_clear` 先恢复原生 chrome（按钮点击指针/rect/show/active + 配方列表完整几何），再清列表就绪状态（原生 SetOff + 清激活，端口缺失无操作）；终端清理仍在原生 `Scene_Terminate` 之前。
+- 验证（2026-12-03）：`check_arch` 全通过；host `custom_recipe_tests`、`custom_recipe_handle_chain_tests`、`craft_facts_plugin_tests`、`craft_ui_guard_tests`、`craft_ui_handle_identity_tests`、`craft_delegate_start_mix_tests`、`module_text_tests`、`core_ui_panels_tests` 8/8 通过；`scripts/build-debug.sh` 与 C18Q 集成打包成功。真机 UI/触摸/扣料行为仍待验收。
+- 已知边界：列表行依赖当前原生 type 的配方数 ≥2；行序表与 RECIPEBASE 为 C18Q v1.41 的 `.bss`/表全局，其它变体若布局不同会 fail-soft（不写全局、列表不接管）。`tests/custom_recipe_owner_fixture_tests` 与 `tests/host_adapter_tests` 的失败为工作树既有基线（前者未进入 plugin_install，后者在 panels 注册断言处失败），不由此改动引入。
+- **入口 type 隔离**：仅原生 type 1/type 3 注入 QoL 入口；type 0/2/4、未知 type 或功能关闭时销毁入口。type 或 root 变化时销毁并按当前状态重建，不复用旧挂载身份。
+- **覆盖页状态写入**：进入/退出覆盖页仅对 type 1 标记的标量状态做快照与条件恢复；不跨 type 写入，不恢复材料对象或目标 item handle。原生子控件入口保留。
+- **Hook 门控**：`UIMix_ResetStuffItemControl` 与 `menu_execute` 的原版调用始终执行；补选首个空槽仅在 QoL 会话模式激活时附加，判据使用 `ui_mode`，不以 `g_active` 代替。
+- **验收边界**：未对材料/目标 handle 做快照恢复；真机上原生子控件与模块逻辑是否发生双重处理仍待验证，标记 **NOT_ACCEPTED**。

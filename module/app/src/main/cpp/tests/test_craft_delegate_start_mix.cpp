@@ -10,6 +10,7 @@
 
 #include "game/access/craft.h"
 #include "game/access/game_access.h"
+#include "game/access/ui_kit.h"
 
 #include <cassert>
 #include <cstdint>
@@ -83,6 +84,7 @@ void fake_init_mixing_state() {
 // craft.cpp 引用的游戏符号/状态（game_access.h 在全局命名空间声明）：
 // 本测试只驱动委托函数，其余提供空实现。
 void* g_uimix = g_uimix_storage;
+uintptr_t g_base = 0;
 GetMemberFn fn_get_member = nullptr;
 GetItemCountFn fn_inven_get_item_count = nullptr;
 MathGetRandomFn fn_math_get_random = nullptr;
@@ -100,9 +102,33 @@ SoundSystemPlayFn fn_sound_system_play = nullptr;
 ControlItemSetItemFn fn_control_item_set_item = nullptr;
 ControlItemGetItemFn fn_control_item_get_item = nullptr;
 ControlObjectGetChildFn fn_control_object_get_child = nullptr;
+ControlObjectGetChildFn fn_ctrl_get_child = nullptr;
 GetCostFn fn_get_cost = nullptr;
 UIMixStartMixFn fn_uimix_start_mix = nullptr;
 UiPopupMsgCreateYesNoFromTextDataFn fn_popup_create_yesno_from_textdata = nullptr;
+// ---- craft_enter_type_view（v1.4）与覆盖视图页面列表/升阶槽（v1.5）的控件原语桩 ----
+UIMixButtonMenuListExeFn fn_uimix_button_menu_list_exe = nullptr;
+UIMixRecipeListSetOnOffFn fn_uimix_recipe_list_set_on = nullptr;
+UIMixRecipeListSetOnOffFn fn_uimix_recipe_list_set_off = nullptr;
+ControlObjectDeleteCursorFn fn_control_object_delete_cursor = nullptr;
+ControlObjectGetCountFn fn_ctrl_get_count = nullptr;
+ControlObjectSetActiveFn fn_ctrl_set_active = nullptr;
+ControlObjectSetShowFn fn_control_object_set_show = nullptr;
+ControlScrollSetOptionFn fn_ctrl_scroll_set_option = nullptr;
+ControlScrollSetMinVariationFn fn_ctrl_scroll_set_min_variation = nullptr;
+ControlScrollResetResultPointFn fn_ctrl_scroll_reset_result_point = nullptr;
+bool game_memory_accessible(const void*, size_t, char) { return true; }
+void ui_set_rect(void*, UiRect) {}
+bool ui_get_rect(void*, UiRect*) { return false; }
+void* ui_control_data(void*) { return nullptr; }
+bool ui_set_control_show(void*, bool) { return false; }
+bool ui_set_control_active(void*, bool) { return false; }
+
+namespace qol::game {
+
+bool game_host_is_main_thread() { return true; }
+
+}  // namespace qol::game
 
 int main() {
     // 正常委托：写原版配方 12，StartMix 结束后恢复模块「合成」记录 69 并重算。

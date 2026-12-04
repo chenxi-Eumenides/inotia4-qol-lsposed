@@ -3,6 +3,10 @@
 // 发起点：SaveSlot_SlotButtonExe+0x88（读档）与 SelectCharacter_ButtonStartExe+0x10（新档）
 // 的 BL，作为两条声明式 kCallPatch 资源（owner="core"）由宿主装配末段安装改指 wrapper；
 // wrapper 经 core.save 转换门禁后复刻原调用。存档就绪由 core.save 的事件状态发布。
+// 另有同帧读档确认说明：loading bypass scope 已收窄到 SAVE_LoadCharacterAll（由 core.save
+// 插件的 hook wrapper 建管），本 TU 的读档 wrapper 不再围绕 GAME_StartResumeGame 建宽
+// scope；SetState(0) 确认门 call patch（P_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE）由
+// core.save 插件声明（站点登记见 game/access/patches.cpp）。
 
 #include "patch/save_enter.h"
 
@@ -18,39 +22,38 @@
 namespace {
 
 // 读档 wrapper：先经 core.save begin 转换（kResume；准入关闭时阻断原版转换），成功后
-// 登记 loading 旁路 invocation 与未就绪转换（SAVE_Save 的读档期旁路矩阵输入）。
-// 原版转换返回后旁路窗口关闭：SAVE_LoadCharacterAll 内部的 SAVE_Save 只可能发生在该
-// 窗口内，其后的 SAVE_Save 无 loading 语义（session 未 ready 时将被矩阵拒绝，fail-closed）。
+// 直接透传原版。已有未决转换（重试/在途）按 core pending（save_pending_info，唯一真相）
+// 裁决：同槽 kResume 透传原版，异槽/新档 selection 拒绝。
 void save_load_wrapper(int32_t slot) {
-    uint64_t transition = 0;
     const auto& hooks = qol::contracts::qol_runtime_hooks();
+    uint64_t transition = 0;
     const bool began = hooks.save_transition_begin_thunk != nullptr &&
                        hooks.save_transition_begin_thunk(0, slot, &transition);
     if (!began) {
-        QOL_LOG_WARN(QolDomain::kSave,
-                     "save enter blocked by transition gate slot=%d reason=transition_gate", slot);
-        return;  // 不消费、不执行原版转换：模块准入失败即阻断（fail-closed）。
-    }
-    // API 与按钮读档共用受控转换上下文（统一设置未就绪 transition + invocation）。
-    const uint64_t bypass = qol::game::save_load_bypass_begin(
-        transition, slot, static_cast<uint32_t>(qol::contracts::QolSaveCallKind::kResume));
-    if (bypass == 0) {
-        const auto& hooks_cancel = qol::contracts::qol_runtime_hooks();
-        if (hooks_cancel.save_transition_cancel_thunk != nullptr)
-            hooks_cancel.save_transition_cancel_thunk(transition);
-        QOL_LOG_WARN(QolDomain::kSave,
-                     "save enter blocked because loading bypass scope is occupied slot=%d reason=bypass_occupied", slot);
-        return;
+        uint64_t pending_token = 0;
+        int32_t pending_target = -1;
+        uint32_t pending_kind = 0;
+        if (hooks.save_pending_info == nullptr ||
+            !hooks.save_pending_info(&pending_token, &pending_target, &pending_kind) ||
+            pending_kind != static_cast<uint32_t>(qol::contracts::QolSaveTransitionKind::kResume) ||
+            pending_target != slot) {
+            QOL_LOG_WARN(QolDomain::kSave,
+                         "save enter blocked by transition gate slot=%d reason=transition_gate", slot);
+            return;  // 不消费、不执行原版转换：模块准入失败即阻断（fail-closed）。
+        }
+        // 同槽重试：复用未决转换透传原版（异槽/新档已在上方拒绝）。
     }
     const int result = fn_game_start_resume_game != nullptr
                            ? fn_game_start_resume_game(slot)
                            : 0;
-    qol::game::save_load_bypass_end(bypass);
     if (result == 0) {
-        // 原版未启动/明确失败：释放 token/lease，不留下未决转换。
-        const auto& hooks_cancel = qol::contracts::qol_runtime_hooks();
-        if (hooks_cancel.save_transition_cancel_thunk != nullptr)
-            hooks_cancel.save_transition_cancel_thunk(transition);
+        // 原版未启动/明确失败：仅取消本次 begin 的 token（重试路径不动已有 token），
+        // 不留下未决转换。
+        if (began) {
+            const auto& hooks_cancel = qol::contracts::qol_runtime_hooks();
+            if (hooks_cancel.save_transition_cancel_thunk != nullptr)
+                hooks_cancel.save_transition_cancel_thunk(transition);
+        }
         QOL_LOG_WARN(QolDomain::kSave,
                      "save enter original failed slot=%d reason=original_failed", slot);
         return;

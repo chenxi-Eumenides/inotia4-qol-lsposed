@@ -55,6 +55,8 @@ static_assert(offsetof(contracts::QolPopupStateEntry, slot) ==
               offsetof(hooks::PopupStateEntry, slot));
 static_assert(offsetof(contracts::QolPopupStateEntry, state_id) ==
               offsetof(hooks::PopupStateEntry, state_id));
+static_assert(offsetof(contracts::QolPopupStateEntry, generation) ==
+              offsetof(hooks::PopupStateEntry, generation));
 static_assert(sizeof(contracts::QolPopupStateHooks) == sizeof(hooks::PopupStateHooks));
 
 constexpr const char* kNullArgument = "null argument";
@@ -924,6 +926,16 @@ QolResult sdk_hooks_popup_acquire(contracts::QolPopupStateEntry* entry,
 
 QolResult sdk_hooks_popup_restore(contracts::QolPopupStateEntry* entry) {
     if (entry == nullptr) return result_error(kQolErrInvalidArgument, kNullArgument);
+    // identity 守卫：pop 可能延迟提交、entry 释放后可能被重新占用。持有代 ≠ 当前占用代
+    // （0 = 已释放或未携带身份）时拒绝写回，防止上一轮 acquire 的 0x40 快照覆写新占用。
+    // 条目已释放（slot == nullptr）保持旧语义：无副作用成功，幂等。
+    if (entry->slot != nullptr) {
+        const uint64_t current = hooks::popup_state_entry_generation(
+            reinterpret_cast<const hooks::PopupStateEntry*>(entry));
+        if (entry->generation == 0 || current != entry->generation) {
+            return result_error(kQolErrConflict, "popup entry identity stale");
+        }
+    }
     hooks::popup_state_restore(reinterpret_cast<hooks::PopupStateEntry*>(entry));
     return contracts::ok();
 }

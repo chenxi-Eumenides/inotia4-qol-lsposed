@@ -538,6 +538,15 @@ object RawStaticData {
      * 只写 raw，不生成 JSON。已登记且 blob 可读时幂等返回 true。
      * [container] 为帧准备 GAME 阶段 [decodeGameContainer] 的产物，同一进程内不变。
      */
+    /**
+     * 容器内是否存在该表序号。用于帧准备区分「表序号永久越界」与「本次读写失败」：
+     * 前者直接跳过，不能按 RETRY_FRAMES 反复重试并阻塞后续 TABLES/派生里程碑。
+     */
+    internal fun tableIndexPresent(container: ByteArray?, index: Int): Boolean {
+        if (container == null || index < 0 || container.size < 5) return false
+        return index < RawStaticDataIo.readU16(container, 0)
+    }
+
     internal fun prepareTableRaw(context: Context, nameArg: String, container: ByteArray?): Boolean {
         if (container == null) return false
         val name = nameArg.uppercase()

@@ -15,6 +15,7 @@
 | `ui_choice` | 1.1 | `UiChoiceApi`：原生 UICHOICE 的 `open/active/close`；1.1 尾追加稳定 `dialog_type_id` |
 | `ui_confirmation` | 1.1 | `UiConfirmationApi`：单 owner Yes/No 原生弹窗的 `open/active/close`；1.1 尾追加 `open_text`（显式正文） |
 | `text_layer` | 1.0 | `TextLayerApi`：`MEMORYTEXT_GetText` 单一 owner 上的文本订阅/撤销 |
+| `synthesis_panel` | 1.1 | `SynthesisPanelApi`：通用合成面板的页面编排、固定布局策略、原生行/动作事件路由与业务回调分发；原生槽位/背包由调用方 `SynthesisHostPort` 提供。1.1 尾追加 `refresh`，供业务动作后重放布局/材料状态 |
 
 版本常量位置：`contracts/ui.h:16-19`、`contracts/panels.h:17-18`、`contracts/ui_choice.h:22-23`、`contracts/ui_confirmation.h:12-13`、`contracts/text_layer.h:11-12`。发布点在 `plugin.cpp:48-75`。
 
@@ -114,7 +115,9 @@
 
 provider 由各面板插件在 `PluginDescriptor.panel_providers` 装配期声明，`infra/panels` 只追加、永不重排/删除/复用槽位；插件启停只翻 `available` 位（enable 成功后置可用，`feature_stop`/级联/门禁关闭时置不可用）。`QolPanelsApi.register_item/register_provider/unregister_owner` 仅为 Host SDK 前缀保留，调用一律返回 `unsupported`。对外枚举（含 `/api/ui/state/table`）只列当前可用 provider。
 
-`ui_panels` 只编排 provider，不解释面板语义；逻辑栈深 4（`panels/stack.h:27`）。语义约束集中在 `panels/stack.h:6-21`：open 幂等、失败关栈顶重试一次、每帧剔除 stale 栈顶、延迟关闭不提前弹栈记录。常驻帧任务 `ui_panels_frame_pump`（`panels/stack.cpp:214`）驱动宿主重试；`ui_panels_request_back`（`:311`）可在原生事件遍历内安全调用。宿主 `PopupHost` 是唯一 PopupState owner（`panels/host.h:36-50`），close 管线停滞超过 120 帧时强制收尾（`host.h:50`、`host.cpp:421-446`）。
+`ui_panels` 只编排 provider，不解释面板语义；逻辑栈深 4（`panels/stack.h:27`）。语义约束集中在 `panels/stack.h:6-21`：open 幂等、失败关栈顶重试一次、每帧剔除 stale 栈顶、延迟关闭不提前弹栈记录。常驻帧任务 `ui_panels_frame_pump`（`panels/stack.cpp:214`）驱动宿主重试；`ui_panels_request_back`（`:311`）可在原生事件遍历内安全调用。宿主 `PopupHost` 是唯一 PopupState owner（`panels/host.h:36-50`）。
+
+PopupState entry 带 `generation` 身份代：每次 acquire 分配非零代次，restore 后归零；identity 不匹配时拒绝 restore，避免旧 close/pop 延迟完成后覆盖新 owner。close 按 count 归零、count≤基线、精确基线、同深换面、count 增大分类收敛，不再等待历史基线；执行 pop 前先确认自有 popup 位于栈顶。restore 失败保留 `dangling_dispatch` 并禁用 provider 输入，不静默清除状态。close/deactivate 会取消同一 owner 尚未执行的 pending open。墙钟预算为 5s；120 帧 stall 只作最终兜底，不是常规 close 路径（`panels/host.h`）。
 
 ### 3.3 控件挂载归属（强制）
 
@@ -172,7 +175,16 @@ provider 由各面板插件在 `PluginDescriptor.panel_providers` 装配期声�
 
 独占 `MEMORYTEXT_GetText` 共享资源，`text_api_subscribe/unsubscribe`（`text_mechanism.cpp:27/43`）提供注册；wrapper 先调用原函数，机制 active 时同步 `hooks.run_text` 分派，失败或空输出回退原文（`:53-64`）。phase/kind/scope 数值单一声明在 `contracts/text_layer.h`，实现侧用 `static_assert` 对齐。该 hook 不声明通用线程保证。
 
-### 3.8 Debug 探针
+### 3.8 通用合成面板（`synthesis_panel`）
+
+- 契约：`contracts/synthesis_panel.h`；capability `synthesis_panel` 1.0，由 `plugins/core.custom_ui/synthesis_panel.cpp` 提供。
+- 组件只做页面编排：单活跃 session、页面/generation、固定布局策略、原生行/坐标事件路由、材料需求回写、动作回调分发；不实现配方、材料数量、扣料或产物规则。
+- 原生槽位输入与右侧背包由调用方实现的 `SynthesisHostPort` 提供；组件不创建这两类控件，也不出现裸 VMA/符号。
+- 固定布局（主按钮居中、副按钮隐藏、标题/材料区策略）属于组件内部不变量，调用方不可配置。
+- 页面描述只包含 `PageKind`、标题、动作文案和稳定 page id；槽位状态与回调由调用方提供。
+- `start` 先读袋再 open，成功后恢复袋、应用固定布局、准备行列表并收起；`process` 在安全点切页；`stop` 逆序恢复。原生按钮/行的 ExecuteProc 不由组件改写。
+
+### 3.9 Debug 探针
 
 - 三个 POST command：`/api/debug/custom-ui/components`、`/scroll`、`/help`（`plugin.cpp:165-177`），只在 Debug descriptor 声明；另注册 Hidden entry `core.custom_ui.open_debug_components`（`plugin.cpp:328-332`）。
 - 面板只登记 provider 与 scheduler task，不动态注册 HTTP route；HTTP 线程只写原子请求状态。
@@ -195,6 +207,7 @@ provider 由各面板插件在 `PluginDescriptor.panel_providers` 装配期声�
 | capability | 必需消费者 | 可选消费者 |
 |---|---|---|
 | `ui_components` | `custom_map`、`save_backup`、`settings` | `extension_bag`；`autosell`（描述符只声明 `ui_panels`，`ui_components` 由面板运行时 require） |
+| `synthesis_panel` | `custom_recipe` | — |
 | `ui_panels` | `custom_map`、`save_backup`、`settings` | `autosell` |
 | `ui_choice` | — | `world_teleport` |
 | `ui_confirmation` | `custom_map`、`save_backup` | — |
@@ -232,6 +245,7 @@ provider 由各面板插件在 `PluginDescriptor.panel_providers` 装配期声�
 | 原生选择框 | `feature.h`、`feature.cpp` | 纯规则 `feature.h:22-47`；Init wrapper `:189`；按钮执行 `:270`；open/active/close `:365-457`；首帧绘制 `:459`；ui.state 发布 `:153-186` |
 | 原生确认框 | `ui_confirmation.h`、`ui_confirmation.cpp` | 补绘 `:203`；close `:384`；分发 `:440`；open/open_text `:554-737`；补绘注册 `:905`；模态门禁 `:925-973` |
 | 文本机制 | `text_mechanism.h`、`text_mechanism.cpp` | subscribe/unsubscribe `:27/43`；wrapper `:53-64` |
+| 通用合成面板 | `synthesis_panel.h`、`synthesis_panel.cpp` | `synthesis_panel_api()`；page/generation/固定布局/事件路由；原生槽位与背包经 `SynthesisHostPort` |
 | Debug 面板 | `panels/debug_components.cpp`、`debug_scroll.cpp`、`debug_help.cpp` | 仅 Debug 编译；components 另含形状/原生对话框示例；路由事实见 `routes.inc` |
 | 设置页贡献 | `settings_contribution.h`、`settings_contribution.cpp` | 当前不注册设置项；设置页实现在 `plugins/settings/` |
 | 跨插件契约 | `contracts/ui.h`、`panels.h`、`ui_choice.h`、`ui_confirmation.h`、`text_layer.h`、`game_ports/choice_port.h` | 版本常量与 POD 接口 |

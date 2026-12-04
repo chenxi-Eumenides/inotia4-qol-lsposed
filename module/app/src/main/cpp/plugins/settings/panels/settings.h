@@ -9,7 +9,7 @@
 // core.ui 设置面板（原 feature/ui/game_ui_settings，D1-b2 迁移）。
 //
 // 面板本体：主菜单「更多游戏」按钮 ExecuteProc → ui_panels.open("settings") → 本 provider
-// 经游戏 PopupState 死条目 F_PANEL_UNK1_ENTER（INAP_GEMSHOP）打开；配置页网格 + 分页 +
+// 经游戏 PopupState 死条目 F_PANEL_UNK2_ENTER（INAPP_GOODS）打开；配置页网格 + 分页 +
 // 「存档备份」动作项（ui_panels.open("save_backup")）。
 //
 // PopupState 由 core.custom_ui 面板宿主唯一持有；本插件只提供页面回调。

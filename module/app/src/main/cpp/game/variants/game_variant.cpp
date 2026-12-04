@@ -20,6 +20,9 @@ constexpr char kC18BagMarker[] = "C18BAG01";
 constexpr size_t kC18BagMarkerLen = sizeof(kC18BagMarker) - 1;
 constexpr char kC18BagDataMarker[] = "C18Lbag.dat";
 constexpr size_t kC18BagDataMarkerLen = sizeof(kC18BagDataMarker) - 1;
+// C18Q 的独立 Lua MOD 隐藏可执行段（vaddr 0x750000 起）内稳定字符串；原版底包无此串。
+constexpr char kC18QMarker[] = "i4lua_init";
+constexpr size_t kC18QMarkerLen = sizeof(kC18QMarker) - 1;
 
 bool contains_marker(const uint8_t* data, size_t size, const char* marker, size_t marker_size) {
     if (data == nullptr || marker == nullptr || marker_size == 0 || size < marker_size) return false;
@@ -234,6 +237,7 @@ struct RuntimeMarkers {
     bool has_wh4_executable_marker = false;
     bool has_c18_bag_marker = false;
     bool has_c18_bag_data_marker = false;
+    bool has_c18q_marker = false;
 };
 
 struct MemoryMappingView {
@@ -263,6 +267,11 @@ void collect_mapping_markers(const MemoryMappingView& mapping, RuntimeMarkers& m
         markers.has_c18_bag_data_marker =
             contains_marker(mapping.data, mapping.size, kC18BagDataMarker, kC18BagDataMarkerLen);
     }
+    // C18Q 的 i4lua_init 只存在于隐藏段的可执行映射（PF_X），可读非执行映射不算命中。
+    if (!markers.has_c18q_marker && std::strchr(mapping.permissions, 'x') != nullptr) {
+        markers.has_c18q_marker =
+            contains_marker(mapping.data, mapping.size, kC18QMarker, kC18QMarkerLen);
+    }
 }
 
 // 检查未知 MD5 对应的 libgame 映射；绝不扫描其他进程映射。
@@ -282,7 +291,7 @@ RuntimeMarkers scan_libgame_markers(void*) {
                                      mapping.perms, mapping.path};
         collect_mapping_markers(view, markers);
         if (markers.has_wh4_executable_marker && markers.has_c18_bag_marker &&
-            markers.has_c18_bag_data_marker) {
+            markers.has_c18_bag_data_marker && markers.has_c18q_marker) {
             break;
         }
     }
@@ -350,26 +359,29 @@ const GameVariant* lookup(const uint8_t md5[16]) {
     return nullptr;
 }
 
-GameSeries classify_fallback(bool has_wh4_marker) {
-    return has_wh4_marker ? GameSeries::kMonster : GameSeries::kUnknown;
-}
-
-static GameVariant fallback_variant(const uint8_t md5[16], bool has_wh4_marker,
-                                    bool has_c18_signature) {
-    GameVariant result{};
-    result.series = classify_fallback(has_wh4_marker);
-    if (!has_wh4_marker && has_c18_signature) {
-        result.capabilities |= kCapC18NativeBagLayoutCandidate;
-    }
-    result.known = false;
-    std::memcpy(result.md5, md5, sizeof(result.md5));
-    return result;
+GameSeries classify_fallback(bool has_wh4_marker, bool has_c18q_marker) {
+    if (has_wh4_marker) return GameSeries::kMonster;
+    if (has_c18q_marker) return GameSeries::kC18Q;
+    return GameSeries::kUnknown;
 }
 
 static GameVariant fallback_variant(const uint8_t md5[16], const RuntimeMarkers& markers) {
     const bool has_c18_signature = markers.has_c18_bag_marker && markers.has_c18_bag_data_marker &&
                                    !markers.has_wh4_marker;
-    return fallback_variant(md5, markers.has_wh4_executable_marker, has_c18_signature);
+    const GameSeries series = classify_fallback(markers.has_wh4_executable_marker,
+                                                markers.has_c18q_marker);
+    GameVariant result{};
+    result.series = series;
+    // C18Q 基于原版底包 ELF，隐藏段能力位按标记事实置位；表内命中不经过此路径。
+    if (series == GameSeries::kC18Q) {
+        result.capabilities |= kCapHiddenSegment;
+    }
+    if (!markers.has_wh4_marker && has_c18_signature) {
+        result.capabilities |= kCapC18NativeBagLayoutCandidate;
+    }
+    result.known = false;
+    std::memcpy(result.md5, md5, sizeof(result.md5));
+    return result;
 }
 
 using RuntimeMarkerScanner = RuntimeMarkers (*)(void* context);
@@ -399,6 +411,7 @@ const char* game_series_name(GameSeries s) {
         case GameSeries::kC18: return "c18";
         case GameSeries::kFantasy: return "fantasy";
         case GameSeries::kRampage: return "rampage";
+        case GameSeries::kC18Q: return "c18q";
     }
     return "unknown";
 }
@@ -435,6 +448,8 @@ bool sell_multiplier(GameSeries series, uint32_t sale_path, uint32_t* num, uint3
         case GameSeries::kOriginal:
         case GameSeries::kUnknown:
         case GameSeries::kFantasy:
+        // C18Q 是原版底包 + 独立 Lua MOD，出售倍率沿用原版行为，不得落入 kC18 的 17/20。
+        case GameSeries::kC18Q:
             *num = 0;
             return true;
         case GameSeries::kOverhaul:

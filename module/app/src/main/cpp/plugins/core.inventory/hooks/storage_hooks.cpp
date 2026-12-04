@@ -757,8 +757,9 @@ int64_t count_empty_slots_all(int32_t needed) {
     int64_t empty = 0;
     if (qol::contracts::qol_inventory_access_api_valid(&inventory_access_api())) {
         // 统计域与自动落槽域一致：原生 space0（bag 0..4）+ 仍提供 C18 背包时的 space1。
-        // C18L v603 已移除 C18 背包，由变体能力位关闭 space1 统计，避免预检通过、
-        // 实际入库却写进不可见的追加袋。
+        // 统计域只覆盖确实有 C18 原生追加袋的 C18L 版本（正判定白名单）：C18L v603
+        // 已移除追加袋、C18Q 无追加袋，其余变体与未知版本一律不统计 space1，避免
+        // 预检通过、实际入库却写进不可见的追加袋。
         const int32_t last_space = g_c18_native_bag_auto_save
                                        ? qol::contracts::kQolBagSpaceVariant
                                        : qol::contracts::kQolBagSpaceOriginal;
@@ -1467,10 +1468,11 @@ void** backup_slot_for_handler(void* handler) {
     return nullptr;
 }
 
-// C18L v603 移除了原生追加背包。该事实无法由二进制签名区分（APK 仍保留 C18BAG01/
-// C18Lbag.dat 标记），插件侧按模块提供的 game_identity 接口临时判定；其他 C18 版本与
-// 未知后续版本保持旧行为，实测确认移除后再扩充此表。
-bool game_identity_removed_c18_native_bags(const qol::contracts::QolGameHost* game) {
+// C18 原生追加袋是否存在按 game_identity 正判定：只有明确带追加袋的 C18L 版本返回
+// true。该事实无法由二进制签名区分（APK 仍保留 C18BAG01/C18Lbag.dat 标记），插件侧
+// 按模块提供的 game_identity 接口判定。C18L v603 已移除追加袋，C18Q 无追加袋，非 C18
+// 变体与未知后续版本一律按无追加袋处理，实测确认有追加袋后再加入此白名单。
+bool game_identity_has_c18_native_bags(const qol::contracts::QolGameHost* game) {
     if (game == nullptr || game->abi.minor < qol::contracts::kGameHostIdentityMinor ||
         game->game_identity.read == nullptr) {
         return false;
@@ -1481,9 +1483,11 @@ bool game_identity_removed_c18_native_bags(const qol::contracts::QolGameHost* ga
         return false;
     }
     if (std::strcmp(identity.series_name, "c18") != 0) return false;
-    static constexpr const char* kC18NativeBagRemovedVersions[] = {"v603"};
-    for (const char* removed : kC18NativeBagRemovedVersions) {
-        if (std::strcmp(identity.version_label, removed) == 0) return true;
+    static constexpr const char* kC18NativeBagVersions[] = {
+        "v507", "v508", "v512", "v513", "v514", "v520", "v586", "v588", "v589",
+    };
+    for (const char* version : kC18NativeBagVersions) {
+        if (std::strcmp(identity.version_label, version) == 0) return true;
     }
     return false;
 }
@@ -1496,7 +1500,7 @@ bool attach(const qol::contracts::QolHostSdk* sdk, const qol::contracts::QolGame
     g_sdk = sdk;
     g_game = game;
     g_port = port;
-    g_c18_native_bag_auto_save = !game_identity_removed_c18_native_bags(game);
+    g_c18_native_bag_auto_save = game_identity_has_c18_native_bags(game);
     core_inventory_log_bind_sdk(sdk);
     if (g_game->item_abi.bind_find_item_backup == nullptr) return false;
     return true;

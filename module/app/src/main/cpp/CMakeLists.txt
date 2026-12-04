@@ -84,6 +84,7 @@ set(QOL_BRIDGE_PLUGIN_SOURCES
     plugins/core.custom_ui/feature.cpp
     plugins/core.ui_state/plugin.cpp
     plugins/core.custom_ui/plugin.cpp
+    plugins/core.custom_ui/synthesis_panel.cpp
     plugins/core.custom_ui/ui_components.cpp
     plugins/core.custom_ui/panels/stack.cpp
     plugins/save_backup/ui/panel.cpp

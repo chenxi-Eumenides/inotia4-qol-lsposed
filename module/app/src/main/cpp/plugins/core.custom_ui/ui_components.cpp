@@ -70,6 +70,17 @@ const char* root_kind_token(uint32_t kind) {
         case 4: return "mix_bag";
         case 5: return "mix_item";
         case 6: return "main_menu";
+        case 7: return "mix_menu";
+        case 8: return "mix_panel";
+        case 9: return "mix_material";
+        case 10: return "mix_target";
+        case 11: return "mix_craft";
+        case 12: return "mix_secondary";
+        case 13: return "mix_recipe";
+        case 14: return "mix_desc";
+        case 15: return "mix_main";
+        case 16: return "ui_root";
+        case 17: return "mix_arrow";
         default: return "unknown";
     }
 }
@@ -91,6 +102,14 @@ enum class ComponentKind : uint8_t {
     kIconButton,
     kItemIcon,
     kItemSlot,
+    kView,
+};
+
+// 通用视图节点：view 根组件持有节点 id 到子组件的映射，子组件本身仍由统一组件表管理。
+struct ViewNodeState {
+    uint32_t id = 0;
+    contracts::UiViewNodeKind kind = contracts::UiViewNodeKind::kSpacer;
+    contracts::QolUiHandle handle = nullptr;
 };
 
 struct Component;
@@ -149,6 +168,12 @@ struct Component {
     int32_t item_count = -1;
     int32_t item_quality = -1;
     uint32_t item_flags = 0;
+    // 通用视图根：节点状态与绘制顺序；action 子组件回指自身 action_id。
+    std::vector<ViewNodeState> view_nodes;
+    contracts::QolUiViewActionFn view_on_action = nullptr;
+    void* view_user = nullptr;
+    uint32_t view_action_id = 0;
+    uint32_t view_align = 0;
 };
 
 const contracts::QolUiAdapter* g_adapter = nullptr;
@@ -167,6 +192,7 @@ QolResult destroy(contracts::QolUiHandle handle);
 QolResult text_button_draw(contracts::QolUiHandle handle);
 QolResult draw_control_text(contracts::QolUiHandle control, const char* text, int32_t x_offset,
                             int32_t y_offset, uint32_t color, int32_t align, int32_t font);
+QolResult draw_container_styled(const contracts::UiContainerStyleDesc* desc);
 void text_button_execute(void* user);
 bool native_list_ready();
 bool valid_utf8(const char* text);
@@ -261,7 +287,7 @@ QolResult create_component(ComponentKind kind, uint32_t native_kind, UiRect rect
         g_adapter->delete_control == nullptr) {
         return not_ready();
     }
-    if ((kind == ComponentKind::kPanel && parent != nullptr) ||
+    if ((kind == ComponentKind::kPanel && parent != nullptr && !allow_foreign_native_parent) ||
         (kind != ComponentKind::kPanel && parent == nullptr)) {
         return invalid_argument();
     }
@@ -542,6 +568,7 @@ QolResult dispatch_touch(contracts::QolUiHandle root_handle, uint32_t phase, int
             break;
         case ComponentKind::kPanel:
         case ComponentKind::kLabel:
+        case ComponentKind::kView:
             break;
     }
     return contracts::ok();
@@ -733,6 +760,9 @@ void text_button_execute(void* user) {
     auto* button = static_cast<Component*>(user);
     if (button == nullptr || button->pending_destroy || button->native_deleted ||
         !button->enabled || button->on_click == nullptr) return;
+    if (button->view_action_id != 0) {
+        ANCHORED_LOG_INFO("view button execute action_id=%u", button->view_action_id);
+    }
     CallbackScope scope;
     button->on_click(button->user);
 }
@@ -963,17 +993,13 @@ QolResult flat_text_button_draw(Component* button) {
     if (!contracts::succeeded(result)) return result;
     const UiRect rect{x, y, button->rect.w, button->rect.h};
     const bool selected = button->active_state_set && button->active;
-    const uint32_t fill = pressed ? 0xFF474139u : selected ? 0xFF383430u : 0xFF24201Cu;
-    const uint32_t border = pressed ? contracts::ui_theme::kTextNormal :
-        selected ? contracts::ui_theme::kTextGold : 0xFF706C64u;
-    result = g_adapter->fill_rect(rect, fill);
-    if (!contracts::succeeded(result)) return result;
-    constexpr int64_t edge = 2;
-    const UiRect edges[] = {
-        {rect.x, rect.y, rect.w, edge}, {rect.x, rect.y + rect.h - edge, rect.w, edge},
-        {rect.x, rect.y, edge, rect.h}, {rect.x + rect.w - edge, rect.y, edge, rect.h}};
-    for (UiRect edge_rect : edges) {
-        result = g_adapter->fill_rect(edge_rect, border);
+    // 无左右装饰：复用原生纹理容器的中心体，不画四边边框/胶囊两端。
+    if (draw_container_styled != nullptr) {
+        const contracts::UiContainerStyleDesc style{
+            rect, 0x0000u, pressed ? 70u : 60u, 0};
+        (void)draw_container_styled(&style);
+    } else {
+        result = g_adapter->fill_rect(rect, pressed ? 0xFF474139u : 0xFF24201Cu);
         if (!contracts::succeeded(result)) return result;
     }
     const uint32_t text_color = !button->enabled ? contracts::ui_theme::kTextDisabled :
@@ -2950,6 +2976,252 @@ QolResult item_slot_draw(contracts::QolUiHandle handle) {
     return contracts::ok();
 }
 
+// ---- Minor 28: 通用声明式视图 ----
+// view 根是受统一组件表管理的 panel 组件；节点子控件仍走既有组件工厂，不复制绘制实现。
+void view_action_execute(void* user) {
+    auto* button = static_cast<Component*>(user);
+    if (button == nullptr || button->pending_destroy || button->native_deleted ||
+        !button->enabled || button->parent == nullptr ||
+        button->parent->kind != ComponentKind::kView ||
+        button->parent->view_on_action == nullptr) {
+        ANCHORED_LOG_WARN("view action dropped button=%p parent=%p kind=%u enabled=%d",
+                          static_cast<void*>(button),
+                          button == nullptr ? nullptr : static_cast<void*>(button->parent),
+                          button == nullptr || button->parent == nullptr
+                              ? 0u : static_cast<unsigned>(button->parent->kind),
+                          button == nullptr ? 0 : (button->enabled ? 1 : 0));
+        return;
+    }
+    CallbackScope scope;
+    button->parent->view_on_action(button->parent->view_user, button->view_action_id);
+}
+
+QolResult view_clear_children(Component* view) {
+    if (view == nullptr) return invalid_argument();
+    while (!view->children.empty()) {
+        Component* child = view->children.front().get();
+        if (child == nullptr) {
+            view->children.erase(view->children.begin());
+            continue;
+        }
+        const QolResult result = destroy(child->native);
+        if (!contracts::succeeded(result)) return result;
+    }
+    view->view_nodes.clear();
+    return contracts::ok();
+}
+
+QolResult view_build_children(Component* view, const contracts::UiViewDesc* desc) {
+    if (view == nullptr || desc == nullptr) return invalid_argument();
+    view->view_nodes.reserve(desc->node_count);
+    for (uint32_t i = 0; i < desc->node_count; ++i) {
+        const contracts::UiViewNode& node = desc->nodes[i];
+        ViewNodeState state{};
+        state.id = node.id;
+        state.kind = node.kind;
+        if (node.kind == contracts::UiViewNodeKind::kSpacer) {
+            view->view_nodes.push_back(state);
+            continue;
+        }
+        contracts::QolUiHandle handle = nullptr;
+        QolResult result = contracts::ok();
+        switch (node.kind) {
+            case contracts::UiViewNodeKind::kLabel: {
+                if (node.text == nullptr) return invalid_argument();
+                const contracts::UiLabelDesc label{
+                    node.rect, node.text, node.color,
+                    static_cast<contracts::UiAlign>(node.align)};
+                result = label_create(&label, view->native, &handle);
+                if (contracts::succeeded(result)) {
+                    Component* child = find_component(handle);
+                    if (child != nullptr) child->view_align = node.align;
+                }
+                break;
+            }
+            case contracts::UiViewNodeKind::kItemSlot: {
+                const contracts::UiItemSlotDesc slot{
+                    node.rect, node.item_id, node.count, node.flags, node.quality};
+                result = item_slot_create(&slot, view->native, &handle);
+                break;
+            }
+            case contracts::UiViewNodeKind::kAction: {
+                if (node.text == nullptr) return invalid_argument();
+                const contracts::UiButtonDesc button{
+                    node.rect, node.text, contracts::kUiTextButtonFontDefault,
+                    &view_action_execute, nullptr};
+                // flags bit0=纯色无装饰；bit1=紧凑 capsule；bit2=decorated 原生外观
+                // （按 rect 拉伸，9-slice 原生 art，用于入口等需要填满 rect 的按钮）。
+                if ((node.flags & 1u) != 0) {
+                    result = flat_text_button_create(&button, view->native, &handle);
+                } else if ((node.flags & 2u) != 0) {
+                    result = compact_capsule_text_button_create(&button, view->native, &handle);
+                } else if ((node.flags & 4u) != 0) {
+                    // decorated 默认最小宽度 204 超过入口 rect 宽 140，需显式放宽为 120。
+                    result = explicit_text_button_create(&button, view->native, &handle,
+                                                         contracts::kUiTextButtonDecorated,
+                                                         /*minimum_width=*/120);
+                } else {
+                    result = text_button_create(&button, view->native, &handle);
+                }
+                if (contracts::succeeded(result)) {
+                    Component* child = find_component(handle);
+                    if (child != nullptr) {
+                        child->view_action_id = node.action_id;
+                        // text_button_execute 以 button->user 回调 on_click；view action
+                        // 需要把组件自身传回 view_action_execute，不能沿用 desc->user。
+                        child->user = child;
+                        if (!node.enabled) (void)text_button_set_enabled(handle, 0);
+                    }
+                }
+                break;
+            }
+            case contracts::UiViewNodeKind::kSpacer:
+                break;
+        }
+        if (!contracts::succeeded(result)) {
+            ANCHORED_LOG_WARN("view node failed id=%u kind=%u rect=(%lld,%lld,%lld,%lld) code=%d reason=%s",
+                              node.id, static_cast<unsigned>(node.kind),
+                              static_cast<long long>(node.rect.x),
+                              static_cast<long long>(node.rect.y),
+                              static_cast<long long>(node.rect.w),
+                              static_cast<long long>(node.rect.h),
+                              static_cast<int>(result.code),
+                              result.message != nullptr ? result.message : "unknown");
+            return result;
+        }
+        state.handle = handle;
+        view->view_nodes.push_back(state);
+    }
+    return contracts::ok();
+}
+
+QolResult view_create(const contracts::UiViewDesc* desc, contracts::QolUiHandle parent,
+                      contracts::QolUiHandle* out) {
+    if (out == nullptr) return invalid_argument();
+    *out = nullptr;
+    if (desc == nullptr || desc->struct_size < sizeof(contracts::UiViewDesc) ||
+        (desc->node_count > 0 && desc->nodes == nullptr)) return invalid_argument();
+    contracts::QolUiHandle root = nullptr;
+    // adapter 的 native kind 0 只允许 root（parent 必须为空）；挂到游戏控件树时
+    // 必须用 kind 3 建一个带 parent 的 group，否则 create_control 返回 invalid_argument。
+    const uint32_t native_kind = parent != nullptr ? 3u : 0u;
+    QolResult result = create_component(
+        ComponentKind::kPanel, native_kind, desc->rect, parent, nullptr, desc->flags, nullptr,
+        nullptr, nullptr, &root, nullptr, parent != nullptr);
+    if (!contracts::succeeded(result)) {
+        ANCHORED_LOG_WARN("view root create failed rect=(%lld,%lld,%lld,%lld) code=%d reason=%s",
+                          static_cast<long long>(desc->rect.x),
+                          static_cast<long long>(desc->rect.y),
+                          static_cast<long long>(desc->rect.w),
+                          static_cast<long long>(desc->rect.h),
+                          static_cast<int>(result.code),
+                          result.message != nullptr ? result.message : "unknown");
+        return result;
+    }
+    // 覆盖视图挂在游戏控件树上时，根组必须可交互；否则子按钮收不到触摸。
+    if (g_adapter != nullptr && g_adapter->set_control_active != nullptr) {
+        (void)g_adapter->set_control_active(root, 1);
+    }
+    Component* view = find_component(root);
+    if (view == nullptr) {
+        (void)destroy(root);
+        return not_ready();
+    }
+    view->kind = ComponentKind::kView;
+    view->style = desc->panel_color;
+    view->value = static_cast<int32_t>(desc->flags);
+    view->view_on_action = desc->on_action;
+    view->view_user = desc->user;
+    result = view_build_children(view, desc);
+    if (!contracts::succeeded(result)) {
+        (void)destroy(root);
+        return result;
+    }
+    *out = root;
+    return contracts::ok();
+}
+
+QolResult view_update(contracts::QolUiHandle handle, const contracts::UiViewDesc* desc) {
+    Component* view = nullptr;
+    const QolResult lookup = require_component(handle, &view);
+    if (!contracts::succeeded(lookup)) return lookup;
+    if (view->kind != ComponentKind::kView) return unsupported();
+    if (desc == nullptr || desc->struct_size < sizeof(contracts::UiViewDesc) ||
+        (desc->node_count > 0 && desc->nodes == nullptr)) return invalid_argument();
+    if (g_callback_depth != 0) return contracts::error(kQolErrBlocked,
+                                                       "view update in callback", 24);
+    QolResult result = set_rect(handle, desc->rect);
+    if (!contracts::succeeded(result)) return result;
+    result = view_clear_children(view);
+    if (!contracts::succeeded(result)) return result;
+    view->style = desc->panel_color;
+    view->value = static_cast<int32_t>(desc->flags);
+    view->view_on_action = desc->on_action;
+    view->view_user = desc->user;
+    return view_build_children(view, desc);
+}
+
+QolResult view_process(contracts::QolUiHandle handle) {
+    Component* view = nullptr;
+    const QolResult lookup = require_component(handle, &view);
+    if (!contracts::succeeded(lookup)) return lookup;
+    if (view->kind != ComponentKind::kView) return unsupported();
+    return flush_pending_destroy();
+}
+
+QolResult view_draw(contracts::QolUiHandle handle) {
+    Component* view = nullptr;
+    const QolResult lookup = require_component(handle, &view);
+    if (!contracts::succeeded(lookup)) return lookup;
+    if (view->kind != ComponentKind::kView) return unsupported();
+    if (view->style != 0) {
+        const contracts::UiContainerStyleDesc background{
+            view->rect, static_cast<uint32_t>(view->style), 100,
+            static_cast<uint8_t>((static_cast<uint32_t>(view->value) & 1u) != 0)};
+        (void)draw_container_styled(&background);
+    }
+    for (const ViewNodeState& node : view->view_nodes) {
+        if (node.handle == nullptr) continue;
+        Component* child = find_component(node.handle);
+        if (child == nullptr || child->pending_destroy) continue;
+        switch (node.kind) {
+            case contracts::UiViewNodeKind::kLabel: {
+                if (child->text.empty()) continue;
+                (void)draw_control_text(child->native, child->text.c_str(), 0, 0,
+                                        static_cast<uint32_t>(child->style),
+                                        static_cast<int32_t>(child->view_align), 1);
+                break;
+            }
+            case contracts::UiViewNodeKind::kItemSlot:
+                (void)item_slot_draw(child->native);
+                break;
+            case contracts::UiViewNodeKind::kAction:
+                (void)text_button_draw(child->native);
+                break;
+            case contracts::UiViewNodeKind::kSpacer:
+                break;
+        }
+    }
+    return contracts::ok();
+}
+
+QolResult view_dispatch_event(contracts::QolUiHandle handle, uint64_t event, uint64_t param,
+                              uint64_t param2, uint32_t* consumed) {
+    Component* view = nullptr;
+    const QolResult lookup = require_component(handle, &view);
+    if (!contracts::succeeded(lookup)) return lookup;
+    if (view->kind != ComponentKind::kView) return unsupported();
+    return dispatch_native_event(handle, event, param, param2, consumed);
+}
+
+QolResult view_destroy(contracts::QolUiHandle handle) {
+    Component* view = nullptr;
+    const QolResult lookup = require_component(handle, &view);
+    if (!contracts::succeeded(lookup)) return lookup;
+    if (view->kind != ComponentKind::kView) return unsupported();
+    return destroy(handle);
+}
+
 const contracts::QolUiComponents kUiComponents{
     sizeof(contracts::QolUiComponents),
     contracts::kUiContractMajor,
@@ -3039,6 +3311,13 @@ const contracts::QolUiComponents kUiComponents{
     &item_slot_draw,
     &item_slot_set_flags,
     &item_slot_set_quality,
+    // Minor 28 tail: 通用声明式视图。
+    &view_create,
+    &view_update,
+    &view_process,
+    &view_draw,
+    &view_dispatch_event,
+    &view_destroy,
 };
 
 }  // namespace

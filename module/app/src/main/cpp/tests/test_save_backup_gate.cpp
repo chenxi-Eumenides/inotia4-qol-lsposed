@@ -430,6 +430,14 @@ bool write_c18_file(const std::string& path, uint32_t count, int slot, uint8_t f
     return write_file(path, std::string(bytes.begin(), bytes.end()));
 }
 
+// v5 bundle 的 canonical 空 C18Q 段：build_bundle（c18q=nullptr）恒写入该 16 字节段，
+// compute_checksum 自 v5 起也必须覆盖同一字节（导出侧 export 同口径）。
+const std::vector<uint8_t>& empty_c18q_blob() {
+    static const std::vector<uint8_t> blob =
+        save_backup::encode_c18q_companions(save_backup::C18QCompanions{});
+    return blob;
+}
+
 std::string write_v3_bundle(const std::string& root) {
     std::vector<uint8_t> plain(16, 0);
     plain[8] = 4;
@@ -460,7 +468,7 @@ std::string write_c18_bundle(const std::string& root,
     plain[8] = 4;
     const std::vector<uint8_t> c18_blob = save_backup::encode_c18_native_bag_image(image);
     const std::string checksum = save_backup::compute_checksum(
-        save_backup::kBundleVersion, plain, {}, {}, c18_blob);
+        save_backup::kBundleVersion, plain, {}, {}, c18_blob, empty_c18q_blob());
     const std::string meta = "{\"checksum\":\"" + checksum + "\",\"module_state\":0}";
     std::vector<uint8_t> bytes;
     if (!save_backup::build_bundle(0, 123, plain, {}, {}, meta, bytes, &image)) {
@@ -478,7 +486,8 @@ std::string make_bundle(const std::string& external_root, const std::string&,
     plain[8] = 4;   // u16 块表 rel=4（低字节）：block0 = 8 + 4 = 12
     plain[12] = 0;  // slot 字节占位
     const std::string checksum =
-        save_backup::compute_checksum(save_backup::kBundleVersion, plain, module, {});
+        save_backup::compute_checksum(save_backup::kBundleVersion, plain, module, {},
+                                      empty_c18q_blob());
     const std::string meta =
         "{\"checksum\":\"" + checksum + "\",\"module_state\":" +
         (module.empty() ? "0" : "1") + "}";
@@ -595,7 +604,8 @@ int main() {
         const std::vector<uint8_t> wh_blob =
             save_backup::encode_warehouse(snapshot.warehouse.files);
         const std::string expected_checksum = save_backup::compute_checksum(
-            save_backup::kBundleVersion, snapshot.dat.plain, snapshot.module.bytes, wh_blob);
+            save_backup::kBundleVersion, snapshot.dat.plain, snapshot.module.bytes, wh_blob, {},
+            empty_c18q_blob());
         const std::string snapshot_export = save_backup_export_json(0);
         std::string actual_checksum;
         CHECK(save_backup::json_find_string(snapshot_export, "checksum", actual_checksum));
@@ -628,6 +638,35 @@ int main() {
             (void)::chmod(unreadable.c_str(), 0644);
             CHECK(::unlink(unreadable.c_str()) == 0);
         }
+    }
+
+    // ---- C18Q：prefix 伴生文件列表（临时目录：`prefix{slot}.` 边界、升序、仅普通文件）----
+    {
+        const std::string c18q_dir = root + "/c18q-list";
+        CHECK(::mkdir(c18q_dir.c_str(), 0755) == 0 || errno == EEXIST);
+        CHECK(write_file(c18q_dir + "/prefix1.dat", "P1"));
+        CHECK(write_file(c18q_dir + "/prefix1.a.dat", "P1A"));
+        CHECK(write_file(c18q_dir + "/prefix1.b.bind", "P1B"));
+        CHECK(write_file(c18q_dir + "/prefix10.dat", "P10"));     // slot1 边界外
+        CHECK(write_file(c18q_dir + "/prefix2.dat", "P2"));       // 其他槽
+        CHECK(write_file(c18q_dir + "/prefix1.skip.txt", "NO"));  // 后缀不在白名单
+        CHECK(::mkdir((c18q_dir + "/prefix1.dir.dat").c_str(), 0755) == 0);  // 非普通文件
+        const std::vector<std::string> c18q_files =
+            qol::features::save_backup::list_c18q_prefix_files(c18q_dir, 1);
+        CHECK(c18q_files.size() == 3);
+        if (c18q_files.size() == 3) {
+            CHECK(c18q_files[0] == c18q_dir + "/prefix1.a.dat");
+            CHECK(c18q_files[1] == c18q_dir + "/prefix1.b.bind");
+            CHECK(c18q_files[2] == c18q_dir + "/prefix1.dat");
+        }
+        for (const std::string& f : c18q_files) {
+            // 绝对路径 = data_dir + "/" + name（不含目录外内容）。
+            CHECK(f.size() > c18q_dir.size() &&
+                  f.compare(0, c18q_dir.size() + 1, c18q_dir + "/") == 0);
+        }
+        CHECK(qol::features::save_backup::list_c18q_prefix_files(c18q_dir, 0).empty());
+        CHECK(qol::features::save_backup::list_c18q_prefix_files(c18q_dir + "/missing", 1).empty());
+        CHECK(qol::features::save_backup::list_c18q_prefix_files(c18q_dir, 5).empty());
     }
 
     // ---- SB-01：缓存未刷新时导出仍成功，hero 字段为 -1（不调用游戏槽读取）----
@@ -887,7 +926,9 @@ int main() {
         CHECK(save_backup::parse_bundle(auto_bytes.data(), auto_bytes.size(), auto_parsed));
         CHECK(entry_checksum ==
               save_backup::compute_checksum(auto_parsed.bundle_version, auto_parsed.orig_plain,
-                                            auto_parsed.module, auto_parsed.warehouse_blob));
+                                            auto_parsed.module, auto_parsed.warehouse_blob,
+                                            auto_parsed.c18_native_bag_blob,
+                                            auto_parsed.c18q_blob));
         long long auto_map_id = -1;
         long long auto_hero_level = -999;
         long long auto_hero_index = -999;
@@ -1010,7 +1051,8 @@ int main() {
         CHECK(save_backup::json_find_string(parsed1.meta_json, "checksum", meta_ck));
         CHECK(meta_ck == save_backup::compute_checksum(
                              parsed1.bundle_version, parsed1.orig_plain, parsed1.module,
-                             parsed1.warehouse_blob));
+                             parsed1.warehouse_blob, parsed1.c18_native_bag_blob,
+                             parsed1.c18q_blob));
         CHECK(parsed1.orig_plain.size() == 64 && parsed1.orig_plain[12] == 0xFF);
         CHECK(parsed1.orig_plain[6] == 3);
         const std::string fp1 = read_file(auto_fp);
@@ -1122,7 +1164,8 @@ int main() {
         std::vector<uint8_t> plain_a(16, 0);
         plain_a[8] = 4;
         const std::string ck_a =
-            save_backup::compute_checksum(save_backup::kBundleVersion, plain_a, {}, {});
+            save_backup::compute_checksum(save_backup::kBundleVersion, plain_a, {}, {},
+                                          empty_c18q_blob());
         const std::string meta_a = save_backup::build_meta_json(
             0, 1000, 37, 5, 0, 5, 10, std::string(64, 'a'), std::string(), ck_a, 2, "黑魔导");
         std::vector<uint8_t> bundle_a;
@@ -1134,7 +1177,8 @@ int main() {
         std::vector<uint8_t> plain_b(16, 1);
         plain_b[8] = 4;
         const std::string ck_b =
-            save_backup::compute_checksum(save_backup::kBundleVersion, plain_b, {}, {});
+            save_backup::compute_checksum(save_backup::kBundleVersion, plain_b, {}, {},
+                                          empty_c18q_blob());
         const std::string meta_b = save_backup::build_meta_json(
             0, 900, 30, 3, 1, 5, 9, std::string(64, 'b'), std::string(), ck_b);
         std::vector<uint8_t> bundle_b;
@@ -1204,7 +1248,8 @@ int main() {
         plain_bf[84] = 7;   // level
         plain_bf[85] = 4;   // class
         const std::string ck_bf =
-            save_backup::compute_checksum(save_backup::kBundleVersion, plain_bf, {}, {});
+            save_backup::compute_checksum(save_backup::kBundleVersion, plain_bf, {}, {},
+                                          empty_c18q_blob());
         const std::string meta_bf = save_backup::build_meta_json(
             0, 2000, 20, -1, 0, 5, 11, std::string(64, 'c'), std::string(), ck_bf, -1,
             std::string());

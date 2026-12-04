@@ -67,7 +67,7 @@ QolResult find_provider(const char* panel_id, const PanelProviderSpec** out) {
     return qol::contracts::ok();
 }
 QolResult resolve_popup(const char* symbol, QolPopupStateEntry* out) {
-    assert(symbol != nullptr && std::strcmp(symbol, "F_PANEL_UNK1_ENTER") == 0);
+    assert(symbol != nullptr && std::strcmp(symbol, "F_PANEL_UNK2_ENTER") == 0);
     static uint8_t slot[0x40]{};
     out->slot = slot;
     out->state_id = 17;

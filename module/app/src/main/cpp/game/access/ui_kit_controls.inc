@@ -17,6 +17,21 @@ bool ui_get_rect(void* ctrl, UiRect* rect) {
     return true;
 }
 
+bool ui_control_absolute_rect(void* ctrl, UiRect* out) {
+    if (ctrl == nullptr || out == nullptr) return false;
+    int64_t x = 0, y = 0;
+    for (void* current = ctrl; current != nullptr;) {
+        uint8_t* data = static_cast<uint8_t*>(current);
+        x += *reinterpret_cast<int64_t*>(data + CO_RECT_X);
+        y += *reinterpret_cast<int64_t*>(data + CO_RECT_Y);
+        current = *reinterpret_cast<void**>(data + CO_PARENT);
+    }
+    UiRect local{};
+    if (!ui_get_rect(ctrl, &local)) return false;
+    *out = {x, y, local.w, local.h};
+    return true;
+}
+
 void* ui_create_root(UiRect rect) {
     if (g_base == 0 || fn_ctrl_create == nullptr || fn_calc_res_width == nullptr ||
         fn_calc_res_height == nullptr) {
@@ -140,6 +155,38 @@ void* ui_find_root(uint32_t kind) {
         case 5:
             if (g_uimix == nullptr) return nullptr;
             return *reinterpret_cast<void**>(static_cast<uint8_t*>(g_uimix) + UIMIX_SLOT_ITEM_GROUP);
+        case 7:
+            if (g_uimix == nullptr) return nullptr;
+            return *reinterpret_cast<void**>(static_cast<uint8_t*>(g_uimix) + UIMIX_SLOT_MENU_GROUP);
+        case 17:
+            if (g_uimix == nullptr) return nullptr;
+            return *reinterpret_cast<void**>(static_cast<uint8_t*>(g_uimix) + UIMIX_SLOT_ARROW_BUTTON);
+        case 8:
+            if (g_uimix == nullptr) return nullptr;
+            return *reinterpret_cast<void**>(static_cast<uint8_t*>(g_uimix) + 0x28);
+        case 9:
+            if (g_uimix == nullptr) return nullptr;
+            return *reinterpret_cast<void**>(static_cast<uint8_t*>(g_uimix) + UIMIX_SLOT_STUFF_GROUP);
+        case 10:
+            if (g_uimix == nullptr) return nullptr;
+            return *reinterpret_cast<void**>(static_cast<uint8_t*>(g_uimix) + UIMIX_SLOT_TARGET_ITEM);
+        case 11:
+            if (g_uimix == nullptr) return nullptr;
+            return *reinterpret_cast<void**>(static_cast<uint8_t*>(g_uimix) + UIMIX_SLOT_CRAFT_BUTTON);
+        case 12:
+            if (g_uimix == nullptr) return nullptr;
+            return *reinterpret_cast<void**>(static_cast<uint8_t*>(g_uimix) + UIMIX_SLOT_GEM_BTN);
+        case 13:
+            if (g_uimix == nullptr) return nullptr;
+            return *reinterpret_cast<void**>(static_cast<uint8_t*>(g_uimix) + UIMIX_SLOT_RECIPE_GROUP);
+        case 14:
+            if (g_uimix == nullptr) return nullptr;
+            return *reinterpret_cast<void**>(static_cast<uint8_t*>(g_uimix) + 0x90);
+        case 15:
+            if (g_uimix == nullptr) return nullptr;
+            return *reinterpret_cast<void**>(static_cast<uint8_t*>(g_uimix) + 0x30);
+        case 16:
+            return *reinterpret_cast<void**>(g_base + G_UI_ROOT_CTRL_VMA);
         default:
             return nullptr;
     }
@@ -156,6 +203,14 @@ bool ui_control_active(void* ctrl, int32_t* out_active) {
     if (ctrl == nullptr || out_active == nullptr) return false;
     *out_active = static_cast<int32_t>(
         *reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(ctrl) + CO_ACTIVE));
+    return true;
+}
+
+bool ui_set_control_active(void* ctrl, bool active) {
+    if (ctrl == nullptr || !qol::game::game_host_is_main_thread() || fn_ctrl_set_active == nullptr) {
+        return false;
+    }
+    fn_ctrl_set_active(ctrl, active ? 0x20u : 0u);
     return true;
 }
 

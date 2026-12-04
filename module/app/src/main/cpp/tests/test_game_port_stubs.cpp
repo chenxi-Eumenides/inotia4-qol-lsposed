@@ -68,10 +68,16 @@ const contracts::QolCraftUiWritePort* craft_ui_write_port_override = nullptr;
 const contracts::QolCustomRecipeWritePort* custom_recipe_write_port_override = nullptr;
 
 const contracts::QolCraftPort kCraftPort{contracts::kQolPortCraftVersion, {}, {}};
-const contracts::QolCraftUiWritePort kCraftUiWritePort{contracts::kQolPortCraftUiWriteVersion,
-                                                        nullptr, nullptr, nullptr,
-                                                        nullptr, nullptr, nullptr, nullptr, nullptr,
-                                                        nullptr, nullptr, nullptr, nullptr};
+const contracts::QolCraftUiWritePort kCraftUiWritePort{
+    contracts::kQolPortCraftUiWriteVersion,
+    nullptr, nullptr, nullptr, nullptr,          // init_mixing_state .. select_first_empty
+    nullptr, nullptr, nullptr, nullptr,          // set_ui_type .. show_text
+    nullptr, nullptr, nullptr, nullptr,          // show_yesno_from_text .. delegate_start_mix
+    nullptr, nullptr, nullptr, nullptr,          // delegate_start_mix_with_cost .. prepare
+    nullptr, nullptr,                            // toggle, set_upgrade_material_slot
+    nullptr, nullptr,                            // page_recipe_row_index, end_page_recipe_list
+    nullptr, nullptr,                            // read_current_bag, set_current_bag
+    nullptr, nullptr};                           // capture/restore_native_chrome
 const contracts::QolCustomRecipeWritePort kCustomRecipeWritePort{
     contracts::kQolPortCustomRecipeWriteVersion};
 const contracts::QolCraftLotteryWritePort kCraftLotteryWritePort{

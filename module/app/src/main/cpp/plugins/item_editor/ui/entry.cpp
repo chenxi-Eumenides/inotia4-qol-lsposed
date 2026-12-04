@@ -55,15 +55,28 @@ const contracts::QolUiComponents* components() {
     return static_cast<const contracts::QolUiComponents*>(value);
 }
 
-void clicked(void*) {
+const contracts::UiPanelsApi* panels_api() {
     const auto* sdk = host_sdk();
-    if (sdk == nullptr || sdk->capabilities.require == nullptr) return;
+    if (sdk == nullptr || sdk->capabilities.require == nullptr) return nullptr;
     const void* value = nullptr;
     if (!contracts::succeeded(sdk->capabilities.require(contracts::kUiPanelsCapabilityId,
             {contracts::kUiPanelsVersionMajor, contracts::kUiPanelsVersionMinor}, &value)) ||
-        value == nullptr) return;
-    const auto* panels = static_cast<const contracts::UiPanelsApi*>(value);
-    if (panels->open != nullptr) (void)panels->open("item_editor");
+        value == nullptr) return nullptr;
+    return static_cast<const contracts::UiPanelsApi*>(value);
+}
+
+// close_pending 期间的打开由宿主队列处理（宿主把 ui_panels_open 排队，restore 后执行一次
+// 并返回 true 表示已排队），插件侧不重试；clicked() 只记录打开结果用于取证。
+void clicked(void*) {
+    const contracts::UiPanelsApi* panels = panels_api();
+    if (panels == nullptr || panels->open == nullptr) return;
+    if (panels->open("item_editor")) {
+        ENTRY_LOG_INFO("open panel=item_editor result=opened");
+        return;
+    }
+    const char* reason = panels->block_reason != nullptr ? panels->block_reason() : nullptr;
+    ENTRY_LOG_WARN("open panel=item_editor result=%d reason=%s", 0,
+                   reason != nullptr ? reason : "unknown");
 }
 
 QolResult layout(void* parent, contracts::UiRect* out, void*) {

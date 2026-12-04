@@ -238,11 +238,11 @@ int main() {
                       qol::contracts::kAttributeQualityVersionMinor == 0,
                   "attribute.quality adapter fixture expects v2.0");
     static_assert(qol::contracts::kItemFactsVersion.major == 4 &&
-                      qol::contracts::kItemFactsVersion.minor == 0,
+                      qol::contracts::kItemFactsVersion.minor == 1,
                   "item.facts adapter fixture expects v4.0");
     static_assert(qol::contracts::kQolPortItemVersion.major == 5 &&
-                      qol::contracts::kQolPortItemVersion.minor == 6,
-                  "Item Port adapter fixture expects v5.3");
+                      qol::contracts::kQolPortItemVersion.minor == 7,
+                  "Item Port adapter fixture expects v5.7");
     static_assert(offsetof(qol::contracts::AttributeQualityApi, query_option_context) ==
                       offsetof(qol::contracts::AttributeQualityApi, query_item) +
                           sizeof(qol::contracts::AttributeQualityQueryItemFn),

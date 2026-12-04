@@ -2,6 +2,7 @@ add_library(qol_plugin_core.custom_ui STATIC
     plugin.cpp
     text_mechanism.cpp
     feature.cpp
+    synthesis_panel.cpp
     ui_confirmation.cpp
     ui_components.cpp
     ui_shapes.cpp

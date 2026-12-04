@@ -273,9 +273,34 @@ QolResult read_item_type(contracts::QolItemHandle handle, contracts::QolItemType
     // 狂暴为「净化之宝石」下标 944（0x3b0，消耗）。游戏只在
     // UIEquip_IsApplyStuff/UIEquip_ApplyStuff 的变体入口按 category 分派拆卸，
     // ITEMCLASSBASE 没有对应记录，无法从通用 use_type 推出。
-    if (qol::is_gem_remover_category(qol::game_variant().series, category)) {
+    (void)qol::game_variant_init();
+    const GameSeries series = qol::game_variant().series;
+    if (qol::is_gem_remover_category(series, category)) {
         *out = contracts::QolItemType::kGemRemover;
         return contracts::ok();
+    }
+
+    // C18Q 的 MOD 材料在原生 UIEquip_ApplyStuff 里可拖到装备/宝石上生效：
+    // 1018..1034 为保养套装/宝石拆卸器/前缀书等 apply 材料，1035 为究极宝石
+    // （按宝石处理），1096/1097 为宝石强化卷轴（目标是散装宝石），
+    // 1098/1102/1103 为随机前缀书/清洗书/前缀破限书。这些 category 不在
+    // ITEMCLASSBASE 通用判定内，只能按变体白名单。下标 id 只在 C18Q 有效：
+    // 其他变体同下标含义不同（如 monster 的 1018 是宝石拆卸器），因此本分支
+    // 由 series==kC18Q 门禁，且不得把 1096/1097 归入通用 kApplyMaterial。
+    if (series == GameSeries::kC18Q) {
+        if (category == 1035) {
+            *out = contracts::QolItemType::kJewel;
+            return contracts::ok();
+        }
+        if (category == 1096 || category == 1097) {
+            *out = contracts::QolItemType::kGemEnhanceScroll;
+            return contracts::ok();
+        }
+        if ((category >= 1018 && category <= 1034) || category == 1098 ||
+            category == 1102 || category == 1103) {
+            *out = contracts::QolItemType::kApplyMaterial;
+            return contracts::ok();
+        }
     }
 
     // The order encodes precedence: a backpack is not reported as equipment,

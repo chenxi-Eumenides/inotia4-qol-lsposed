@@ -259,10 +259,10 @@ bool apply_extension_material_to_slot_locked(
     void* target_control = valid_child_locked(projected_root, dst_slot);
     void* source_data = source_control != nullptr ? extension_bag_ui_data(source_control) : nullptr;
     void* target_data = target_control != nullptr ? extension_bag_ui_data(target_control) : nullptr;
-    const bool target_is_equip = target_item != nullptr && item_type_is(target_item, qol::contracts::QolItemType::kEquipment);
+    // 目标是否可作用由下方原生 can_apply_stuff 判定，这里只做控件/指针一致性校验。
     if (source_data == nullptr || target_data == nullptr ||
         *reinterpret_cast<void**>(source_data) != material ||
-        *reinterpret_cast<void**>(target_data) != target_item || !target_is_equip) {
+        *reinterpret_cast<void**>(target_data) != target_item) {
         VIRTBAG_LOG_WARN("apply reject reason=controls src=%d/%d dst=%d/%d", src_bag, src_slot,
                     dst_bag, dst_slot);
         return false;
@@ -272,13 +272,20 @@ bool apply_extension_material_to_slot_locked(
     const bool source_is_jewel = item_type_is(material, qol::contracts::QolItemType::kJewel);
     const bool source_is_scroll = item_type_is(material, qol::contracts::QolItemType::kEnchantScroll);
     const bool source_is_remover = item_type_is(material, qol::contracts::QolItemType::kGemRemover);
-    if (!source_is_jewel && !source_is_scroll && !source_is_remover) {
-        VIRTBAG_LOG_WARN("apply reject reason=material kind=%d jewel=%d scroll=%d remover=%d",
+    const bool source_is_apply = item_type_is(material, qol::contracts::QolItemType::kApplyMaterial);
+    const bool source_is_gem_scroll =
+        item_type_is(material, qol::contracts::QolItemType::kGemEnhanceScroll);
+    if (!source_is_jewel && !source_is_scroll && !source_is_remover && !source_is_apply &&
+        !source_is_gem_scroll) {
+        VIRTBAG_LOG_WARN("apply reject reason=material kind=%d jewel=%d scroll=%d remover=%d apply=%d gem_scroll=%d",
                     source_category, source_is_jewel ? 1 : 0, source_is_scroll ? 1 : 0,
-                    source_is_remover ? 1 : 0);
+                    source_is_remover ? 1 : 0, source_is_apply ? 1 : 0,
+                    source_is_gem_scroll ? 1 : 0);
         return false;
     }
-    const char* kind = source_is_jewel ? "jewel" : (source_is_scroll ? "scroll" : "remover");
+    const char* kind = source_is_jewel ? "jewel" : (source_is_scroll ? "scroll"
+                                  : (source_is_remover ? "remover"
+                                  : (source_is_gem_scroll ? "gem_scroll" : "apply")));
     // 拆卸器是永久道具：原生拆卸成功后材料仍保留，不能把“未消耗”判为 apply 失败。
     const bool material_consumes = item_apply_consumes(material);
 
@@ -482,11 +489,10 @@ VirtualBagProjectionDropResult virtual_bag_projection_drop_to_slot(void* dst_con
     const bool source_is_apply_material = item_is_apply_material(item);
     void* dst_data = extension_bag_ui_data(dst_control);
     void* target_item = dst_data != nullptr ? *reinterpret_cast<void**>(dst_data) : nullptr;
-    // S-03 apply 准入（R-50）：同袋 + 扩展 apply 材料源（宝石/卷轴/拆卸器）+ 目标为装备类 +
-    // IsApplyStuff 判真。目标类别用 item_is_equip 判定（kNotEncoded=装备类；
-    // 数据不可用返回 false，按非装备 fail-closed 回退 swap），不得按
-    // 「不可堆叠」近似装备。非 apply 候选必须 fallthrough 到下方扩展事务，
-    // 不得吞事件或 Blocked。
+    // S-03 apply 准入（R-50）：同袋 + 扩展 apply 材料源（宝石/卷轴/拆卸器/应用材料/
+    // 宝石强化卷轴）+ 原生 IsApplyStuff 判真。目标是否可作用（装备、散装宝石或
+    // 变体新组合）完全由原生 can_apply_stuff 判定，模块不自行猜测目标类型。
+    // 非 apply 候选必须 fallthrough 到下方扩展事务，不得吞事件或 Blocked。
     int32_t apply_allowed = 0;
     const bool apply_stuff_allowed = target_item != nullptr && ::qol::extension_bag::access::host().game != nullptr &&
         ::qol::extension_bag::access::host().character_extras != nullptr &&
@@ -494,8 +500,7 @@ VirtualBagProjectionDropResult virtual_bag_projection_drop_to_slot(void* dst_con
         qol::contracts::succeeded(::qol::extension_bag::access::host().character_extras->read.can_apply_stuff(
             target_item, item, &apply_allowed)) && apply_allowed != 0;
     const bool apply_candidate = extension_bag_is_apply_candidate(
-        src_bag == dst_bag, source_is_apply_material,
-        target_item != nullptr && item_type_is(target_item, qol::contracts::QolItemType::kEquipment), apply_stuff_allowed);
+        src_bag == dst_bag, source_is_apply_material, apply_stuff_allowed);
     if (apply_candidate) {
         qol::contracts::QolItemHandle material_handle{};
         qol::contracts::QolItemHandle target_handle{};

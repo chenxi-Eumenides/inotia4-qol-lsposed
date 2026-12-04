@@ -128,21 +128,32 @@ const char* read_map_name(int map_id) {
     return value;
 }
 
-// 静态数据缺失、矩阵不足或全图无可站立格都返回 false；调用方把该目标置为不可用，
-// 不得以 (0,0) 静默传送。
-bool resolve_landing(int map_id, int* out_x, int* out_y) {
+// 静态数据未就绪（NotReady）与数据缺失/无站立点分开：前者应延迟重试，后者才把目标
+// 置为不可用；任何情况都不得以 (0,0) 静默传送。
+enum class LandingStatus : uint8_t { kOk = 0, kNotReady = 1, kUnavailable = 2 };
+
+LandingStatus resolve_landing(int map_id, int* out_x, int* out_y) {
     const auto* data = qol::features::world_teleport::static_data();
-    if (data == nullptr || data->map_info == nullptr || data->map_tiles == nullptr) return false;
+    if (data == nullptr || data->map_info == nullptr || data->map_tiles == nullptr) {
+        return LandingStatus::kNotReady;
+    }
     qol::contracts::QolStaticMapInfo info{};
-    if (!qol::contracts::succeeded(data->map_info(map_id, &info))) return false;
+    const QolResult info_result = data->map_info(map_id, &info);
+    if (!qol::contracts::succeeded(info_result)) {
+        return info_result.code == kQolErrNotReady ? LandingStatus::kNotReady
+                                                   : LandingStatus::kUnavailable;
+    }
     uint8_t tiles[qol::contracts::kStaticMapTileSize]{};
     uint32_t size = 0;
-    if (!qol::contracts::succeeded(
-            data->map_tiles(map_id, tiles, sizeof(tiles), &size))) {
-        return false;
+    const QolResult tiles_result =
+        data->map_tiles(map_id, tiles, sizeof(tiles), &size);
+    if (!qol::contracts::succeeded(tiles_result)) {
+        return tiles_result.code == kQolErrNotReady ? LandingStatus::kNotReady
+                                                    : LandingStatus::kUnavailable;
     }
-    if (size < qol::contracts::kStaticMapTileSize) return false;
-    return world_teleport::pick_landing(tiles, info.width, info.height, out_x, out_y);
+    if (size < qol::contracts::kStaticMapTileSize) return LandingStatus::kUnavailable;
+    return world_teleport::pick_landing(tiles, info.width, info.height, out_x, out_y)
+        ? LandingStatus::kOk : LandingStatus::kUnavailable;
 }
 
 bool schedule(qol::contracts::QolFrameHandler handler, void* ctx, int interval) {
@@ -221,6 +232,9 @@ void log_ui_top_layer(int current_id) {
                 current_id, top.found ? top.id : "-", top.type);
 }
 
+void show_message(const char* message);
+int32_t delayed_open_choice(int64_t, void*);
+
 void open_choice_panel() {
     int current_id = 0;
     int record_count = 0;
@@ -233,7 +247,7 @@ void open_choice_panel() {
                 record_count, max_map_id, current_id);
 
     // 选择面板统一；回调按变体分流：monster/大修走确认与扣费，c18/原版/狂暴/未知免费直传。
-    // QolTargetVariant.id = GameSeries 序数（0=Unknown、1=Original、2=Overhaul、3=Monster、4=C18、5=Fantasy、6=Rampage）。
+    // QolTargetVariant.id = GameSeries 序数（0=Unknown、1=Original、2=Overhaul、3=Monster、4=C18、5=Fantasy、6=Rampage、7=C18Q）。
     constexpr int kSeriesOverhaul = 2;
     constexpr int kSeriesMonster = 3;
     int series = 0;
@@ -242,6 +256,7 @@ void open_choice_panel() {
 
     std::array<std::array<char, kMapNameBufferSize>, kChoiceCount> choice_text{};
     std::array<const char*, kChoiceCount> items{};
+    bool landing_not_ready = false;
     for (size_t index = 0; index < kTeleportChoiceCount; ++index) {
         const int delta = kChoiceDeltas[index];
         const int target_id = world_teleport::target_map_id(current_id, delta, max_map_id);
@@ -252,7 +267,12 @@ void open_choice_panel() {
         // 坐标就近找非阻挡格，不解释高方向位；传 (0,0) 会直接落在左上角。
         bool landing_missing = false;
         if (base_valid && !charge) {
-            if (!resolve_landing(target_id, &target.land_x, &target.land_y)) {
+            const LandingStatus landing =
+                resolve_landing(target_id, &target.land_x, &target.land_y);
+            if (landing == LandingStatus::kNotReady) {
+                target.valid = false;
+                landing_not_ready = true;
+            } else if (landing != LandingStatus::kOk) {
                 target.valid = false;
                 landing_missing = true;
                 log_message(2, "world teleport: static map data missing target=%d reason=landing_data_unavailable", target_id);
@@ -272,6 +292,13 @@ void open_choice_panel() {
                           "%s（地图数据不足）", name);
         }
         items[index] = choice_text[index].data();
+    }
+    if (landing_not_ready) {
+        // 静态地图数据由模块启动后的帧任务异步准备；未就绪时不打开选项框，也不做
+        // 任何定时/帧数轮询。用户再次触发时重新读取当前就绪状态。
+        show_message("地图数据尚未就绪");
+        log_message(1, "world teleport: static map data not ready; choice deferred to next request");
+        return;
     }
     std::snprintf(choice_text[kCloseChoiceIndex].data(), choice_text[kCloseChoiceIndex].size(),
                   "关闭");

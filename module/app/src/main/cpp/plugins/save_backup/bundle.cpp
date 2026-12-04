@@ -752,6 +752,137 @@ bool validate_warehouse(const std::vector<WarehouseFile>& files, std::string& er
     return true;
 }
 
+// ---- C18Q 伴生段编解码（v5）----
+
+bool valid_c18q_prefix_name(const std::string& name) {
+    if (name.empty() || name.size() > kMaxC18QPrefixNameBytes) return false;
+    if (name.find("..") != std::string::npos) return false;
+    // 字符白名单 [A-Za-z0-9._-] 同时排除 '/'、'\\' 等路径分隔符与控制字符。
+    for (char c : name) {
+        const bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                        (c >= 'A' && c <= 'Z') || c == '.' || c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    const size_t n = name.size();
+    const bool dat = n >= 4 && name.compare(n - 4, 4, ".dat") == 0;
+    const bool bind = n >= 5 && name.compare(n - 5, 5, ".bind") == 0;
+    return dat || bind;
+}
+
+namespace {
+
+bool validate_c18q_companions_impl(const C18QCompanions& c18q) {
+    if (!c18q.managed) {
+        // managed=false 时 flags=0、三段编码为空；携带数据与 flags 矛盾（数据会被静默丢弃）。
+        return c18q.i4sum.empty() && c18q.gems.empty() && c18q.prefix.empty();
+    }
+    if (c18q.i4sum.size() > kMaxC18QFileBytes) return false;
+    if (c18q.gems.size() > kMaxC18QFileBytes) return false;
+    if (c18q.prefix.size() > kMaxC18QPrefixFiles) return false;
+    for (size_t i = 0; i < c18q.prefix.size(); ++i) {
+        if (!valid_c18q_prefix_name(c18q.prefix[i].name)) return false;
+        if (c18q.prefix[i].data.size() > kMaxC18QFileBytes) return false;
+        // 重复 name 会在导入写回时互相覆盖，与 warehouse 同口径拒绝。
+        for (size_t j = 0; j < i; ++j) {
+            if (c18q.prefix[j].name == c18q.prefix[i].name) return false;
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+bool validate_c18q_companions(const C18QCompanions& c18q) {
+    return validate_c18q_companions_impl(c18q);
+}
+
+std::vector<uint8_t> encode_c18q_companions(const C18QCompanions& c18q) {
+    if (!validate_c18q_companions(c18q)) return {};
+    std::vector<uint8_t> out;
+    // 结构固定：managed=false 时也写 flags=0 与三个空段，解析端不分支处理缺失段。
+    const uint8_t flags = c18q.managed ? kC18QFlagsManagedAll : 0;
+    out.push_back(flags);
+    out.push_back(0);
+    out.push_back(0);
+    out.push_back(0);
+    wb32(out, static_cast<uint32_t>(c18q.i4sum.size()));
+    out.insert(out.end(), c18q.i4sum.begin(), c18q.i4sum.end());
+    wb32(out, static_cast<uint32_t>(c18q.gems.size()));
+    out.insert(out.end(), c18q.gems.begin(), c18q.gems.end());
+    wb32(out, static_cast<uint32_t>(c18q.prefix.size()));
+    for (const C18QCompanionFile& f : c18q.prefix) {
+        wb16(out, static_cast<uint16_t>(f.name.size()));
+        out.insert(out.end(), f.name.begin(), f.name.end());
+        wb32(out, static_cast<uint32_t>(f.data.size()));
+        out.insert(out.end(), f.data.begin(), f.data.end());
+    }
+    return out;
+}
+
+bool decode_c18q_companions(const uint8_t* data, size_t size, C18QCompanions& out,
+                            size_t* consumed) {
+    out = C18QCompanions{};
+    if (consumed != nullptr) *consumed = 0;
+    // 最小固定结构：flags(1) + reserved(3) + 三个 u32 段长度。
+    if (data == nullptr || size < 16) return false;
+    size_t off = 0;
+    const uint8_t flags = data[off];
+    if (data[off + 1] != 0 || data[off + 2] != 0 || data[off + 3] != 0) return false;
+    off += 4;
+    // 合法取值仅 0（未托管）与三位全置（托管）；单 bit 等未知组合 fail-closed。
+    if (flags != 0 && flags != kC18QFlagsManagedAll) return false;
+    out.managed = flags != 0;
+
+    if (off + 4 > size) return false;
+    const uint32_t i4sum_len = be32(data + off);
+    off += 4;
+    if (i4sum_len > kMaxC18QFileBytes || off + i4sum_len > size) return false;
+    out.i4sum.assign(data + off, data + off + i4sum_len);
+    out.has_i4sum = i4sum_len > 0;
+    off += i4sum_len;
+
+    if (off + 4 > size) return false;
+    const uint32_t gems_len = be32(data + off);
+    off += 4;
+    if (gems_len > kMaxC18QFileBytes || off + gems_len > size) return false;
+    out.gems.assign(data + off, data + off + gems_len);
+    out.has_gems = gems_len > 0;
+    off += gems_len;
+
+    if (off + 4 > size) return false;
+    const uint32_t count = be32(data + off);
+    off += 4;
+    if (count > kMaxC18QPrefixFiles) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (off + 2 > size) return false;
+        const uint16_t name_len = be16(data + off);
+        off += 2;
+        if (name_len == 0 || name_len > kMaxC18QPrefixNameBytes) return false;
+        if (off + name_len > size) return false;
+        C18QCompanionFile file;
+        file.name.assign(reinterpret_cast<const char*>(data + off), name_len);
+        off += name_len;
+        if (!valid_c18q_prefix_name(file.name)) return false;
+        for (const C18QCompanionFile& existing : out.prefix) {
+            if (existing.name == file.name) return false;
+        }
+        if (off + 4 > size) return false;
+        const uint32_t data_len = be32(data + off);
+        off += 4;
+        if (data_len > kMaxC18QFileBytes || off + data_len > size) return false;
+        file.data.assign(data + off, data + off + data_len);
+        off += data_len;
+        out.prefix.push_back(std::move(file));
+    }
+    // 与编码端「flags 与字段一致」口径对称：managed=false 却携带数据视为损坏。
+    if (!out.managed && (!out.i4sum.empty() || !out.gems.empty() || !out.prefix.empty())) {
+        return false;
+    }
+    if (consumed == nullptr && off != size) return false;
+    if (consumed != nullptr) *consumed = off;
+    return true;
+}
+
 // 192 条旧布局的版本区间（含两端）。当前证据：v507 是第一个有 192 条的版本，
 // v520 是最后一个；若后续确认更早版本（例如 v506）也有 192 条，只改这个下界。
 constexpr uint32_t kC18LegacyBagFirstVersion = 507;
@@ -1007,15 +1138,19 @@ std::string build_meta_json(int source_slot, long long export_time_ms, int map_i
 std::string compute_checksum(uint16_t bundle_version, const std::vector<uint8_t>& plain,
                              const std::vector<uint8_t>& module,
                              const std::vector<uint8_t>& warehouse_blob,
-                             const std::vector<uint8_t>& c18_native_bag_blob) {
+                             const std::vector<uint8_t>& c18_native_bag_blob,
+                             const std::vector<uint8_t>& c18q_blob) {
     std::vector<uint8_t> content = module;
     // v2 引入仓库段时即以 sha256(plain ‖ module ‖ warehouseBlob) 计算，v3 仅改段内编码、不改摘要口径；
     // v1 没有仓库段，warehouse_blob 恒为空，追加空段与旧公式逐字节等价。
     // （按版本跳过 v2 会让 2026-09-12..10-20 之间导出的 v2 备份全部校验失败。）
     content.insert(content.end(), warehouse_blob.begin(), warehouse_blob.end());
-    // v1-v3 checksum 逐字节兼容；仅 v4 新增覆盖 normalized C18 image 段。
-    if (bundle_version >= kBundleVersion) {
+    // v1-v3 checksum 逐字节兼容；v4 起追加 normalized C18 image 段，v5 起最后追加 C18Q 段。
+    if (bundle_version >= kBundleVersionV4) {
         content.insert(content.end(), c18_native_bag_blob.begin(), c18_native_bag_blob.end());
+    }
+    if (bundle_version >= kBundleVersionV5) {
+        content.insert(content.end(), c18q_blob.begin(), c18q_blob.end());
     }
     return sha256_hex(plain, content).substr(0, 12);
 }
@@ -1023,7 +1158,8 @@ std::string compute_checksum(uint16_t bundle_version, const std::vector<uint8_t>
 bool build_bundle(int source_slot, long long export_time_ms, const std::vector<uint8_t>& plain,
                   const std::vector<uint8_t>& module,
                   const std::vector<uint8_t>& warehouse_blob, const std::string& meta_json,
-                  std::vector<uint8_t>& out, const C18NativeBagImage* c18_native_bag) {
+                  std::vector<uint8_t>& out, const C18NativeBagImage* c18_native_bag,
+                  const C18QCompanions* c18q) {
     out.clear();
     if (source_slot < 0 || source_slot > 2 ||
         (c18_native_bag != nullptr &&
@@ -1031,6 +1167,12 @@ bool build_bundle(int source_slot, long long export_time_ms, const std::vector<u
           !validate_c18_native_bag_image(*c18_native_bag)))) {
         return false;
     }
+    // 校验与序列化共用 encode_c18q_companions：导出侧用同一函数的结果参与 checksum，
+    // 两处编码不会分叉。c18q 为 null 视为未托管（canonical 空段，编码必然成功）。
+    const C18QCompanions c18q_empty{};
+    const C18QCompanions& c18q_src = c18q != nullptr ? *c18q : c18q_empty;
+    const std::vector<uint8_t> c18q_blob = encode_c18q_companions(c18q_src);
+    if (c18q_blob.empty()) return false;
     wb32(out, kBundleMagic);
     wb16(out, kBundleVersion);
     out.push_back(static_cast<uint8_t>(source_slot));
@@ -1050,6 +1192,8 @@ bool build_bundle(int source_slot, long long export_time_ms, const std::vector<u
                                                : encode_c18_native_bag_image(*c18_native_bag);
     wb32(out, static_cast<uint32_t>(c18_blob.size()));
     out.insert(out.end(), c18_blob.begin(), c18_blob.end());
+    // v5 C18Q 伴生段（固定结构；flags=0 时三段为空）。
+    out.insert(out.end(), c18q_blob.begin(), c18q_blob.end());
     wb16(out, static_cast<uint16_t>(meta_json.size()));
     out.insert(out.end(), meta_json.begin(), meta_json.end());
     wb32(out, crc32_ieee(out.data(), out.size()));
@@ -1062,9 +1206,10 @@ bool parse_bundle(const uint8_t* bytes, size_t size, ParsedBundle& out) {
     if (crc32_ieee(bytes, body_size) != be32(bytes + body_size)) return false;
     if (be32(bytes) != kBundleMagic) return false;
     const uint16_t version = be16(bytes + 4);
-    // 接受 v1（无仓库段）、v2（仓库段无 flags）、v3（仓库段带 flags）、v4（含 C18 image）。
-    if (version != kBundleVersion && version != kBundleVersionV3 &&
-        version != kBundleVersionV2 &&
+    // 接受 v1（无仓库段）、v2（仓库段无 flags）、v3（仓库段带 flags）、v4（含 C18 image）、
+    // v5（再含 C18Q 伴生段）。
+    if (version != kBundleVersion && version != kBundleVersionV4 &&
+        version != kBundleVersionV3 && version != kBundleVersionV2 &&
         version != kBundleVersionV1) {
         return false;
     }
@@ -1091,8 +1236,7 @@ bool parse_bundle(const uint8_t* bytes, size_t size, ParsedBundle& out) {
     bool has_warehouse = false;
     const uint8_t* warehouse_blob = nullptr;
     uint32_t warehouse_len = 0;
-    if (version == kBundleVersionV2 || version == kBundleVersionV3 ||
-        version == kBundleVersion) {
+    if (version >= kBundleVersionV2) {  // v2-v5 均有仓库段
         if (off + 4 > body_size) return false;
         warehouse_len = be32(bytes + off);
         off += 4;
@@ -1109,7 +1253,7 @@ bool parse_bundle(const uint8_t* bytes, size_t size, ParsedBundle& out) {
     C18NativeBagImage c18_image;
     std::vector<uint8_t> c18_blob_copy;
     bool has_c18_image = false;
-    if (version == kBundleVersion) {
+    if (version >= kBundleVersionV4) {  // v4/v5 均有 C18 image 段
         if (off + 4 > body_size) return false;
         const uint32_t c18_len = be32(bytes + off);
         off += 4;
@@ -1124,6 +1268,21 @@ bool parse_bundle(const uint8_t* bytes, size_t size, ParsedBundle& out) {
             has_c18_image = true;
         }
         off += c18_len;
+    }
+
+    C18QCompanions c18q_parsed;
+    std::vector<uint8_t> c18q_blob_copy;
+    if (version >= kBundleVersionV5) {
+        const size_t c18q_start = off;
+        size_t c18q_consumed = 0;
+        // 段无外层长度前缀：逐字段解析，把 flags..prefix 的原始字节存入 c18q_blob
+        // 供 checksum 使用；consumed 模式允许段后跟 metaJson。
+        if (!decode_c18q_companions(bytes + off, body_size - off, c18q_parsed,
+                                    &c18q_consumed)) {
+            return false;
+        }
+        off += c18q_consumed;
+        c18q_blob_copy.assign(bytes + c18q_start, bytes + off);
     }
 
     if (off + 2 > body_size) return false;
@@ -1146,6 +1305,13 @@ bool parse_bundle(const uint8_t* bytes, size_t size, ParsedBundle& out) {
     out.c18_native_bag = std::move(c18_image);
     out.c18_native_bag_blob = std::move(c18_blob_copy);
     out.has_c18_native_bag = has_c18_image;
+    out.c18q_managed = c18q_parsed.managed;
+    out.has_c18q_i4sum = c18q_parsed.has_i4sum;
+    out.c18q_i4sum = std::move(c18q_parsed.i4sum);
+    out.has_c18q_gems = c18q_parsed.has_gems;
+    out.c18q_gems = std::move(c18q_parsed.gems);
+    out.c18q_prefix = std::move(c18q_parsed.prefix);
+    out.c18q_blob = std::move(c18q_blob_copy);
     out.meta_json.assign(reinterpret_cast<const char*>(bytes + off), meta_len);
     out.size_bytes = static_cast<long long>(size);
     return true;
