@@ -74,7 +74,7 @@ descriptor 不声明 required/optional capability；它发布以上三个 capabi
 
 1. `SAVE_LoadFile@0x129348` 入口记录 load attempt；普通返回值 1 设置 `file_loaded`，0 设置 `load_failed`。
 2. `SAVE_LoadCharacterAll@0x129c98` 正常返回后建立 success candidate。loading bypass scope 仅覆盖该函数，不延伸到整个读档或地图加载过程。
-3. 原版 `GAMESTATE_ProcessMapChange`（内部 `+0x198` 调用 `GAMESTATE_SetState(0)`，EnterPlay 完整执行）返回后，外层 wrapper 的 settle 必须先有匹配的成功候选（`SAVE_LoadCharacterAll` 建立，token/slot 与 pending 一致），再按「pending kResume + Adapter 真实世界态（`world_ready`，`g_state==5`）+ 当前槽==目标槽」运行同帧确认门；已过门仍未确认或加载已标记失败时同帧 cancel。无匹配候选时跳过确认门：加载未开始的早期 map change（上个世界仍是 `g_state==5`）或加载卡在候选建立前都不满足候选条件，此时不置门运行标记、不 cancel，记 `op=play_order skip reason=no_candidate`（每 token 一次），由看门狗收敛。确认排在原版返回之后是为避开变体（c18q v1.45）EnterPlay 内 `SV_TSkillPointSet`/`SV_TStatPointSet` 与 `SAVE_Save` 保存前 `SV_GoldGet` 等校验的时序（与旧流程「进入 world 后确认」一致）；SetState(0) 调用点的 call patch 已移除，原版调用链不再改写。Adapter 的 `world_ready` 用真实世界态（`game_in_world()`）判定，不再用 `save_is_ok()`（实为 `MAP_IsNoSave` 保存忙闲，会误报变体原生档未就绪）。
+3. `GAMESTATE_ProcessMapChange+0x198`（`0x9c984`，原指令 `0x9402d303`）先调用原版 `GAMESTATE_SetState(0)` 并待其完整返回（EnterPlay 执行完毕），同帧在其返回后调用确认门；外层 `ProcessMapChange` wrapper 在本次 invocation 返回时，对 `load_failed` 或已过确认门但未确认的 pending 同帧 cancel。confirm 排在原版返回之后是为避开变体（c18q v1.45）EnterPlay 内 `SV_TSkillPointSet`/`SV_TStatPointSet` 与 `SAVE_Save` 保存前 `SV_GoldGet` 等校验的时序（与旧流程「进入 world 后确认」一致）。
 
 `SAVE_Load@0x12aba0` 仅用于诊断，不作为候选成立条件；c18q 可能通过间接调用到达相关函数。失败后 session 保持 Unavailable，普通保存 fail-closed，catch-up 设置屏障。600 帧看门狗仅是 hook 完全未命中或进程异常时的最后兜底，不是正常读档结算机制。该实现尚无真机验收，状态 **NOT_ACCEPTED**。
 

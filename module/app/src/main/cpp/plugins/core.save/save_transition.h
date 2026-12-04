@@ -7,10 +7,9 @@
 namespace qol::features::core_save {
 
 // ---- 选角/进档转换状态机（读档/新档发起经宿主 save_route 转接 native_call）----
-// 读档（kResume）确认走同帧串行门：SAVE_Load 返回 1 记录成功候选，ProcessMapChange
-// 原版返回后（外层 wrapper settle，经真实世界态 + 槽匹配门控）同步 confirm，仍未确认
-// 则同帧 cancel；RenderPre 观测只保留 catch-up 补加载、新档 selection 确认与漏钩诊断，
-// 超时仅作长 deadline 看门狗。
+// 读档（kResume）确认走同帧串行门：SAVE_Load 返回 1 记录成功候选，ProcessMapChange 的
+// SetState(0) 调用点前同步 confirm，外层 wrapper 返回仍未确认则同帧 cancel；RenderPre
+// 观测只保留 catch-up 补加载、新档 selection 确认与漏钩诊断，超时仅作长 deadline 看门狗。
 enum class TransitionKind : uint32_t { kResume = 0, kBeginNew = 1 };
 enum class TransitionPhase : uint32_t {
     kDetached = 0,       // 旧 session 准入已撤销，等待选角。
@@ -90,14 +89,14 @@ bool save_transition_load_candidate(uint64_t* out_token, int32_t* out_slot, uint
 // ProcessMapChange 外层 wrapper entry：记录本次 invocation 的 pending kResume token
 //（无则 0）并重置确认门标记；返回该 token。
 uint64_t save_transition_map_change_entry();
-// 确认门已运行标记（含门拒绝结果）：settle 据此决定同帧 cancel，防止跨 invocation 的
-// 切图状态机在中间态（如 SAVE_Load 所在 invocation）被误判未确认。
+// SetState(0) 确认门已运行标记（含门拒绝结果）：外层 wrapper 返回时据此决定同帧 cancel，
+// 防止跨 invocation 的切图状态机在中间态（如 SAVE_Load 所在 invocation）被误判未确认。
 void save_transition_note_play_gate_ran();
-// 原版 ProcessMapChange 返回后的同步确认门：pending kResume + token/slot 匹配 + 成功
-// 候选三重门控后同步 save_transition_confirm。返回 kQolPlayConfirm*
-//（contracts/runtime_hooks.h 同值域）：kIdle=无可确认转换；kDone=已确认（pending 已消费）；
-// kFailed=不确认（settle 经 save_transition_fail_load_attempt 同帧 cancel）。对象有效性
-// 由调用链上游（game 层事实）前置校验，不在本函数裁决范围。
+// SetState(0) 前的同步确认门：pending kResume + token/slot 匹配 + 成功候选三重门控后
+// 同步 save_transition_confirm。返回 kQolPlayConfirm*（contracts/runtime_hooks.h 同值域）：
+// kIdle=无可确认转换；kDone=已确认（pending 已消费）；kFailed=不确认（外层 wrapper 返回
+// 时经 save_transition_fail_load_attempt 同帧 cancel）。对象有效性由调用链上游
+// （game 层事实）前置校验，不在本函数裁决范围。
 uint32_t save_transition_try_confirm_on_play();
 // ProcessMapChange 外层 wrapper 返回：本次 invocation 已过确认门且 attempt token 对应的
 // kResume pending 仍未确认时，同帧 cancel（释放 token/lease，provider 撤销 transitioning，

@@ -652,8 +652,8 @@ uint32_t save_transition_try_confirm_on_play() {
         // 门已运行：无论裁决如何，本次 invocation 返回都允许外层收敛。
         g.play_gate_ran = true;
         // 三重门控之二/三：token/slot 匹配 + SAVE_Load 成功候选。无候选即 SAVE_Load
-        // 失败（返回 0 或尾跳未回）——不确认，世界已进入但 session 保持非 ready（保存
-        // 被拒），settle 经 fail_load_attempt 同帧 cancel。
+        // 失败（返回 0 或尾跳未回）——不确认，原版 SetState(0) 后世界进入但 session
+        // 保持非 ready（保存被拒），外层 wrapper 返回时同帧 cancel。
         if (!g.candidate.valid || g.candidate.token != g.pending.id ||
             g.candidate.slot != g.pending.target_slot) {
             CS_LOG_WARN(kCoreSaveLogDomain,
@@ -689,13 +689,12 @@ int32_t save_transition_fail_load_attempt() {
         const bool load_failed = g.file_attempt.load_failed;
         const uint64_t file_token = g.file_attempt.token;
         // per-invocation 状态一次性消费（候选与 file attempt 跨 invocation 存活：
-        // SAVE_LoadFile/CharacterAll 在 state 4 记录、确认门在 ProcessMapChange 返回后的
-        // settle 消费）。
+        // SAVE_LoadFile/CharacterAll 在 state 4 记录、SetState(0) 门在 state 11 消费）。
         g.attempt_token = 0;
         g.play_gate_ran = false;
         if (!g.has_pending || g.pending.kind != TransitionKind::kResume) return -1;
         // 两个已知失败出口（同帧收敛，不依赖看门狗）：
-        // 1) 本次 invocation 已过确认门且仍未确认（无候选/对象缺失/确认失败）；
+        // 1) 本次 invocation 已过 SetState(0) 确认门且仍未确认（无候选/对象缺失/确认失败）；
         // 2) SAVE_LoadFile 已返回 0 或 SAVE_Load 已返回非 1（已知加载失败，普通返回标记；
         //    state 4 中间 invocation 因 file_loaded/load_failed 尚未落位而不会命中）。
         const bool gate_hit = gate_ran && attempt_token != 0 && g.pending.id == attempt_token;

@@ -294,4 +294,4 @@ ENCRYPT_Process2(就地加密) → FILE_Open → FILE_Write → FILE_Close
 - `GAME_StartResumeGame` 开始加载时即执行 `STATE_Set(5)`；state 5 只表示加载过程开始，不能当作 world-ready 确认。
 - `SAVE_Load` 调用 `SAVE_LoadFile`、`SAVE_LoadCharacterAll` 与 `MAP_Load`；成功返回 1，失败路径尾跳 `0x751a00`。
 - `GAMESTATE_ProcessMapChange+0x198` 调用 `GAMESTATE_SetState(0)`。
-- 模块同帧确认在原版 `ProcessMapChange`（含 SetState(0)/EnterPlay）返回后由外层 wrapper 的 settle 运行（pending kResume + Adapter 真实世界态 `g_state==5` + 槽匹配门控，避开变体 EnterPlay/存档校验时序），不安装 SetState(0) 调用点 call patch。
+- 模块同帧确认使用 `SAVE_LoadFile`/`SAVE_LoadCharacterAll` 的结果与 `ProcessMapChange` 的 `SetState(0)` 调用点（原版 `SetState(0)` 完整返回、EnterPlay 执行完毕后同帧 confirm，避开变体 EnterPlay/存档校验时序），不使用 state 5。

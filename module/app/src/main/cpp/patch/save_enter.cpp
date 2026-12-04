@@ -5,8 +5,8 @@
 // wrapper 经 core.save 转换门禁后复刻原调用。存档就绪由 core.save 的事件状态发布。
 // 另有同帧读档确认说明：loading bypass scope 已收窄到 SAVE_LoadCharacterAll（由 core.save
 // 插件的 hook wrapper 建管），本 TU 的读档 wrapper 不再围绕 GAME_StartResumeGame 建宽
-// scope；读档确认在 core.save 插件的 ProcessMapChange 外层 wrapper 原版返回后运行
-//（真实世界态 + 槽匹配门控），本 TU 不参与确认序。
+// scope；SetState(0) 确认门 call patch（P_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE）由
+// core.save 插件声明（站点登记见 game/access/patches.cpp）。
 
 #include "patch/save_enter.h"
 
