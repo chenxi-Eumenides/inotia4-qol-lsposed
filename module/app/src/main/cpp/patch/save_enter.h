@@ -23,9 +23,5 @@ inline constexpr SaveEnterPatchBinding kResumeBinding{
     "F_SAVESLOT_SLOT_BUTTON_EXE_VMA", "F_GAME_START_RESUME_GAME_VMA", 0x97fecd56};
 inline constexpr SaveEnterPatchBinding kNewGameConfirmBinding{
     "F_SELECTCHAR_BUTTON_START_EXE_VMA", "F_SELECT_CHARACTER_START_GAME_VMA", 0x97ffffea};
-// 同帧读档确认门（owner=core.save 插件声明，claim 见 plugins/core.save/plugin.cpp；
-// 站点登记 P_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE 见 game/access/patches.cpp）。
-inline constexpr SaveEnterPatchBinding kPlayGateBinding{
-    "F_GAMESTATE_PROCESS_MAP_CHANGE_VMA", "F_GAMESTATE_SET_STATE_VMA", 0x9402d303};
 
 }  // namespace save_enter_detail

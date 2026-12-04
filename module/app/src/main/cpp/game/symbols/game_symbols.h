@@ -614,10 +614,6 @@ constexpr uintptr_t F_SAVE_LOAD_VMA = 0x12aba0;            // int (void) SAVE_Lo
 constexpr uintptr_t F_SAVE_LOAD_FILE_VMA = 0x129348;       // int (void) SAVE_LoadFile：读档文件解密装载，0/1；无入参（槽号由自身从当前槽全局读取，反汇编核实）——加载尝试两相标记 hook 点
 constexpr uintptr_t F_GAMESTATE_PROCESS_MAP_CHANGE_VMA = 0x9c7ec;  // void () GAMESTATE_ProcessMapChange：切图态状态机（GAMESTATE_Process 经函数指针间接调用，无直接 BL 调用点）
 constexpr uintptr_t F_GAMESTATE_ENTER_PLAY_VMA = 0x9ca70;  // void () GAMESTATE_EnterPlay：切图完成进入 play（ProcessMapChange 内 SetState(0) 跳转表落点）
-// ProcessMapChange 内 `mov w0,#0; bl GAMESTATE_SetState`（进 play）调用点：+0x194 置参，
-// +0x198 为 BL（原字 0x9402d303，目标 GAMESTATE_SetState@0x151590；七变体逐一核对同址同字）。
-constexpr size_t F_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE_CALL_OFF = 0x198;
-constexpr uint32_t F_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE_CALL_WORD = 0x9402d303;
 constexpr uintptr_t F_SAVESLOT_GET_HERO_VMA = 0x14cda4;       // void* (void*) 取主控角色指针（[slot+0x1c] 索引 → [slot+0x4+idx*8]）
 constexpr uintptr_t F_STATE_HIDE_MODULE_MAIN_MENU_VMA = 0x152ff4;  // void () 主菜单模块隐藏桩（空实现）；同段 +0x30 = 主菜单「开始游戏」按钮 ExecuteProc（未导出局部函数，STATE_EnterMainMenu 0x151fac 经 ControlButton_Create 传入），+0x48 = 其 isAuthUser() 判定分支（cbz w0 → Hive 登录询问弹窗）
 #if !defined(__ANDROID__) || defined(__aarch64__)

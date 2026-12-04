@@ -67,12 +67,6 @@ constexpr SiteEntry kSites[] = {
      F_SELECTCHAR_BUTTON_START_EXE_STARTGAME_CALL_OFF, 0x97ffffea, 0, PatchKind::kBlRedirect},
     {"P_GAMESTATE_SET_STATE_GAME_EXIT", F_GAMESTATE_SET_STATE_VMA,
      F_GAMESTATE_SET_STATE_GAME_EXIT_CALL_OFF, 0x97febb3d, 0, PatchKind::kBlRedirect},
-    // 同帧读档确认门（owner=core.save 插件声明，装配末段安装）：ProcessMapChange 内
-    // SetState(0) 调用点改指 wrapper；wrapper 先走 core.save 确认门再复刻原调用。
-    // 原字与 game_symbols.h 常量同源（llvm-objdump 核对，七变体同址同字）。
-    {"P_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE", F_GAMESTATE_PROCESS_MAP_CHANGE_VMA,
-     F_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE_CALL_OFF,
-     F_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE_CALL_WORD, 0, PatchKind::kBlRedirect},
     // 自动出售入口按钮绘制宿主（owner=autosell）：+0x1cc 原 bl UIDesc_Draw 改指模块 wrapper。
     {"P_SCENE_DRAW_EQUIP_DESC", F_SCENE_DRAW_EQUIP_VMA, F_SCENE_DRAW_EQUIP_DESC_CALL_OFF,
       F_SCENE_DRAW_EQUIP_DESC_CALL_WORD, 0, PatchKind::kBlRedirect},

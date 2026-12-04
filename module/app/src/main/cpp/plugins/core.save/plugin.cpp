@@ -217,8 +217,8 @@ std::atomic<uint64_t> g_resume_timer_token{0};
 std::atomic<uint64_t> g_resume_last_frame{0};
 std::atomic<uint64_t> g_resume_clock_backward_window_begin{0};
 std::atomic<uint32_t> g_resume_clock_backward_count{0};
-// kResume 长 deadline 看门狗：约 10 秒（30fps）。已知失败路径均走同帧收敛（SetState(0)
-// 门裁决 + settle，或 SAVE_LoadFile/SAVE_Load 失败标记 + settle）；本期限只兜底「hook
+// kResume 长 deadline 看门狗：约 10 秒（30fps）。已知失败路径均走同帧收敛（确认门
+// 裁决 + settle，或 SAVE_LoadFile/SAVE_Load 失败标记 + settle）；本期限只兜底「hook
 // 完全未命中/失败尾跳未回任何 settle/进程异常」的最后手段，只取消仍 pending 的 token，
 // 不是正常收敛路径。
 constexpr uint64_t kResumeConfirmTimeoutFrames = 600;
@@ -233,6 +233,9 @@ std::atomic<int32_t> g_catch_up_blocked_slot{-1};
 std::atomic<uint64_t> g_leak_warned_token{0};
 // 候选已记录但确认门仍未运行的诊断窗口：约 5 秒（30fps）。
 constexpr uint64_t kResumeLeakDiagFrames = 150;
+// settle 确认日志每 token 只记一轮（op=play_order confirm=...）；同 token 重复 settle
+// 不再记，避免确认门在多个 invocation 返回点重复运行时刷日志。
+std::atomic<uint64_t> g_play_order_confirm_token{0};
 thread_local const char* g_resume_failure_reason = nullptr;
 
 void resume_timer_arm(uint64_t token) {
@@ -277,9 +280,9 @@ bool main_thread_now() {
 }
 
 // 同帧读档确认门（kTryConfirmOnPlay 桥接体，宿主 save_route 派发）：
-// 1) 无 pending / 非 kResume（新档 selection）→ Idle，原版 SetState(0) 照常；
+// 1) 无 pending / 非 kResume（新档 selection）→ Idle；
 // 2) 对象有效性由宿主 thunk 前置（call.class_index 携带），缺失时不确认；
-// 3) 门运行标记在任何 kResume 裁决前落位（外层 wrapper 返回时据此同帧收敛）。
+// 3) 门运行标记在任何 kResume 裁决前落位（ProcessMapChange settle 据此同帧收敛）。
 uint32_t cs_try_confirm_on_play(bool world_objects_valid) {
     uint64_t pending_token = 0;
     int32_t pending_target = -1;
@@ -374,7 +377,7 @@ QolResult cs_native_call(void* /*user*/, const contracts::QolSaveNativeCall* cal
             // 原版未启动/明确失败的出口取消未决转换（释放 token/lease，不伪装恢复已删 dat）。
             return save_transition_cancel(call->transition);
         case contracts::QolSaveCallKind::kTryConfirmOnPlay: {
-            // SetState(0) 前的同帧确认门；call.class_index 携带 game 层对象有效性。
+            // ProcessMapChange 原版返回后的同帧确认门；call.class_index 携带 game 层对象有效性。
             // out->state 直返裁决：0=kIdle/1=kDone/2=kFailed（QolSaveState 值域对齐）。
             const uint32_t outcome =
                 cs_try_confirm_on_play(call->class_index != 0);
@@ -426,9 +429,10 @@ QolResult cs_prepare_stop(void* /*user*/) {
 // RenderPre 观测面（save-serial-confirm 之后职责收窄）：
 // 1) catch-up：session 非 ready 且无未决转换、世界就绪时同帧 begin + confirm 补加载；
 //    失败 cancel + 设槽屏障，不逐帧 begin。
-// 2) kResume 不再由本观测确认：同帧串行门（ProcessMapChange SetState(0) 前的
-//    save_transition_try_confirm_on_play）是唯一确认路径；此处只保留漏钩诊断
-//    （候选长期未被门消费 = 门 patch 未运行），不再把 SAVE_IsOK/world_ready 当确认信号。
+// 2) kResume 不再由本观测确认：同帧串行门（ProcessMapChange 原版返回后的
+//    save_transition_try_confirm_on_play，经 settle 派发）是唯一确认路径；此处只保留
+//    漏钩诊断（候选长期未被门消费 = 确认门未运行），不再把 SAVE_IsOK/world_ready 当
+//    确认信号。
 // 3) kBeginNew（新档 selection）仍由本观测确认：新档世界进入没有 SAVE_Load 成功候选
 //    可串行（准入在选角出口），确认序语义与迁移前一致。
 void save_transition_observe() {
@@ -492,7 +496,7 @@ void save_transition_observe() {
     if (g_save_tx == nullptr || g_save_tx->read_state == nullptr) return;
     const bool resume_like = kind == static_cast<uint32_t>(TransitionKind::kResume);
     // kResume：确认已收口到同帧串行门；这里只做漏钩诊断（候选长期未被门消费说明
-    // +0x198 门 patch 未运行），不确认、不重置任何期限。
+    // 确认门未运行），不确认、不重置任何期限。
     if (resume_like) {
         uint64_t candidate_token = 0;
         int32_t candidate_slot = -1;
@@ -741,7 +745,7 @@ int save_resume_entry_wrapper(int32_t slot) {
                         pending_kind);
             return 0;
         }
-        // 同槽透传：转换已 begin，确认序由 ProcessMapChange 同帧串行门接管。
+        // 同槽透传：转换已 begin，确认序由 ProcessMapChange 返回后的同帧串行门接管。
         return g_backup_game_start_resume_game(slot);
     }
     // 无未决转换（未覆盖的游戏 UI 入口）：begin 后透传；不建 loading bypass scope。
@@ -893,7 +897,7 @@ void save_load_character_all_wrapper() {
     }
     if (bypass == 0) {
         // scope 占用（重入/嵌套）或 hook 缺失：不执行原版挂接，也不建立候选——角色
-        // 实际未挂接时置位候选会让 +0x198 门凭旧角色指针假确认。fail-closed：门
+        // 实际未挂接时置位候选会让确认门凭旧角色指针假确认。fail-closed：门
         // Failed → 外层 settle 同帧 cancel，不产生假 ready。
         CS_LOG_WARN(kCoreSaveLogDomain,
                     "skip op=load_characters slot=%d token=%llu reason=bypass_scope_occupied",
@@ -915,9 +919,11 @@ void save_load_character_all_wrapper() {
 }
 
 // hook:GAMESTATE_ProcessMapChange handler（外层 wrapper）：entry 快照本次 invocation
-// 的 pending kResume token 并复位门标记；backup 返回时若本次 invocation 已过 SetState(0)
-// 确认门且 attempt 仍未确认，同帧 cancel（释放 token/lease、session Unavailable、设
-// catch-up 屏障）。未过门的 invocation（切图状态机中间态）不 cancel——由看门狗收敛。
+// 的 pending kResume token 并复位门标记；backup 返回后（settle）若仍存在 pending
+// kResume 且 Adapter 观测到真实世界态（world_ready，g_state==5）且当前槽==目标槽，
+// 运行同帧确认门；已过门仍未确认或加载已标记失败时同帧 cancel（释放 token/lease、
+// session Unavailable、设 catch-up 屏障）。world 未就绪的切图中间态 invocation 既不
+// 确认也不 cancel——由看门狗收敛。
 void map_change_attempt_begin_impl() {
     if (!main_thread_now()) return;
     (void)save_transition_map_change_entry();
@@ -925,6 +931,36 @@ void map_change_attempt_begin_impl() {
 
 void map_change_attempt_settle_impl() {
     if (!main_thread_now()) return;
+    // 确认排在原版 ProcessMapChange 完整返回之后：SetState(0)/EnterPlay 在原版内执行，
+    // 先 confirm 会在变体（c18q v1.45）上与 EnterPlay 的属性写及 SAVE_Save 保存前校验
+    // 冲突（「数据保存异常」）。kFailed 由门内记录，紧随的 fail_load_attempt 同帧 cancel。
+    uint64_t pending_token = 0;
+    int32_t pending_target = -1;
+    uint32_t pending_kind = 0;
+    if (save_transition_pending_info(&pending_token, &pending_target, &pending_kind) &&
+        pending_kind == static_cast<uint32_t>(TransitionKind::kResume) && pending_token != 0 &&
+        g_save_tx != nullptr && g_save_tx->read_state != nullptr) {
+        contracts::QolSaveAdapterState state{};
+        state.size = sizeof(state);
+        if (contracts::succeeded(g_save_tx->read_state(g_save_tx->adapter_ctx, &state)) &&
+            state.world_ready != 0 && state.current_slot == pending_target) {
+            const auto& hooks = qol::contracts::qol_runtime_hooks();
+            if (hooks.save_try_confirm_on_play_entry != nullptr) {
+                const uint32_t confirmed = hooks.save_try_confirm_on_play_entry();
+                if (g_play_order_confirm_token.exchange(pending_token,
+                                                        std::memory_order_acq_rel) !=
+                    pending_token) {
+                    const char* result =
+                        confirmed == contracts::kQolPlayConfirmDone      ? "done"
+                        : confirmed == contracts::kQolPlayConfirmFailed  ? "failed"
+                                                                         : "idle";
+                    CS_LOG_INFO(kCoreSaveLogDomain,
+                                "op=play_order confirm=%s token=%llu", result,
+                                static_cast<unsigned long long>(pending_token));
+                }
+            }
+        }
+    }
     const int32_t cancelled_slot = save_transition_fail_load_attempt();
     if (cancelled_slot >= 0) {
         g_catch_up_blocked_slot.store(cancelled_slot, std::memory_order_release);
@@ -939,81 +975,6 @@ void process_map_change_wrapper() {
     map_change_attempt_begin_impl();
     if (g_backup_process_map_change != nullptr) g_backup_process_map_change();
     map_change_attempt_settle_impl();
-}
-
-// play 顺序诊断（限频：每个转换 token 每相位只记一轮）：只记 token/候选/会话就绪
-// 事实，不涉及任何存档内容。INFO 合规：一次读档转换各相位至多一行，次数有限。
-std::atomic<uint64_t> g_play_order_logged_enter{0};
-std::atomic<uint64_t> g_play_order_logged_exit{0};
-
-void play_order_log_setstate(bool exit_phase, uint64_t token) {
-    if (token == 0) return;
-    std::atomic<uint64_t>& logged = exit_phase ? g_play_order_logged_exit
-                                               : g_play_order_logged_enter;
-    const uint64_t prev = logged.exchange(token, std::memory_order_acq_rel);
-    if (prev == token) return;  // 同 token 该相位已记过。
-    uint64_t candidate_token = 0;
-    int32_t candidate_slot = -1;
-    uint64_t candidate_frame = 0;
-    const int candidate =
-        save_transition_load_candidate(&candidate_token, &candidate_slot, &candidate_frame) ? 1
-                                                                                            : 0;
-    contracts::QolSlotSession session{-1, 0, 0};
-    const bool session_ready =
-        contracts::succeeded(slot_data_api().session(&session)) &&
-        session.state == static_cast<uint32_t>(contracts::QolSlotSessionState::kReady);
-    CS_LOG_INFO(kCoreSaveLogDomain, "op=play_order setstate=%s token=%llu candidate=%d session=%s",
-                exit_phase ? "exit" : "enter", static_cast<unsigned long long>(token), candidate,
-                session_ready ? "ready" : "not_ready");
-}
-
-// patch:GAMESTATE_PROCESS_MAP_CHANGE+0x198 handler（SetState(0) 调用点）：先复刻原版
-// GAMESTATE_SetState(0)（EnterPlay 在其中完整执行并返回），原版返回后再同帧确认
-// （kFailed 由门内记录并交外层 wrapper 同帧 cancel）。不阻止原版 SetState：阻止世界
-// 进入会卡死切图状态机；fail-closed 由「session 非 ready → SAVE_Save 被拒」与外层同帧
-// cancel 保证。confirm 排在原版返回之后的原因：变体（c18q v1.45）的
-// GAMESTATE_EnterPlay 在 SetState(0) 内调用 SV_TSkillPointSet/SV_TStatPointSet，
-// SAVE_Save 保存前以 SV_GoldGet/SV_TStatPointGet/SV_TSkillPointGet 校验；confirm
-// （sidecar ensure/挂接）排在 EnterPlay 完成之后才与旧版「进入 world 后 confirm」
-// 时序一致，先 confirm 会在变体上触发「数据保存异常」。
-void process_map_change_setstate0_wrapper() {
-    const auto& hooks = qol::contracts::qol_runtime_hooks();
-    if (hooks.gamestate_set_state_0 == nullptr) {
-        // 原版复刻缺失：顺序前提不成立，不执行 SetState 也不 confirm（世界不进入，
-        // settle 的 cancel 条件不满足）——pending 由确认超时看门狗收敛，fail-closed：
-        // session 保持非 ready，保存被拒。
-        CS_LOG_WARN(kCoreSaveLogDomain,
-                    "skip op=setstate_play reason=original_unavailable entry=play_gate");
-        CS_LOG_INFO(kCoreSaveLogDomain, "diag play_gate_skip reason=original_unavailable");
-        return;
-    }
-    uint64_t order_token = 0;
-    int32_t order_slot = -1;
-    uint32_t order_kind = 0;
-    if (save_transition_pending_info(&order_token, &order_slot, &order_kind) &&
-        order_kind != static_cast<uint32_t>(TransitionKind::kResume)) {
-        order_token = 0;  // 新档 selection 不产生 play 顺序日志（门照常调用并回 Idle）。
-    }
-    CS_LOG_INFO(kCoreSaveLogDomain, "diag play_gate_enter token=%llu slot=%d kind=%u",
-                static_cast<unsigned long long>(order_token), order_slot, order_kind);
-    play_order_log_setstate(false, order_token);
-    hooks.gamestate_set_state_0();
-    CS_LOG_INFO(kCoreSaveLogDomain, "diag play_gate_setstate_return token=%llu",
-                static_cast<unsigned long long>(order_token));
-    play_order_log_setstate(true, order_token);
-    if (hooks.save_try_confirm_on_play_entry != nullptr) {
-        const uint32_t confirmed = hooks.save_try_confirm_on_play_entry();
-        if (order_token != 0) {
-            const char* result = confirmed == qol::contracts::kQolPlayConfirmDone  ? "done"
-                                 : confirmed == qol::contracts::kQolPlayConfirmFailed
-                                     ? "failed"
-                                     : "idle";
-            CS_LOG_INFO(kCoreSaveLogDomain, "op=play_order confirm=%s code=%u token=%llu", result,
-                        confirmed, static_cast<unsigned long long>(order_token));
-            CS_LOG_INFO(kCoreSaveLogDomain, "diag play_gate_confirm code=%u token=%llu", confirmed,
-                        static_cast<unsigned long long>(order_token));
-        }
-    }
 }
 
 bool save_transition_gate_admits(int32_t slot, void* /*ctx*/) {
@@ -1371,7 +1332,7 @@ void plugin_deactivate(contracts::PluginContext& ctx);
 
 // ---- 资源声明（P3c）：SAVE_Save 完整入口 + 新档边界 + 选角取消 + 同帧读档确认链
 //（SAVE_Load 诊断 / SAVE_LoadFile 加载尝试两相标记 / SAVE_LoadCharacterAll 候选与
-// bypass scope / ProcessMapChange 外层 wrapper 与 SetState(0) 确认门 call patch）----
+// bypass scope / ProcessMapChange 外层 wrapper：原版返回后运行确认门）----
 
 int32_t save_on_resource_ready_trampoline(const char* resource_id, void* backup);
 
@@ -1478,23 +1439,11 @@ const contracts::ResourceClaim kResources[] = {
      contracts::ResourceFailure::kFailClosed,
      true,
      "core.save",
-     "切图状态机外层 wrapper：返回时本次 invocation 已过确认门仍未确认则同帧 cancel "
-     "（同帧收敛，不靠超时）",
+     "切图状态机外层 wrapper：原版返回后按 pending kResume + 真实世界态（g_state==5）"
+     "槽匹配运行同帧确认门；已过门仍未确认或加载已失败则同帧 cancel（不靠超时）",
      nullptr,
      0,
      reinterpret_cast<void*>(&process_map_change_wrapper)},
-    {"patch:GAMESTATE_PROCESS_MAP_CHANGE+0x198",
-     "P_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE",
-     contracts::ResourceMechanism::kCallPatch,
-     contracts::ResourcePolicy::kPrivate,
-     contracts::ResourceRequirement::kRequired,
-     contracts::ResourceFailure::kFailClosed,
-     true,
-     "core.save",
-     "SetState(0) 调用点确认门：先走同帧确认门再复刻原版调用；原字 0x9402d303 安装前核对",
-     nullptr,
-     120,
-     reinterpret_cast<void*>(&process_map_change_setstate0_wrapper)},
 };
 static_assert(kResourceCount == (sizeof(kResources) / sizeof(kResources[0])),
               "kResourceCount must match kResources");
@@ -1517,6 +1466,7 @@ int plugin_install(contracts::PluginContext& ctx) {
     g_backup_load_character_all = nullptr;
     g_backup_process_map_change = nullptr;
     g_leak_warned_token.store(0, std::memory_order_release);
+    g_play_order_confirm_token.store(0, std::memory_order_release);
     g_logic_clock_task = 0;
     g_resume_window_token.store(0, std::memory_order_release);
     g_catch_up_blocked_slot.store(-1, std::memory_order_release);
@@ -1736,6 +1686,7 @@ void plugin_deactivate(contracts::PluginContext& ctx) {
     g_backup_load_character_all = nullptr;
     g_backup_process_map_change = nullptr;
     g_leak_warned_token.store(0, std::memory_order_release);
+    g_play_order_confirm_token.store(0, std::memory_order_release);
     core_save_log_install(nullptr);
     core_save_log_debug_install(nullptr);
 }

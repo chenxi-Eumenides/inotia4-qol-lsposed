@@ -377,9 +377,9 @@ bool host_save_pending_info(uint64_t* out_token, int32_t* out_slot, uint32_t* ou
     return core_save_pending_info(out_token, out_slot, out_kind);
 }
 
-// SetState(0) 返回后的同帧确认门：无 pending kResume 时直接 Idle（不派发）；对象有效性
-// （主控/背包必要对象）是 game 层事实，经 call.class_index 携带给 core.save 门裁决
-// （缺失同样落「门已运行」标记，外层 ProcessMapChange wrapper 返回时同帧 cancel）。
+// 原版 ProcessMapChange（含 SetState(0)/EnterPlay）返回后的同帧确认门：无 pending kResume
+// 时直接 Idle（不派发）；对象有效性（主控/背包必要对象）是 game 层事实，经 call.class_index
+// 携带给 core.save 门裁决（缺失同样落「门已运行」标记，settle 时同帧 cancel）。
 uint32_t host_save_try_confirm_on_play_entry() {
     uint64_t pending_token = 0;
     int32_t pending_target = -1;
@@ -405,7 +405,8 @@ uint32_t host_save_try_confirm_on_play_entry() {
     return status.state;  // kPending→Idle / kDone→Done（值域对齐）。
 }
 
-// ProcessMapChange+0x198 被 call patch 改指 wrapper 后，原版 SetState(0) 的复刻点。
+// 原版 `GAMESTATE_SetState(0)` 的复刻点（game 域写原语）。SetState(0) 调用点 call patch
+// 已移除，本入口仅为 ABI 兼容保留，当前无生产调用者。
 void host_gamestate_set_state_0() {
     if (fn_gamestate_set_state != nullptr) fn_gamestate_set_state(0);
 }

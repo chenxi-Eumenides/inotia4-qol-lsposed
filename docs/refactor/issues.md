@@ -256,6 +256,8 @@ SET-01/SET-02 为历史问题，已结项并移入文末已修复附录。当前
 
 2026-12-04 追加：c18q v1.45 正常读档报「数据保存异常」，分析指向 confirm 先于原版 `SetState(0)` 的顺序（原流程为进入 world 后确认）。已改为原版 `GAMESTATE_SetState(0)`（含 EnterPlay 的 `SV_TSkillPointSet`/`SV_TStatPointSet`）完整返回后同帧 confirm，避开变体 EnterPlay 与 `SAVE_Save` 保存前 `SV_GoldGet`/`SV_TStatPointGet`/`SV_TSkillPointGet` 校验的时序冲突；`SAVE_LoadCharacterAll` bypass scope 未改。Host save 相关测试通过，真机待验证。
 
+2026-12-04 再追加：c18q v1.45 读 slot0/slot1 原生档时变体 UI 报「钻石读取失败，未就绪」，分析指向 SetState(0) 调用点 call patch 改变了变体 play-entry 调用链。改为 ProcessMapChange 返回后按 world 态确认（Adapter `world_ready` 用 `game_in_world()`/`g_state==5`，不再用 `save_is_ok()`），移除 SetState 调用点补丁；Host save 相关测试与 `check_arch` 通过，真机待验证。
+
 ## 附录：已修复问题（存证）
 
 | ID | 归属 | 问题 | 修复与复验 |

@@ -74,20 +74,21 @@ typedef struct QolRuntimeHooksApi {
 
     // ---- 同帧读档确认（save-serial-confirm，P3c 尾部追加）----
     // 读档确认不再走 RenderPre observe：SAVE_Load 正常返回 1 时 core.save 记录「成功候选」，
-    // GAMESTATE_ProcessMapChange 的 SetState(0) 返回后经 save_try_confirm_on_play_entry
-    // 同帧确认；外层 ProcessMapChange wrapper 返回时仍未确认则同帧 cancel。
+    // 原版 GAMESTATE_ProcessMapChange（含其内部 SetState(0)/EnterPlay）返回后经
+    // save_try_confirm_on_play_entry 同帧确认；settle 时仍未确认则同帧 cancel。
 
     // 只读查询 core 未决转换（core pending 的唯一真相，不依赖会被清空的 game 层镜像）。
     // 存在返回 true；out_kind 为 QolSaveTransitionKind 值域（0=kResume 1=kBeginNew）。
     bool (*save_pending_info)(uint64_t* out_token, int32_t* out_slot, uint32_t* out_kind);
 
-    // SetState(0) 返回后的同帧确认门：pending kResume + token/slot 匹配 + SAVE_Load 成功候选
-    // 三重门控后才执行 save_transition_confirm。返回 kQolPlayConfirm*；kFailed 时外层
-    // ProcessMapChange wrapper 会在本次返回时同帧 cancel（session 保持非 ready、保存被拒）。
+    // 原版 ProcessMapChange 返回后的同帧确认门：pending kResume + token/slot 匹配 +
+    // SAVE_Load 成功候选三重门控后才执行 save_transition_confirm。返回 kQolPlayConfirm*；
+    // kFailed 时外层 ProcessMapChange wrapper 的 settle 会在本次返回时同帧 cancel
+    //（session 保持非 ready、保存被拒）。
     uint32_t (*save_try_confirm_on_play_entry)();
 
-    // ProcessMapChange+0x198 被 call patch 改指 wrapper 后，原版 `GAMESTATE_SetState(0)`
-    // 调用的复刻点（game 域写原语；wrapper 先调用它，返回后再走确认门）。
+    // 原版 `GAMESTATE_SetState(0)` 调用的复刻点（game 域写原语）。SetState(0) 调用点
+    // call patch 已移除，本字段仅为 ABI 兼容保留，当前无生产调用者。
     void (*gamestate_set_state_0)();
 } QolRuntimeHooksApi;
 

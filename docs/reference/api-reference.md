@@ -1715,9 +1715,9 @@ UI 状态查询不再返回 `DialogContent` 对象；统一从 `GET /api/ui/stat
 
 choice 扩展注册类型为 `kChoice`，不改变既有 `kToggle=0`、`kEntry=1` 数值或行为。choice 必须 `default_enabled=0`、至少提供一个非空且唯一的稳定 `value`/显示 `label`、并提供必需 `on_choice` 回调；toggle/entry callback 不得混用。catalog 的 JSON 形式为 `type="choice"`，并带 `choices:[{"value":"...","label":"..."}]`。Host SDK ABI minor 为 30，choice read/write 函数仅追加在 `QolFeatureApi`、`QolFeatureControlApi` 的尾部，旧函数表前缀仍按 `struct_size` 检查。`read_choice` 将 UTF-8 value 原始字节写入 buffer，`out_size` 不含 NUL；关闭返回长度 0，`request_set_choice` 的空字符串或空指针表示关闭。二进制 stride 风险：`FeatureDefinition` 和 Host catalog 的 `QolFeatureCatalogItem` 都是嵌入式数组元素且没有单元素 size 字段；旧二进制插件 descriptor 与旧 catalog 消费者仍可能按旧 stride 访问，本扩展不宣称旧二进制数组兼容。
 
-**运行时 hooks 契约（native）**：`QolRuntimeHooksApi` 版本为 1.4；minor 4 在尾部追加 `save_pending_info`、`save_try_confirm_on_play_entry`、`gamestate_set_state_0`。前者只读查询 core 未决转换的 token/slot/kind；第二项在 `GAMESTATE_ProcessMapChange+0x198` 的 `SetState(0)` 前同步尝试确认，返回 0=idle、1=done、2=failed；第三项复刻原版 `GAMESTATE_SetState(0)` 调用。`QolSaveCallKind` 保留既有 0–5 值，新增 `kTryConfirmOnPlay=6`、`kPendingInfo=7`。
+**运行时 hooks 契约（native）**：`QolRuntimeHooksApi` 版本为 1.4；minor 4 在尾部追加 `save_pending_info`、`save_try_confirm_on_play_entry`、`gamestate_set_state_0`。前者只读查询 core 未决转换的 token/slot/kind；第二项由 `hook:GAMESTATE_ProcessMapChange` 外层 wrapper 在原版返回后的 settle 调用（pending kResume + 真实世界态 + 槽匹配门控）同步确认，返回 0=idle、1=done、2=failed；第三项为原版 `GAMESTATE_SetState(0)` 的复刻点，仅 ABI 兼容保留（SetState(0) 调用点 call patch 已移除）。`QolSaveCallKind` 保留既有 0–5 值，新增 `kTryConfirmOnPlay=6`、`kPendingInfo=7`。
 
-相关符号解析项为 `SAVE_Load`、`SAVE_LoadFile`、`SAVE_LoadCharacterAll`、`GAMESTATE_ProcessMapChange`、`GAMESTATE_EnterPlay`；另在 `ProcessMapChange+0x198` 对原 `SetState(0)` 调用点安装 call patch。
+相关符号解析项为 `SAVE_Load`、`SAVE_LoadFile`、`SAVE_LoadCharacterAll`、`GAMESTATE_ProcessMapChange`、`GAMESTATE_EnterPlay`；确认经 `hook:GAMESTATE_ProcessMapChange` 外层 wrapper 在原版返回后运行，不再安装 `ProcessMapChange+0x198` call patch。
 
 `QolPopupStateEntry` 与 hooks 层 `PopupStateEntry` 均含 `uint64_t generation` 身份代；acquire 成功写入非零代次，restore 后归零。restore 按身份代校验当前占用，不匹配时拒绝写回，防止延迟 pop/restore 覆盖已重新占用的表项。
 

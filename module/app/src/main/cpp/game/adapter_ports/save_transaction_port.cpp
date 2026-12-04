@@ -7,6 +7,7 @@
 #include "game/access/save.h"
 #include "game/access/save_transaction.h"
 #include "game/access/symbols.h"
+#include "game/state/game_state.h"
 #include "game/symbols/game_symbols.h"
 
 namespace qol::game {
@@ -17,10 +18,10 @@ QolResult adapter_read_state(void*, contracts::QolSaveAdapterState* out) {
         return contracts::error(kQolErrInvalidArgument, "invalid adapter state", 19);
     const int current = save_current_slot();
     if (current < 0) return contracts::error(kQolErrNotReady, "slot unavailable", 16);
-    const int ok = save_is_ok();
-    if (ok < 0) return contracts::error(kQolErrNotReady, "world state unavailable", 23);
+    // world_ready 是真实世界态（g_state==5）：save_is_ok 实为 MAP_IsNoSave（保存忙闲），
+    // 不是世界就绪信号——用它在读档后判 world 会让变体原生档（含钻石货币）被误报未就绪。
     out->current_slot = current;
-    out->world_ready = ok == 1 ? 1u : 0u;
+    out->world_ready = game_in_world() ? 1u : 0u;
     // 原版新档流程标志暂无可靠观测点，恒 0；转换状态由 core.save 侧维护。
     out->new_game_flag = 0;
     return contracts::ok();
