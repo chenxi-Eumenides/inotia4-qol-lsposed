@@ -377,7 +377,7 @@ bool host_save_pending_info(uint64_t* out_token, int32_t* out_slot, uint32_t* ou
     return core_save_pending_info(out_token, out_slot, out_kind);
 }
 
-// SetState(0) 前的同帧确认门：无 pending kResume 时直接 Idle（不派发）；对象有效性
+// SetState(0) 返回后的同帧确认门：无 pending kResume 时直接 Idle（不派发）；对象有效性
 // （主控/背包必要对象）是 game 层事实，经 call.class_index 携带给 core.save 门裁决
 // （缺失同样落「门已运行」标记，外层 ProcessMapChange wrapper 返回时同帧 cancel）。
 uint32_t host_save_try_confirm_on_play_entry() {

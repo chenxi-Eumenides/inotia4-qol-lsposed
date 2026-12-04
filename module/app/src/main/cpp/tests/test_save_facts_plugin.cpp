@@ -14,6 +14,7 @@
 #include "host/save_route.h"
 #include "plugins/core.save/plugin.h"
 #include "plugins/core.save/save_transition.h"
+#include "plugins/core.save/slot_data_provider.h"
 #include "patch/save_enter.h"
 
 #include <cstdio>
@@ -73,9 +74,13 @@ bool fake_begin_thunk(int32_t kind, int32_t target_slot, uint64_t* out_transitio
 // ---- save-serial-confirm 测试缝：与宿主 thunk 同构（对象有效性由测试注入）----
 bool g_gate_objects_valid = true;
 bool g_setstate0_called = false;
-uint32_t g_hook_seq = 0;       // 共享序号轴：验证确认门先于原版 SetState(0)。
+uint32_t g_hook_seq = 0;       // 共享序号轴：验证原版 SetState(0) 先完整返回，再 confirm。
 uint32_t g_confirm_seq = 0;
 uint32_t g_setstate0_seq = 0;
+// SetState(0) 执行期间的 sidecar 事实：confirm 排在原版返回之后，故执行点 session
+// 必须尚未 ready（provider 查询失败同样视为非 ready）。
+bool g_session_ready_during_setstate = false;
+bool g_session_queried_during_setstate = false;
 // loading bypass scope 缝：true=可取得（返回非 0 id），false=占用/拒绝（返回 0）。
 bool g_bypass_scope_available = true;
 bool g_bypass_scope_open = false;
@@ -156,6 +161,12 @@ uint32_t fake_try_confirm_on_play_thunk() {
 void fake_gamestate_set_state_0_thunk() {
     g_setstate0_called = true;
     g_setstate0_seq = ++g_hook_seq;
+    contracts::QolSlotSession session{-1, 0, 0};
+    g_session_queried_during_setstate =
+        succeeded(qol::features::core_save::slot_data_api().session(&session));
+    g_session_ready_during_setstate =
+        g_session_queried_during_setstate &&
+        session.state == static_cast<uint32_t>(QolSlotSessionState::kReady);
 }
 
 const QolRuntimeHooksApi kTestHooks{
@@ -661,7 +672,8 @@ int main() {
         CHECK(transition_hooks.save_try_confirm_on_play_entry() ==
               qol::contracts::kQolPlayConfirmIdle);
     }
-    // ---- SetState(0) 确认门 call patch handler：候选三重门控通过 → confirm 先于原版调用 ----
+    // ---- SetState(0) call patch handler：候选三重门控通过 → 原版 SetState(0) 先完整
+    // 返回，再同帧 confirm ----
     // SAVE_Load hook 未命中场景：候选链路只经过 SAVE_LoadFile（两相标记）与
     // SAVE_LoadCharacterAll（候选），不经过 SAVE_Load wrapper。
     {
@@ -669,6 +681,8 @@ int main() {
         g_hook_seq = 0;
         g_confirm_seq = 0;
         g_setstate0_seq = 0;
+        g_session_ready_during_setstate = false;
+        g_session_queried_during_setstate = false;
         uint64_t gate_token = 0;
         CHECK(transition_hooks.save_transition_begin_thunk(0, 1, &gate_token) && gate_token != 0);
         // 完整链：LoadFile 入口标记 → 返回 1 → CharacterAll 入口建立候选。
@@ -688,7 +702,9 @@ int main() {
             qol::features::core_save::plugin_descriptor().resources[8].handler);
         play_gate();
         CHECK(g_setstate0_called);
-        CHECK(g_confirm_seq != 0 && g_confirm_seq < g_setstate0_seq);  // confirm 先于原版调用。
+        CHECK(g_setstate0_seq != 0 && g_setstate0_seq < g_confirm_seq);  // 原版 SetState(0) 先完整返回，再 confirm。
+        CHECK(g_session_queried_during_setstate);
+        CHECK(!g_session_ready_during_setstate);  // SetState 执行期间 sidecar 尚未 ready（confirm 在其后）。
         qol::features::core_save::TransitionResult settled{};
         CHECK(qol::features::core_save::save_transition_query(gate_token, &settled).ok == kQolOk);
         CHECK(settled.state == qol::features::core_save::TransitionResultState::kReady);

@@ -604,6 +604,13 @@ int save_save_wrapper() {
                            contracts::QolSlotSessionState::kReady) &&
                        save_coordinator_installed();
     if (!ready) {
+        // c18q 诊断（DEBUG，默认关闭）：0x129f24 NOP 与源码注释不一致，待确认变体在
+        // session 非 ready 时 SAVE_Save 的真实行为。两行区分事实：本行=wrapper 被调用，
+        // original=1 行=原版实际执行（缺席即早期返回未执行原版）。logger 按调用点对
+        // DEBUG 去重限频，不额外做调用方限频。
+        ::qol::features::core_save::core_save_log(
+            0, __FILE__, __LINE__, "dispatch op=save_notready slot=%d state=%u", session.slot,
+            session.state);
         // session 非 ready：SAVE_Save 只在读档转换窗口内有合法语境（SAVE_LoadCharacterAll
         // 内部 bl）。按 loading 旁路矩阵经 Adapter 探针判定；拒绝/无凭据一律 0。
         if (g_save_tx == nullptr || g_save_tx->probe_loading_bypass == nullptr) return 0;
@@ -627,6 +634,9 @@ int save_save_wrapper() {
             g_resume_failure_reason = "save_not_invoked";
             return 0;
         }
+        ::qol::features::core_save::core_save_log(
+            0, __FILE__, __LINE__, "dispatch op=save_notready slot=%d token=%llu original=1",
+            target, static_cast<unsigned long long>(token));
         return original.result_valid != 0 ? original.original_result : 0;
     }
     // 普通保存：经宿主 save_route 派发进入唯一协调器（owner 停用后派发被摘除）。
@@ -876,20 +886,71 @@ void process_map_change_wrapper() {
     map_change_attempt_settle_impl();
 }
 
-// patch:GAMESTATE_PROCESS_MAP_CHANGE+0x198 handler（SetState(0) 调用点）：先走同帧
-// 确认门（kFailed 由门内记录并交外层 wrapper 同帧 cancel），再复刻原版
-// GAMESTATE_SetState(0)。不阻止原版 SetState：阻止世界进入会卡死切图状态机；fail-closed
-// 由「session 非 ready → SAVE_Save 被拒」与外层同帧 cancel 保证。
+// play 顺序诊断（限频：每个转换 token 每相位只记一轮）：只记 token/候选/会话就绪
+// 事实，不涉及任何存档内容。INFO 合规：一次读档转换各相位至多一行，次数有限。
+std::atomic<uint64_t> g_play_order_logged_enter{0};
+std::atomic<uint64_t> g_play_order_logged_exit{0};
+
+void play_order_log_setstate(bool exit_phase, uint64_t token) {
+    if (token == 0) return;
+    std::atomic<uint64_t>& logged = exit_phase ? g_play_order_logged_exit
+                                               : g_play_order_logged_enter;
+    const uint64_t prev = logged.exchange(token, std::memory_order_acq_rel);
+    if (prev == token) return;  // 同 token 该相位已记过。
+    uint64_t candidate_token = 0;
+    int32_t candidate_slot = -1;
+    uint64_t candidate_frame = 0;
+    const int candidate =
+        save_transition_load_candidate(&candidate_token, &candidate_slot, &candidate_frame) ? 1
+                                                                                            : 0;
+    contracts::QolSlotSession session{-1, 0, 0};
+    const bool session_ready =
+        contracts::succeeded(slot_data_api().session(&session)) &&
+        session.state == static_cast<uint32_t>(contracts::QolSlotSessionState::kReady);
+    CS_LOG_INFO(kCoreSaveLogDomain, "op=play_order setstate=%s token=%llu candidate=%d session=%s",
+                exit_phase ? "exit" : "enter", static_cast<unsigned long long>(token), candidate,
+                session_ready ? "ready" : "not_ready");
+}
+
+// patch:GAMESTATE_PROCESS_MAP_CHANGE+0x198 handler（SetState(0) 调用点）：先复刻原版
+// GAMESTATE_SetState(0)（EnterPlay 在其中完整执行并返回），原版返回后再同帧确认
+// （kFailed 由门内记录并交外层 wrapper 同帧 cancel）。不阻止原版 SetState：阻止世界
+// 进入会卡死切图状态机；fail-closed 由「session 非 ready → SAVE_Save 被拒」与外层同帧
+// cancel 保证。confirm 排在原版返回之后的原因：变体（c18q v1.45）的
+// GAMESTATE_EnterPlay 在 SetState(0) 内调用 SV_TSkillPointSet/SV_TStatPointSet，
+// SAVE_Save 保存前以 SV_GoldGet/SV_TStatPointGet/SV_TSkillPointGet 校验；confirm
+// （sidecar ensure/挂接）排在 EnterPlay 完成之后才与旧版「进入 world 后 confirm」
+// 时序一致，先 confirm 会在变体上触发「数据保存异常」。
 void process_map_change_setstate0_wrapper() {
     const auto& hooks = qol::contracts::qol_runtime_hooks();
-    if (hooks.save_try_confirm_on_play_entry != nullptr) {
-        (void)hooks.save_try_confirm_on_play_entry();
-    }
-    if (hooks.gamestate_set_state_0 != nullptr) {
-        hooks.gamestate_set_state_0();
-    } else {
+    if (hooks.gamestate_set_state_0 == nullptr) {
+        // 原版复刻缺失：顺序前提不成立，不执行 SetState 也不 confirm（世界不进入，
+        // settle 的 cancel 条件不满足）——pending 由确认超时看门狗收敛，fail-closed：
+        // session 保持非 ready，保存被拒。
         CS_LOG_WARN(kCoreSaveLogDomain,
                     "skip op=setstate_play reason=original_unavailable entry=play_gate");
+        return;
+    }
+    uint64_t order_token = 0;
+    int32_t order_slot = -1;
+    uint32_t order_kind = 0;
+    if (save_transition_pending_info(&order_token, &order_slot, &order_kind) &&
+        order_kind != static_cast<uint32_t>(TransitionKind::kResume)) {
+        order_token = 0;  // 新档 selection 不产生 play 顺序日志（门照常调用并回 Idle）。
+    }
+    play_order_log_setstate(false, order_token);
+    hooks.gamestate_set_state_0();
+    play_order_log_setstate(true, order_token);
+    if (hooks.save_try_confirm_on_play_entry != nullptr) {
+        const uint32_t confirmed = hooks.save_try_confirm_on_play_entry();
+        if (order_token != 0) {
+            const char* result = confirmed == qol::contracts::kQolPlayConfirmDone  ? "done"
+                                 : confirmed == qol::contracts::kQolPlayConfirmFailed
+                                     ? "failed"
+                                     : "idle";
+            CS_LOG_INFO(kCoreSaveLogDomain, "op=play_order confirm=%s code=%u token=%llu", result,
+                        confirmed, static_cast<unsigned long long>(order_token));
+        }
     }
 }
 

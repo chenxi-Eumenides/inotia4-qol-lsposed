@@ -252,7 +252,9 @@ SET-01/SET-02 为历史问题，已结项并移入文末已修复附录。当前
 
 ### 2026-12-04 SAV-04 同帧串行修复
 
-根因：将 `SAVE_IsOK` 误作 world-ready 信号，并以 RenderPre observe/超时跨帧推进确认。实现改为 `SAVE_LoadFile` 与 `SAVE_LoadCharacterAll` 两段式候选，在 `ProcessMapChange` 的 `SetState(0)` 前同帧确认；失败或离开确认门未确认时同帧 cancel，并收窄 loading bypass scope。2026-12-04 合并后验证：`scripts/build-debug.sh` 通过；Host `save_facts_plugin_tests`、`save_transition_tests`、`save_transaction_tests`、`runtime_hooks_contract_tests` 全绿；`check_symbols` 522/522、`check_resources`、`check_arch` 通过。真机仍为 **NOT_ACCEPTED**。待真机确认：c18q 隐藏段间接调用链；失败尾跳不返回、无法 settle 的极端路径。
+根因：将 `SAVE_IsOK` 误作 world-ready 信号，并以 RenderPre observe/超时跨帧推进确认。实现改为 `SAVE_LoadFile` 与 `SAVE_LoadCharacterAll` 两段式候选，在 `ProcessMapChange` 的 `SetState(0)` 返回后同帧确认；失败或离开确认门未确认时同帧 cancel，并收窄 loading bypass scope。2026-12-04 合并后验证：`scripts/build-debug.sh` 通过；Host `save_facts_plugin_tests`、`save_transition_tests`、`save_transaction_tests`、`runtime_hooks_contract_tests` 全绿；`check_symbols` 522/522、`check_resources`、`check_arch` 通过。真机仍为 **NOT_ACCEPTED**。待真机确认：c18q 隐藏段间接调用链；失败尾跳不返回、无法 settle 的极端路径。
+
+2026-12-04 追加：c18q v1.45 正常读档报「数据保存异常」，分析指向 confirm 先于原版 `SetState(0)` 的顺序（原流程为进入 world 后确认）。已改为原版 `GAMESTATE_SetState(0)`（含 EnterPlay 的 `SV_TSkillPointSet`/`SV_TStatPointSet`）完整返回后同帧 confirm，避开变体 EnterPlay 与 `SAVE_Save` 保存前 `SV_GoldGet`/`SV_TStatPointGet`/`SV_TSkillPointGet` 校验的时序冲突；`SAVE_LoadCharacterAll` bypass scope 未改。Host save 相关测试通过，真机待验证。
 
 ## 附录：已修复问题（存证）
 
