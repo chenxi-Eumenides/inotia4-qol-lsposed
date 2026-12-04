@@ -80,6 +80,13 @@ int save_hero_class(const void* hero) {
 
 int save_current_slot() { return ::current_save_slot(); }
 
+bool save_netstore_gem(int32_t* out) {
+    // c18q NetworkStore_i32Gem（钻石余额全局，反汇编定位；core.save 钻石诊断探针只读）。
+    if (g_base == 0 || out == nullptr) return false;
+    *out = *reinterpret_cast<const int32_t*>(g_base + 0x72b0b8);
+    return true;
+}
+
 int save_is_ok() {
     return fn_save_is_ok == nullptr ? -1 : (fn_save_is_ok() != 0 ? 1 : 0);
 }

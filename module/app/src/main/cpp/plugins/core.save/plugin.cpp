@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -24,6 +25,16 @@
 #include "contracts/save_route.h"
 #include "contracts/runtime_hooks.h"
 #include "plugins/core.save/log.h"
+
+#if defined(__ANDROID__)
+// 临时钻石探针的 game 层 extern 面（plugin_boundary 禁止 include game/access；
+// 声明与 game/access/save.h 同源，随探针一并移除）。置于文件全局作用域：
+// 限定 namespace 扩展写在嵌套命名空间内会被解析成内层新成员，污染 qol 名字查找。
+namespace qol::game {
+int save_current_slot();
+bool save_netstore_gem(int32_t* out);
+}  // namespace qol::game
+#endif
 
 namespace qol::features::core_save {
 namespace {
@@ -572,6 +583,92 @@ void save_transition_timeout_frame(uint64_t now) {
     }
 }
 
+// ---- 临时钻石诊断探针（只读；确认 c18q slot0/1 钻石报错根因后整体移除）----
+// 目的：区分钻石报错属于 i4dr_phase==0（会话未启动）、==4（pair/身份校验失败已
+// quarantine）、==2（会话 ready 但 HUD 读的余额源不对）还是 NetworkStore_i32Gem
+// 未初始化/异常。每 60 帧一行 INFO（diag diamond ...）；game 层原语不可用
+//（g_base 未就绪）时不输出。只读 i4dr_phase/ready/quarantined/balance 与全局
+// 余额；不 hook、不调用任何改变状态的函数。
+// plugin_boundary 禁止 include game/access、check_offsets 禁止插件引用 g_base：
+// 槽号与余额经 qol::game::save_current_slot / save_netstore_gem extern 声明
+//（文件头、匿名命名空间外）引用，随探针一并移除。Host 测试无 libgame/libi4ext
+// 环境，整段只在 Android 编译。
+#if defined(__ANDROID__)
+using I4drIntFn = int (*)();
+using I4drBalanceFn = int (*)(int*);
+// RTLD_NOLOAD 引用：不 dlclose（游戏已加载的库），句柄保留到进程结束；install/
+// deactivate 只置空待重新解析。解析失败只记一次 unavailable（复位后允许重记）。
+void* g_diamond_dlopen_handle = nullptr;
+bool g_diamond_unavailable_logged = false;
+uint64_t g_diamond_probe_frames = 0;
+I4drIntFn g_fn_i4dr_phase = nullptr;
+I4drIntFn g_fn_i4dr_ready = nullptr;
+I4drIntFn g_fn_i4dr_quarantined = nullptr;
+I4drBalanceFn g_fn_i4dr_balance = nullptr;
+
+void diamond_diag_reset_handles() {
+    g_diamond_dlopen_handle = nullptr;
+    g_diamond_unavailable_logged = false;
+    g_diamond_probe_frames = 0;
+    g_fn_i4dr_phase = nullptr;
+    g_fn_i4dr_ready = nullptr;
+    g_fn_i4dr_quarantined = nullptr;
+    g_fn_i4dr_balance = nullptr;
+}
+
+bool diamond_diag_resolve() {
+    if (g_diamond_dlopen_handle == nullptr) {
+        g_diamond_dlopen_handle = dlopen("libi4ext.so", RTLD_NOLOAD | RTLD_LAZY);
+        if (g_diamond_dlopen_handle == nullptr) {
+            if (!g_diamond_unavailable_logged) {
+                g_diamond_unavailable_logged = true;
+                CS_LOG_INFO(kCoreSaveLogDomain,
+                            "diag diamond unavailable reason=libi4ext_not_loaded");
+            }
+            return false;
+        }
+    }
+    if (g_fn_i4dr_phase != nullptr) return true;  // 同一批 dlsym，全部就绪即不再解析。
+    g_fn_i4dr_phase = reinterpret_cast<I4drIntFn>(dlsym(g_diamond_dlopen_handle, "i4dr_phase"));
+    g_fn_i4dr_ready = reinterpret_cast<I4drIntFn>(dlsym(g_diamond_dlopen_handle, "i4dr_ready"));
+    g_fn_i4dr_quarantined =
+        reinterpret_cast<I4drIntFn>(dlsym(g_diamond_dlopen_handle, "i4dr_quarantined"));
+    g_fn_i4dr_balance =
+        reinterpret_cast<I4drBalanceFn>(dlsym(g_diamond_dlopen_handle, "i4dr_balance"));
+    if (g_fn_i4dr_phase == nullptr || g_fn_i4dr_ready == nullptr ||
+        g_fn_i4dr_quarantined == nullptr || g_fn_i4dr_balance == nullptr) {
+        g_fn_i4dr_phase = nullptr;
+        g_fn_i4dr_ready = nullptr;
+        g_fn_i4dr_quarantined = nullptr;
+        g_fn_i4dr_balance = nullptr;
+        if (!g_diamond_unavailable_logged) {
+            g_diamond_unavailable_logged = true;
+            CS_LOG_INFO(kCoreSaveLogDomain, "diag diamond unavailable reason=dlsym_failed");
+        }
+        return false;
+    }
+    return true;
+}
+
+void diamond_diag_probe() {
+    ++g_diamond_probe_frames;
+    if (g_diamond_probe_frames % 60 != 0) return;
+    if (!diamond_diag_resolve()) return;
+    // game 层原语内含 g_base 就绪检查：余额不可读（启动早期）即不输出，避免刷屏。
+    int32_t netstore_gem = 0;
+    if (!qol::game::save_netstore_gem(&netstore_gem)) return;
+    const int slot = qol::game::save_current_slot();
+    int snapshot = -1;
+    const int balance_rc = g_fn_i4dr_balance(&snapshot);
+    if (balance_rc != 0) snapshot = -1;  // balance 失败时 snapshot 记 -1。
+    CS_LOG_INFO(kCoreSaveLogDomain,
+                "diag diamond slot=%d phase=%d ready=%d quarantined=%d balance_rc=%d "
+                "snapshot=%d netstore_gem=%d",
+                slot, g_fn_i4dr_phase(), g_fn_i4dr_ready(), g_fn_i4dr_quarantined(), balance_rc,
+                snapshot, netstore_gem);
+}
+#endif  // defined(__ANDROID__)
+
 int32_t slot_data_frame(int64_t frame, void*) {
     g_frame.store(static_cast<uint64_t>(frame), std::memory_order_release);
     slot_data_pump();
@@ -581,6 +678,10 @@ int32_t slot_data_frame(int64_t frame, void*) {
     // world 内 RenderPre 也推进确认超时：LogicPre 时钟在部分 world 态不运行时，
     // 确认期限仍能到期（tick 按 now-last_frame 累加，双驱动不重复计时）。
     save_transition_timeout_frame(g_frame.load());
+#if defined(__ANDROID__)
+    // 临时钻石诊断探针（只读、60 帧限频；随 RenderPre 帧任务推进）。
+    diamond_diag_probe();
+#endif
     return 1;
 }
 
@@ -1517,6 +1618,9 @@ int plugin_install(contracts::PluginContext& ctx) {
     g_backup_load_character_all = nullptr;
     g_backup_process_map_change = nullptr;
     g_leak_warned_token.store(0, std::memory_order_release);
+#if defined(__ANDROID__)
+    diamond_diag_reset_handles();  // 临时钻石探针复位；RTLD_NOLOAD 引用不 dlclose。
+#endif
     g_logic_clock_task = 0;
     g_resume_window_token.store(0, std::memory_order_release);
     g_catch_up_blocked_slot.store(-1, std::memory_order_release);
@@ -1736,6 +1840,9 @@ void plugin_deactivate(contracts::PluginContext& ctx) {
     g_backup_load_character_all = nullptr;
     g_backup_process_map_change = nullptr;
     g_leak_warned_token.store(0, std::memory_order_release);
+#if defined(__ANDROID__)
+    diamond_diag_reset_handles();  // 临时钻石探针复位；RTLD_NOLOAD 引用不 dlclose。
+#endif
     core_save_log_install(nullptr);
     core_save_log_debug_install(nullptr);
 }

@@ -42,6 +42,10 @@ int save_hero_class(const void* hero);
 int save_current_slot();
 int save_is_ok();
 
+// NetworkStore_i32Gem 全局余额只读原语（c18q 钻石 HUD 显示源；临时诊断，确认后随
+// core.save 钻石探针一并移除）。g_base 未就绪返回 false；读取值经 out 返回。
+bool save_netstore_gem(int32_t* out);
+
 // 同帧读档确认门的对象有效性事实（game 层）：主控角色与背包必要对象就绪。
 // SAVE_Load 返回 1 不保证角色对象有效（反汇编注记），SetState(0) 确认门前置校验；
 // g_base 未就绪/主控缺失按未就绪处理（fail-closed）。
