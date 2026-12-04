@@ -648,11 +648,35 @@ int main() {
         CHECK(transition_hooks.save_try_confirm_on_play_entry() ==
               qol::contracts::kQolPlayConfirmIdle);
     }
-    // ---- settle 确认门：候选三重门控通过 + 真实世界态（Adapter world_ready）+ 槽匹配
-    // → 原版 ProcessMapChange 返回后同帧 confirm ----
+    // ---- settle 确认门：匹配候选（SAVE_LoadCharacterAll 建立）+ 真实世界态
+    //（Adapter world_ready）+ 槽匹配 → 原版 ProcessMapChange 返回后同帧 confirm ----
     // SAVE_Load hook 未命中场景：候选链路只经过 SAVE_LoadFile（两相标记）与
     // SAVE_LoadCharacterAll（候选），不经过 SAVE_Load wrapper。
     {
+        qol::features::core_save::TransitionResult settled{};
+        // 早期 map change invocation（加载未开始：pending kResume + 上个世界的
+        // world_ready=1、无候选）：不确认、不 cancel，pending 保留；候选建立后的
+        // 下一次 settle 才确认（c18q 真机回归：begin 后被同帧误 cancel）。
+        uint64_t early_token = 0;
+        CHECK(transition_hooks.save_transition_begin_thunk(0, 1, &early_token) &&
+              early_token != 0);
+        g_adapter_world_ready = 1;
+        qol::features::core_save::save_map_change_begin_for_test();
+        qol::features::core_save::save_map_change_settle_for_test();  // 无候选：跳过门。
+        CHECK(qol::features::core_save::save_transition_query(early_token, &settled).ok ==
+              kQolOk);
+        CHECK(settled.state == qol::features::core_save::TransitionResultState::kInProgress);
+        CHECK(!g_event_ready);
+        // 加载链跑完建立候选后，下一次 settle 才运行确认门。
+        qol::features::core_save::save_load_file_begin_for_test();
+        qol::features::core_save::save_load_file_result_for_test(1);
+        CHECK(qol::features::core_save::save_load_characters_candidate_for_test());
+        qol::features::core_save::save_map_change_begin_for_test();
+        qol::features::core_save::save_map_change_settle_for_test();
+        CHECK(qol::features::core_save::save_transition_query(early_token, &settled).ok ==
+              kQolOk);
+        CHECK(settled.state == qol::features::core_save::TransitionResultState::kReady);
+        CHECK(g_event_ready);  // 同帧确认发布 ready。
         uint64_t gate_token = 0;
         CHECK(transition_hooks.save_transition_begin_thunk(0, 1, &gate_token) && gate_token != 0);
         // 完整链：LoadFile 入口标记 → 返回 1 → CharacterAll 入口建立候选。
@@ -670,13 +694,12 @@ int main() {
         CHECK(qol::features::core_save::save_load_candidate_exists_for_test());
         // 外层 wrapper 按真实时序：entry 快照 → 原版返回 → settle 运行确认门（世界已就绪）。
         qol::features::core_save::save_map_change_begin_for_test();
-        g_adapter_world_ready = 1;
         qol::features::core_save::save_map_change_settle_for_test();
-        qol::features::core_save::TransitionResult settled{};
         CHECK(qol::features::core_save::save_transition_query(gate_token, &settled).ok == kQolOk);
         CHECK(settled.state == qol::features::core_save::TransitionResultState::kReady);
         CHECK(g_event_ready);  // 同帧确认发布 ready。
-        // bypass scope 占用：原版不执行、候选不建立；settle 门 Failed 后同帧 cancel。
+        // bypass scope 占用：原版不执行、候选不建立（旧 token 候选不匹配）。settle 跳过
+        // 门、不 cancel（play_gate_ran 未置位且无 load_failed）；挂接缺失由看门狗收敛。
         uint64_t occupied_token = 0;
         CHECK(transition_hooks.save_transition_begin_thunk(0, 1, &occupied_token) &&
               occupied_token != 0);
@@ -690,10 +713,11 @@ int main() {
         CHECK(!g_character_all_body_ran);
         CHECK(!qol::features::core_save::save_load_candidate_exists_for_test());
         qol::features::core_save::save_map_change_begin_for_test();
-        qol::features::core_save::save_map_change_settle_for_test();  // settle 门拒绝 + cancel。
+        qol::features::core_save::save_map_change_settle_for_test();  // 无候选：跳过门。
         CHECK(qol::features::core_save::save_transition_query(occupied_token, &settled).ok ==
               kQolOk);
-        CHECK(settled.state == qol::features::core_save::TransitionResultState::kCancelled);
+        CHECK(settled.state == qol::features::core_save::TransitionResultState::kInProgress);
+        CHECK(qol::features::core_save::save_transition_cancel(occupied_token).ok == kQolOk);
         CHECK(!g_event_ready);
         // 对象缺失（宿主 thunk 随派发携带 class_index=0）：门拒绝、pending 保留；
         // 外层 wrapper 按真实时序（entry → settle 门再拒绝 → 同帧 cancel）收敛。
@@ -729,17 +753,20 @@ int main() {
               kQolOk);
         CHECK(settled.state == qol::features::core_save::TransitionResultState::kCancelled);
         CHECK(!g_event_ready);
-        // LoadFile 成功但 CharacterAll 未调用 → 候选缺失 → settle 门 Failed → 同帧 cancel。
+        // LoadFile 成功但 CharacterAll 未调用 → 无匹配候选：settle 跳过门、不 cancel
+        //（play_gate_ran 未置位且 file_loaded 已落位、无 load_failed）；挂接缺失由
+        // 看门狗收敛，这里手动 cancel 收尾。
         uint64_t no_characters_token = 0;
         CHECK(transition_hooks.save_transition_begin_thunk(0, 1, &no_characters_token) &&
               no_characters_token != 0);
         qol::features::core_save::save_load_file_begin_for_test();
         qol::features::core_save::save_load_file_result_for_test(1);
         qol::features::core_save::save_map_change_begin_for_test();
-        qol::features::core_save::save_map_change_settle_for_test();
+        qol::features::core_save::save_map_change_settle_for_test();  // 无候选：跳过门。
         CHECK(qol::features::core_save::save_transition_query(no_characters_token, &settled).ok ==
               kQolOk);
-        CHECK(settled.state == qol::features::core_save::TransitionResultState::kCancelled);
+        CHECK(settled.state == qol::features::core_save::TransitionResultState::kInProgress);
+        CHECK(qol::features::core_save::save_transition_cancel(no_characters_token).ok == kQolOk);
         // 世界未就绪的切图中间态 invocation（entry → settle，门不运行）：不确认也不 cancel。
         uint64_t unconfirmed_token = 0;
         CHECK(transition_hooks.save_transition_begin_thunk(0, 1, &unconfirmed_token) &&

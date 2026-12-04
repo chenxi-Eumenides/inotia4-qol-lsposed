@@ -236,6 +236,8 @@ constexpr uint64_t kResumeLeakDiagFrames = 150;
 // settle 确认日志每 token 只记一轮（op=play_order confirm=...）；同 token 重复 settle
 // 不再记，避免确认门在多个 invocation 返回点重复运行时刷日志。
 std::atomic<uint64_t> g_play_order_confirm_token{0};
+// settle 无候选跳过日志每 token 只记一轮（op=play_order skip reason=no_candidate）。
+std::atomic<uint64_t> g_play_order_skip_token{0};
 thread_local const char* g_resume_failure_reason = nullptr;
 
 void resume_timer_arm(uint64_t token) {
@@ -920,10 +922,11 @@ void save_load_character_all_wrapper() {
 
 // hook:GAMESTATE_ProcessMapChange handler（外层 wrapper）：entry 快照本次 invocation
 // 的 pending kResume token 并复位门标记；backup 返回后（settle）若仍存在 pending
-// kResume 且 Adapter 观测到真实世界态（world_ready，g_state==5）且当前槽==目标槽，
-// 运行同帧确认门；已过门仍未确认或加载已标记失败时同帧 cancel（释放 token/lease、
-// session Unavailable、设 catch-up 屏障）。world 未就绪的切图中间态 invocation 既不
-// 确认也不 cancel——由看门狗收敛。
+// kResume 且存在匹配的成功候选（SAVE_LoadCharacterAll 建立），再按 Adapter 真实世界态
+//（world_ready，g_state==5）+ 当前槽==目标槽运行同帧确认门；已过门仍未确认或加载已
+// 标记失败时同帧 cancel（释放 token/lease、session Unavailable、设 catch-up 屏障）。
+// 无匹配候选（加载未开始的早期 map change，或加载卡在候选建立前）不运行确认门、不置
+// play_gate_ran、不 cancel——由看门狗收敛。
 void map_change_attempt_begin_impl() {
     if (!main_thread_now()) return;
     (void)save_transition_map_change_entry();
@@ -933,30 +936,50 @@ void map_change_attempt_settle_impl() {
     if (!main_thread_now()) return;
     // 确认排在原版 ProcessMapChange 完整返回之后：SetState(0)/EnterPlay 在原版内执行，
     // 先 confirm 会在变体（c18q v1.45）上与 EnterPlay 的属性写及 SAVE_Save 保存前校验
-    // 冲突（「数据保存异常」）。kFailed 由门内记录，紧随的 fail_load_attempt 同帧 cancel。
+    // 冲突（「数据保存异常」）。
+    // 前置候选门控：加载开始前的早期 map change invocation（上个世界仍为 g_state==5，
+    // SAVE_Load/SAVE_LoadCharacterAll 尚未运行）同样满足 pending + world_ready + 槽匹配，
+    // 若此时运行确认门会因无候选 Failed 并被 fail_load_attempt 同帧 cancel（c18q 真机
+    // 日志：begin 后立即 cancelled 而 SAVE_Load 尚未执行）。无匹配候选时跳过确认门且
+    // 不置 play_gate_ran，pending 留给真正的 play-entry invocation；load_failed 标记
+    //（SAVE_LoadFile 返回 0 / SAVE_Load 返回非 1）不受影响，仍同帧 cancel。
     uint64_t pending_token = 0;
     int32_t pending_target = -1;
     uint32_t pending_kind = 0;
     if (save_transition_pending_info(&pending_token, &pending_target, &pending_kind) &&
-        pending_kind == static_cast<uint32_t>(TransitionKind::kResume) && pending_token != 0 &&
-        g_save_tx != nullptr && g_save_tx->read_state != nullptr) {
-        contracts::QolSaveAdapterState state{};
-        state.size = sizeof(state);
-        if (contracts::succeeded(g_save_tx->read_state(g_save_tx->adapter_ctx, &state)) &&
-            state.world_ready != 0 && state.current_slot == pending_target) {
-            const auto& hooks = qol::contracts::qol_runtime_hooks();
-            if (hooks.save_try_confirm_on_play_entry != nullptr) {
-                const uint32_t confirmed = hooks.save_try_confirm_on_play_entry();
-                if (g_play_order_confirm_token.exchange(pending_token,
-                                                        std::memory_order_acq_rel) !=
-                    pending_token) {
-                    const char* result =
-                        confirmed == contracts::kQolPlayConfirmDone      ? "done"
-                        : confirmed == contracts::kQolPlayConfirmFailed  ? "failed"
-                                                                         : "idle";
-                    CS_LOG_INFO(kCoreSaveLogDomain,
-                                "op=play_order confirm=%s token=%llu", result,
-                                static_cast<unsigned long long>(pending_token));
+        pending_kind == static_cast<uint32_t>(TransitionKind::kResume) && pending_token != 0) {
+        uint64_t cand_token = 0;
+        int32_t cand_slot = -1;
+        uint64_t cand_frame = 0;
+        const bool has_candidate =
+            save_transition_load_candidate(&cand_token, &cand_slot, &cand_frame) &&
+            cand_token == pending_token && cand_slot == pending_target;
+        if (!has_candidate) {
+            if (g_play_order_skip_token.exchange(pending_token, std::memory_order_acq_rel) !=
+                pending_token) {
+                CS_LOG_INFO(kCoreSaveLogDomain,
+                            "op=play_order skip reason=no_candidate token=%llu",
+                            static_cast<unsigned long long>(pending_token));
+            }
+        } else if (g_save_tx != nullptr && g_save_tx->read_state != nullptr) {
+            contracts::QolSaveAdapterState state{};
+            state.size = sizeof(state);
+            if (contracts::succeeded(g_save_tx->read_state(g_save_tx->adapter_ctx, &state)) &&
+                state.world_ready != 0 && state.current_slot == pending_target) {
+                const auto& hooks = qol::contracts::qol_runtime_hooks();
+                if (hooks.save_try_confirm_on_play_entry != nullptr) {
+                    const uint32_t confirmed = hooks.save_try_confirm_on_play_entry();
+                    if (g_play_order_confirm_token.exchange(pending_token,
+                                                            std::memory_order_acq_rel) !=
+                        pending_token) {
+                        const char* result =
+                            confirmed == contracts::kQolPlayConfirmDone      ? "done"
+                            : confirmed == contracts::kQolPlayConfirmFailed  ? "failed"
+                                                                             : "idle";
+                        CS_LOG_INFO(kCoreSaveLogDomain,
+                                    "op=play_order confirm=%s token=%llu", result,
+                                    static_cast<unsigned long long>(pending_token));
+                    }
                 }
             }
         }
@@ -1467,6 +1490,7 @@ int plugin_install(contracts::PluginContext& ctx) {
     g_backup_process_map_change = nullptr;
     g_leak_warned_token.store(0, std::memory_order_release);
     g_play_order_confirm_token.store(0, std::memory_order_release);
+    g_play_order_skip_token.store(0, std::memory_order_release);
     g_logic_clock_task = 0;
     g_resume_window_token.store(0, std::memory_order_release);
     g_catch_up_blocked_slot.store(-1, std::memory_order_release);
@@ -1687,6 +1711,7 @@ void plugin_deactivate(contracts::PluginContext& ctx) {
     g_backup_process_map_change = nullptr;
     g_leak_warned_token.store(0, std::memory_order_release);
     g_play_order_confirm_token.store(0, std::memory_order_release);
+    g_play_order_skip_token.store(0, std::memory_order_release);
     core_save_log_install(nullptr);
     core_save_log_debug_install(nullptr);
 }
