@@ -108,3 +108,50 @@
 - 代码：`plugins/save_backup/backup_files.cpp:253-303`（C18Q 收集）、`bundle.cpp:755-883`（v5 编解码）、`bundle.cpp:1138-1155`（checksum）、`transactions.cpp:1099-1253`（导入/prefix）、`port/save_port.cpp:30-67`（主档 key/重加密）。
 - 反汇编：`HubSave_LoadKey 0x8ff1c`、`HubSave_GetKey 0x9001c`、`ENCRYPT_Process2 0xa413c`、`SAVE_LoadData 0x129260`；`i4gem_persist_encode 0xa2264`、`i4gem_bind_save 0x9ba98`、`i4prefix_save_write 0x8fca0`。
 - 设备：v5 bundle `autosave_s0.qol.bak` 解析为 `ver=5, flags=7, i4sum=0, gems=0, prefix=0, c18=107538`；QoL 日志 `diag export c18q slot=0 i4sum=0 gems=0 prefix=0`；slot0 钻石 200。
+
+## 9. 按三条规则的落地设计（2026-12-05 追加）
+
+### 9.1 规则映射
+
+1. **文件存在就备份，不按当前变体过滤**
+   - 导出改为“文件注册表”扫描：`save_dir`/`data_dir` 下每个已知文件只要存在就读入，不再看 `series_name`。
+   - 导入按注册表把文件写回标准路径；目标目录存在才写，不存在则记录 `path_missing` 并跳过。
+   - 跨变体备份允许携带其他变体文件；目标变体不使用的文件保持惰性存在，切回该变体时可用。
+2. **逐级降级**
+   - 每个文件声明 `crypto` 链：`hub_user` → `hub_device` → `hub_fallback` → `raw`（按可用密钥/API 尝试）。
+   - 导出：全部解密失败时仍写入原始字节，置 `decrypt_failed=1`，并 `WARN`。
+   - 导入：`decrypt_failed=1` 的文件跳过并 `WARN`；未标记 raw/opaque 的文件按目标 key 重加密后再写。
+   - i4 伴生文件没有 Hub key 层；其 `i4dc` 固定表 XOR/CRC/bind 属于格式编码，不是设备密钥。它们按 `opaque` 处理：导出/导入保留原始字节，做格式/CRC/bind 校验；跨设备/跨槽仍需 rebind，不能仅靠重加密。
+3. **缺失文件**
+   - 注册表为每个文件声明 `auto_create`：
+     - 主档 `saveN.dat`：`auto_create=false`，无默认工厂；缺失则导入失败。
+     - wh4、C18 bag、C18Q `.i4sum`/gems/prefix：按现有证据标记 `auto_create=true`，缺失时跳过，让游戏保存时创建。
+     - 若后续确认某文件不会自行创建，增加 `default_factory`；导入缺失且 `auto_create=false` 时生成默认文件。
+   - 默认文件必须是游戏可读的最小合法结构；不能用空文件冒充。
+
+### 9.2 注册表字段
+
+```text
+id, variants[], scope(save_dir|data_dir), name_template(slot),
+crypto(hub|opaque|c18bag|wh4), validation(magic/crc/bind/pair),
+auto_create(bool), default_factory, max_bytes
+```
+
+已知条目：`saveN.dat`、`saveN.dat.wh4-*`、`C18Lbag{N}.dat`、`C18Lwh{N}.dat`、`C18Lbag.dat`、`saveN.dat.i4sum`、`i4_gems_N.dat`、`prefixN.{a,b}.{dat,bind}`、QoL sidecar。
+
+### 9.3 兼容与 bundle 版本
+
+- 保留 v1–v5 解析；新增 v6 的通用文件表（`name/flags/data`），每条 flags 含 `plain`、`raw`、`decrypt_failed`、`default`。
+- v5 的 C18Q 段在导入时映射到注册表条目，保证旧包仍可读。
+- v6 checksum 覆盖主档明文 + module + 全部文件条目；bundle 尾部 CRC 继续覆盖整包。
+
+### 9.4 分阶段
+
+1. **阶段 A（低风险）**：注册表 + v6 + 去掉 C18Q 变体 gate + 主档 raw 失败导出/导入跳过 + prefix 目标槽重命名 + 格式校验 + 日志/测试。
+2. **阶段 B**：wh4/C18 逐级解密与默认/跳过策略；i4 伴生 CRC/bind 校验；同设备跨槽 rebind。
+3. **阶段 C**：跨设备 i4 rebind/transfer；`i4sum` 布局与重建闭合；端到端双设备验证。
+
+### 9.5 待确认
+
+- “都进行导入导出”是否允许把目标变体不使用的文件写到标准路径（本设计按“写，惰性存在”处理）。
+- 哪些文件确认不会自行创建，需要默认工厂；当前证据只足以把 wh4/C18/C18Q 标记为自动创建。
