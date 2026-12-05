@@ -497,8 +497,26 @@ namespace {
 
 bool bridge_collect_dat(int32_t slot, qol::features::save_backup::CollectedDat& out,
                         std::string& err) {
-    return read_original_plain(slot, out.plain, out.map_id, out.save_time, out.save_version,
-                               out.hero_level, out.hero_index, out.class_idx, err);
+    if (read_original_plain(slot, out.plain, out.map_id, out.save_time, out.save_version,
+                            out.hero_level, out.hero_index, out.class_idx, err)) {
+        return true;
+    }
+    // 逐级降级：解密读取失败仍导出 save{slot}.dat 原始字节（密文），置 decrypt_failed；
+    // 导入侧按 meta dat_cipher=1 整包拒绝，密文不会回写存档目录。
+    std::string save_dir;
+    if (locate_save_directory_at(save_backup::state::snapshot().data_dir, save_dir) != 0) {
+        return false;  // err 保持 read_original_plain 的错误串
+    }
+    std::vector<uint8_t> raw;
+    if (!read_file_bytes(save_dir + "/save" + std::to_string(slot) + ".dat", raw)) {
+        return false;
+    }
+    out = qol::features::save_backup::CollectedDat{};
+    out.plain = std::move(raw);
+    out.decrypt_failed = true;
+    SB_LOG_WARN("save backup export slot=%d: dat decrypt failed; exporting ciphertext "
+                "reason=dat_decrypt_failed", slot);
+    return true;
 }
 
 bool bridge_collect_sidecar(int32_t slot, qol::features::save_backup::CollectedSidecar& out,
@@ -527,19 +545,6 @@ bool bridge_get_data_directory(std::string& out) {
     return !out.empty();
 }
 
-// C18Q 变体判定：读 game_identity 的 series_name；不可用（无 game host、读取失败、
-// 名字为空）返回 false，收集侧据此跳过 C18Q 伴生文件。
-bool bridge_is_c18q() {
-    const auto* game = save_backup::state::snapshot().game;
-    if (game == nullptr || game->game_identity.read == nullptr) return false;
-    qol::contracts::QolGameIdentity identity{};
-    if (!qol::contracts::succeeded(game->game_identity.read(&identity)) ||
-        identity.series_name == nullptr) {
-        return false;
-    }
-    return std::strcmp(identity.series_name, "c18q") == 0;
-}
-
 bool bridge_read_file(const std::string& path, std::vector<uint8_t>& out) {
     return read_file_bytes(path, out);
 }
@@ -556,7 +561,6 @@ const qol::features::save_backup::BackupFilesSource kBackupFilesSource{
     &bridge_collect_dat,        &bridge_collect_sidecar,   &bridge_locate_save_directory,
     &bridge_read_file,          &bridge_encrypt_available, &bridge_hub_key,
     &bridge_encrypt_process,    &bridge_get_data_directory,
-    &bridge_is_c18q,
 };
 
 void bind_backup_files_source() { qol::features::save_backup::backup_files_bind_source(kBackupFilesSource); }
@@ -830,8 +834,15 @@ static bool build_export_bundle(int slot, BuiltExport& out, std::string& err) {
         slot, out.export_time_ms, out.map_id, out.hero_level, out.hero_index, out.save_version,
         out.save_time, out.original_sha256, out.module_sha256, out.checksum, out.class_idx,
         out.class_name, out.warehouse_count, warehouse_sha, module_state);
+    // 主档解密失败降级导出：meta 末尾追加 dat_cipher=1（checksum 不含 meta 段，摘要不变）；
+    // 正常导出的 meta_json 保持逐字节不变。
+    std::string meta_json_final = meta_json;
+    if (snapshot.dat.decrypt_failed) {
+        meta_json_final.insert(meta_json_final.size() - 1, ",\"dat_cipher\":1");
+    }
     if (!save_backup::build_bundle(slot, out.export_time_ms, snapshot.dat.plain,
-                                   snapshot.module.bytes, warehouse_blob, meta_json, out.bundle,
+                                   snapshot.module.bytes, warehouse_blob, meta_json_final,
+                                   out.bundle,
                                    snapshot.c18_native_bag.present
                                        ? &snapshot.c18_native_bag.image
                                        : nullptr,

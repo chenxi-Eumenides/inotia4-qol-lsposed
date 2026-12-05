@@ -250,10 +250,9 @@ C18QProbe read_c18q_companion(const std::string& path, std::vector<uint8_t>& out
     return C18QProbe::kRead;
 }
 
-// 是否管理 C18Q 只看 game_identity（series_name=="c18q"），不调用任何游戏函数；
-// 目录不可得视为该类别 absent，不失败。
+// 是否收集 C18Q 只看文件是否存在，不按游戏变体过滤；目录不可得视为该类别 absent，
+// 不失败。managed 由实际收集结果决定：三类全空时为 false（导入侧不接管不删除）。
 bool collect_c18q(int slot, SlotSnapshot& out, std::string& err) {
-    out.c18q.managed = true;
     std::string save_dir;
     const bool have_save_dir =
         g_source.locate_save_directory != nullptr && g_source.locate_save_directory(save_dir);
@@ -302,6 +301,10 @@ bool collect_c18q(int slot, SlotSnapshot& out, std::string& err) {
            slot, out.c18q.has_i4sum ? 1 : 0, out.c18q.has_gems ? 1 : 0, out.c18q.prefix.size());
     SAVE_BACKUP_LOG_INFO("diag export c18q slot=%d i4sum=%d gems=%d prefix=%zu",
            slot, out.c18q.has_i4sum ? 1 : 0, out.c18q.has_gems ? 1 : 0, out.c18q.prefix.size());
+    // 文件存在就备份：managed 只反映实际收集到的内容，与当前游戏变体无关。
+    // 三类全空 → managed=false → v5 段编码为 canonical 空段，导入不接管不删除。
+    out.c18q.managed =
+        out.c18q.has_i4sum || out.c18q.has_gems || !out.c18q.prefix.empty();
     return true;
 }
 
@@ -415,10 +418,9 @@ bool collect_slot_snapshot(int slot, SlotSnapshot& out, std::string& err) {
     if (!g_source.read_module_sidecar(slot, out.module, err)) return false;
     if (!collect_warehouse(slot, out, err)) return false;
     if (!collect_c18_native_bag(slot, out, err)) return false;
-    // C18Q 伴生文件只在游戏为 c18q 变体时收集；is_c18q 不可用视为不管理。
-    if (g_source.is_c18q != nullptr && g_source.is_c18q()) {
-        if (!collect_c18q(slot, out, err)) return false;
-    }
+    // C18Q 伴生按文件存在性收集，不按游戏变体 gate：非 c18q 变体上存在的
+    // .i4sum/gems/prefix 同样入包（切回该变体时可用）。
+    if (!collect_c18q(slot, out, err)) return false;
     return true;
 }
 

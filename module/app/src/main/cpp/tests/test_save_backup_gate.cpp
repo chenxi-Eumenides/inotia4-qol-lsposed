@@ -198,11 +198,12 @@ QolResult write_error(const char* message, char* out, uint32_t capacity, uint32_
 }
 
 // ---- save 面注入（明文直通加密：cipher = plain + 3 零尾）----
-// g_encrypt_result=0 模拟「本机密钥解不开」，用于仓库可解密性探测用例。
+// g_encrypt_result=0 模拟「本机密钥解不开」，仅作用于 mode=1（解密：仓库可解密性探测、
+// 导入预校验）；mode=0（加密）恒成功，与真实设备语义一致——密钥在，解不开的是数据。
 int32_t g_encrypt_result = 1;
-QolResult encrypt_passthrough(void*, int32_t, int32_t, const char*, int32_t* out_result) {
+QolResult encrypt_passthrough(void*, int32_t, int32_t mode, const char*, int32_t* out_result) {
     if (out_result == nullptr) return contracts::error(kQolErrInvalidArgument, "bad", 3);
-    *out_result = g_encrypt_result;
+    *out_result = mode == 1 ? g_encrypt_result : 1;
     return contracts::ok();
 }
 QolResult fake_free_data(void*) { return contracts::ok(); }
@@ -212,7 +213,9 @@ QolResult hub_key_fn(const char** out_key) {
     return contracts::ok();
 }
 uint8_t g_plain_variant = 0;
+bool g_load_data_fails = false;
 QolResult load_data_fn(int32_t, void** out_data, int32_t* out_size) {
+    if (g_load_data_fails) return contracts::error(kQolErrInternal, "internal", 8);
     // 最小可导出的明文头：块表 rel=4 → 块0 从 +12 开始，长度覆盖块0 的 33 字节字段。
     // +6 仅用于让不同用例产生不同 checksum，避免导出被内容去重。
     static std::vector<uint8_t> plain = [] {
@@ -1412,24 +1415,13 @@ int main() {
         const std::string slot1_dat = save_dir + "/save1.dat";
         const std::string slot1_dat_before = "slot1-before-old-bundle";
         CHECK(write_file(slot1_dat, slot1_dat_before));
-        // v3 没有 C18 段：目标 C18 生成空背包镜像后继续导入（不再整次拒绝）。
+        // v3 没有 C18 段：目标 C18 缺失按 auto_create 处理（不再物化空背包文件），
+        // dat/sidecar 照常导入，既有 C18 文件字节保持不变。
         const std::string old_bundle_result =
             save_backup_import_json(legacy_checksum.c_str(), 1);
         CHECK(body_ok(old_bundle_result));
         CHECK(read_file(slot1_dat) != slot1_dat_before);
-        const std::vector<uint8_t> empty_bag = read_file_vector(old_slot1_primary);
-        uint32_t empty_count = 0;
-        std::array<uint8_t, 3> empty_reserved{};
-        std::vector<uint8_t> empty_records;
-        CHECK(save_backup::parse_c18_native_bag_file(
-            empty_bag.data(), empty_bag.size(), 1,
-            save_backup::kC18NativeBagLegacyRecordCount, false, empty_count,
-            empty_reserved, empty_records));
-        CHECK(empty_count == save_backup::kC18NativeBagLegacyRecordCount);
-        const std::array<uint8_t, 3> zero_reserved{};
-        CHECK(empty_reserved == zero_reserved);
-        CHECK(std::all_of(empty_records.begin(), empty_records.end(),
-                          [](uint8_t value) { return value == 0; }));
+        CHECK(read_file_vector(old_slot1_primary) == old_slot1);
 
         // shared 96 条导入到旧版 per-slot bag 文件：尾部补零，shared 文件保持不变。
         CHECK(body_ok(save_backup_import_json(export_checksum.c_str(), 2)));
@@ -1619,7 +1611,8 @@ int main() {
         const std::string slot2_keep_wh =
             save_dir + "/save2.dat.wh4-keep000000000001";  // SB-12 段遗留，内容固定
 
-        // (d) warehouse state=unsupported：导入成功；wh4 不写入；dat 仍更新；已有 wh4 不变。
+        // (d) warehouse state=unsupported：写回不再按目标变体能力 gate；
+        //     标准路径父目录存在即写，dat 更新，bundle 外 wh4 保持 additive。
         g_test_series = "overhaul";
         g_test_version = "20260810";
         g_test_identity_known = 1;
@@ -1630,7 +1623,8 @@ int main() {
         CHECK(::access(slot2_wh_target.c_str(), F_OK) != 0);
         CHECK(body_ok(save_backup_import_json(skip_wh_ck.c_str(), 2)));
         CHECK(read_file(slot2_dat) != slot2_dat_before_wh);
-        CHECK(::access(slot2_wh_target.c_str(), F_OK) != 0);
+        CHECK(read_file_vector(slot2_wh_target) ==
+              std::vector<uint8_t>({0x11, 0x22, 0x33, 0x44}));
         CHECK(read_file(slot2_keep_wh) == "KEEP-WH4");
         g_test_series = series_before;
         g_test_version = version_before;
@@ -1638,19 +1632,212 @@ int main() {
         g_test_c18_candidate = candidate_before;
         g_test_warehouse_state = warehouse_state_before;
 
-        // (e) warehouse state=unknown：导入成功且跳过 wh4。
+        // (e) warehouse state=unknown：同 (d)，写回与变体能力无关。
         g_test_warehouse_state = static_cast<int32_t>(QolTargetFeatureState::kUnknown);
         const std::string slot2_dat_before_unknown = "slot2-before-wh-unknown";
         CHECK(write_file(slot2_dat, slot2_dat_before_unknown));
         CHECK(body_ok(save_backup_import_json(skip_wh_ck.c_str(), 2)));
         CHECK(read_file(slot2_dat) != slot2_dat_before_unknown);
-        CHECK(::access(slot2_wh_target.c_str(), F_OK) != 0);
+        CHECK(read_file_vector(slot2_wh_target) ==
+              std::vector<uint8_t>({0x11, 0x22, 0x33, 0x44}));
         CHECK(read_file(slot2_keep_wh) == "KEEP-WH4");
         g_test_series = series_before;
         g_test_version = version_before;
         g_test_identity_known = known_before;
         g_test_c18_candidate = candidate_before;
         g_test_warehouse_state = warehouse_state_before;
+        CHECK(::unlink(slot2_wh_target.c_str()) == 0);
+    }
+
+    // ---- 阶段A：wh4 写回逐级降级——密文本机解不开 → 跳过该文件并 WARN，不整包失败 ----
+    {
+        save_backup::WarehouseFile wf;
+        wf.suffix = ".wh4-000000000000000a";
+        wf.flags = 0;  // 密文
+        wf.data = {0x55, 0x66, 0x77, 0x88};
+        const std::vector<uint8_t> blob = save_backup::encode_warehouse_v2({wf});
+        std::vector<uint8_t> plain(16, 0);
+        plain[8] = 4;
+        const std::string ck =
+            save_backup::compute_checksum(save_backup::kBundleVersionV2, plain, {}, blob);
+        std::vector<uint8_t> bytes;
+        const std::string meta = "{\"checksum\":\"" + ck + "\",\"module_state\":0}";
+        append_be32(bytes, save_backup::kBundleMagic);
+        append_be16(bytes, save_backup::kBundleVersionV2);
+        bytes.insert(bytes.end(), {0, 0, 0, 0});
+        bytes.insert(bytes.end(), 8, 0);
+        append_be32(bytes, static_cast<uint32_t>(plain.size()));
+        bytes.insert(bytes.end(), plain.begin(), plain.end());
+        append_be32(bytes, 0);  // module
+        append_be32(bytes, static_cast<uint32_t>(blob.size()));
+        bytes.insert(bytes.end(), blob.begin(), blob.end());
+        append_be16(bytes, static_cast<uint16_t>(meta.size()));
+        bytes.insert(bytes.end(), meta.begin(), meta.end());
+        append_be32(bytes, save_backup::crc32_ieee(bytes.data(), bytes.size()));
+        const std::string name = "v2-wh-decrypt-fail-" + ck + ".qol_save";
+        CHECK(write_file(root + "/backups/" + name,
+                         std::string(bytes.begin(), bytes.end())));
+        const std::string target = save_dir + "/save2.dat.wh4-000000000000000a";
+        const std::string slot2_dat = save_dir + "/save2.dat";
+        const std::string before = "slot2-before-wh-decrypt-fail";
+        CHECK(write_file(slot2_dat, before));
+        CHECK(::access(target.c_str(), F_OK) != 0);
+        g_encrypt_result = 0;  // 本机密钥解不开
+        const std::string result = save_backup_import_json(ck.c_str(), 2);
+        g_encrypt_result = 1;
+        CHECK(body_ok(result));  // 跳过不整包失败
+        CHECK(read_file(slot2_dat) != before);  // dat 照常导入
+        CHECK(::access(target.c_str(), F_OK) != 0);  // 解不开的 wh4 未写入
+    }
+
+    // ---- 阶段A：C18Q 收集不再按变体 gate；prefix 跨槽重命名；缺失类 auto_create ----
+    {
+        // 非 c18q 变体（series=original）上存在 C18Q 文件 → 仍收集，managed=true。
+        g_test_series = "original";
+        const std::string i4sum_path = save_dir + "/save0.dat.i4sum";
+        const std::string gems_path = data_dir + "/i4_gems_0.dat";
+        const std::string prefix_a = data_dir + "/prefix0.a.dat";
+        CHECK(write_file(i4sum_path, "I4SUM-DATA"));
+        CHECK(write_file(gems_path, "GEMS-DATA"));
+        CHECK(write_file(prefix_a, "PA"));
+        qol::features::save_backup::SlotSnapshot snapshot;
+        std::string snap_error;
+        CHECK(qol::features::save_backup::collect_slot_snapshot(0, snapshot, snap_error));
+        CHECK(snapshot.c18q.managed);
+        CHECK(snapshot.c18q.has_i4sum);
+        CHECK(snapshot.c18q.i4sum ==
+              std::vector<uint8_t>({'I', '4', 'S', 'U', 'M', '-', 'D', 'A', 'T', 'A'}));
+        CHECK(snapshot.c18q.has_gems);
+        CHECK(snapshot.c18q.prefix.size() == 1);
+        if (snapshot.c18q.prefix.size() == 1) {
+            CHECK(snapshot.c18q.prefix[0].name == "prefix0.a.dat");
+        }
+        CHECK(::unlink(i4sum_path.c_str()) == 0);
+        CHECK(::unlink(gems_path.c_str()) == 0);
+        CHECK(::unlink(prefix_a.c_str()) == 0);
+        // 全部不存在 → managed=false（不生成 managed 段，导入不删目标）。
+        qol::features::save_backup::SlotSnapshot empty_snapshot;
+        CHECK(qol::features::save_backup::collect_slot_snapshot(0, empty_snapshot, snap_error));
+        CHECK(!empty_snapshot.c18q.managed);
+        CHECK(!empty_snapshot.c18q.has_i4sum);
+        CHECK(!empty_snapshot.c18q.has_gems);
+        CHECK(empty_snapshot.c18q.prefix.empty());
+    }
+    {
+        // v5 bundle（source_slot=0）携带 prefix0.a.dat / prefix0.b.bind 导入 slot2：
+        // 目标名改写为 prefix2.*，源槽名不落盘；bundle 外目标 prefix 被清理。
+        save_backup::C18QCompanions companions;
+        companions.managed = true;
+        save_backup::C18QCompanionFile pa;
+        pa.name = "prefix0.a.dat";
+        pa.data = {'A'};
+        save_backup::C18QCompanionFile pb;
+        pb.name = "prefix0.b.bind";
+        pb.data = {'B'};
+        companions.prefix.push_back(pa);
+        companions.prefix.push_back(pb);
+        const std::vector<uint8_t> c18q_blob =
+            save_backup::encode_c18q_companions(companions);
+        std::vector<uint8_t> plain(16, 0);
+        plain[8] = 4;
+        const std::string ck = save_backup::compute_checksum(
+            save_backup::kBundleVersion, plain, {}, {}, {}, c18q_blob);
+        const std::string meta = "{\"checksum\":\"" + ck + "\",\"module_state\":0}";
+        std::vector<uint8_t> bundle;
+        CHECK(save_backup::build_bundle(0, 4321, plain, {}, {}, meta, bundle, nullptr,
+                                        &companions));
+        const std::string name = "c18q-prefix-remap-" + ck + ".qol.bak";
+        CHECK(write_file(root + "/backups/" + name,
+                         std::string(bundle.begin(), bundle.end())));
+
+        // 缺失 i4sum/gems：managed=true 但段为空 → 目标既有文件保留（auto_create）。
+        const std::string i4sum_target = save_dir + "/save2.dat.i4sum";
+        const std::string gems_target = data_dir + "/i4_gems_2.dat";
+        CHECK(write_file(i4sum_target, "I4SUM-KEEP"));
+        CHECK(write_file(gems_target, "GEMS-KEEP"));
+        const std::string stale_prefix = data_dir + "/prefix2.old.dat";
+        CHECK(write_file(stale_prefix, "STALE"));
+        const std::string slot2_dat = save_dir + "/save2.dat";
+        CHECK(write_file(slot2_dat, "slot2-before-c18q"));
+
+        // managed=false（canonical 空 C18Q 段，如旧备份）：导入不触碰目标三类文件。
+        const std::string unmanaged_ck = make_bundle(root, "dddddddddddd", {});
+        CHECK(body_ok(save_backup_import_json(unmanaged_ck.c_str(), 2)));
+        CHECK(read_file(i4sum_target) == "I4SUM-KEEP");
+        CHECK(read_file(gems_target) == "GEMS-KEEP");
+        CHECK(::access(stale_prefix.c_str(), F_OK) == 0);
+        CHECK(write_file(slot2_dat, "slot2-before-c18q"));
+
+        const std::string imported = save_backup_import_json(ck.c_str(), 2);
+        if (!body_ok(imported)) std::printf("c18q remap import: %s\n", imported.c_str());
+        CHECK(body_ok(imported));
+        CHECK(read_file(slot2_dat) != "slot2-before-c18q");  // dat 照常导入
+        CHECK(read_file(i4sum_target) == "I4SUM-KEEP");      // 缺失类不删除目标
+        CHECK(read_file(gems_target) == "GEMS-KEEP");
+        CHECK(::access(stale_prefix.c_str(), F_OK) != 0);    // bundle 外 prefix 清理
+        CHECK(read_file(data_dir + "/prefix2.a.dat") == "A");  // remap 落目标槽名
+        CHECK(read_file(data_dir + "/prefix2.b.bind") == "B");
+        CHECK(::access((data_dir + "/prefix0.a.dat").c_str(), F_OK) != 0);
+        CHECK(::access((data_dir + "/prefix0.b.bind").c_str(), F_OK) != 0);
+
+        // 接管语义：bundle 携带 i4sum/gems 数据时覆盖目标。
+        save_backup::C18QCompanions take_over;
+        take_over.managed = true;
+        take_over.i4sum = {'N', 'E', 'W'};
+        take_over.gems = {'G'};
+        const std::vector<uint8_t> take_blob =
+            save_backup::encode_c18q_companions(take_over);
+        const std::string take_ck = save_backup::compute_checksum(
+            save_backup::kBundleVersion, plain, {}, {}, {}, take_blob);
+        const std::string take_meta =
+            "{\"checksum\":\"" + take_ck + "\",\"module_state\":0}";
+        std::vector<uint8_t> take_bundle;
+        CHECK(save_backup::build_bundle(0, 4322, plain, {}, {}, take_meta, take_bundle,
+                                        nullptr, &take_over));
+        const std::string take_name = "c18q-takeover-" + take_ck + ".qol.bak";
+        CHECK(write_file(root + "/backups/" + take_name,
+                         std::string(take_bundle.begin(), take_bundle.end())));
+        CHECK(body_ok(save_backup_import_json(take_ck.c_str(), 2)));
+        CHECK(read_file(i4sum_target) == "NEW");
+        CHECK(read_file(gems_target) == "G");
+
+        // 清理，避免影响后续用例。
+        CHECK(::unlink(i4sum_target.c_str()) == 0);
+        CHECK(::unlink(gems_target.c_str()) == 0);
+        CHECK(::unlink((data_dir + "/prefix2.a.dat").c_str()) == 0);
+        CHECK(::unlink((data_dir + "/prefix2.b.bind").c_str()) == 0);
+    }
+
+    // ---- 阶段A：主档解密失败降级导出（meta dat_cipher=1）与导入整包拒绝 ----
+    // 用 slot2：slot0 在前段 last-good 失败用例中保留了 referenced lease，export 会被占。
+    {
+        // 解密读取失败：load_data 返回错误 → 降级读 save2.dat 原始字节导出。
+        const std::string raw_dat = save_dir + "/save2.dat";
+        const std::string raw_content = "RAW-CIPHERTEXT-SLOT2";
+        CHECK(write_file(raw_dat, raw_content));
+        g_load_data_fails = true;
+        const std::string raw_export = save_backup_export_json(2);
+        g_load_data_fails = false;
+        CHECK(body_ok(raw_export));
+        std::string raw_ck;
+        CHECK(save_backup::json_find_string(raw_export, "checksum", raw_ck));
+        const std::string raw_path =
+            save_backup::persistence::find_by_checksum(root + "/backups", raw_ck);
+        CHECK(!raw_path.empty());
+        std::vector<uint8_t> raw_bytes = read_file_vector(raw_path);
+        save_backup::ParsedBundle raw_parsed;
+        CHECK(!raw_bytes.empty());
+        CHECK(save_backup::parse_bundle(raw_bytes.data(), raw_bytes.size(), raw_parsed));
+        CHECK(raw_parsed.orig_plain ==
+              std::vector<uint8_t>(raw_content.begin(), raw_content.end()));
+        long long dat_cipher = 0;
+        CHECK(save_backup::json_find_int(raw_parsed.meta_json, "dat_cipher", dat_cipher));
+        CHECK(dat_cipher == 1);
+
+        // 导入 decrypt-failed bundle：整包拒绝，dat 不变（写任何文件之前拒绝）。
+        const std::string refused = save_backup_import_json(raw_ck.c_str(), 2);
+        CHECK(refused.find("save data decrypt failed") != std::string::npos);
+        CHECK(read_file(raw_dat) == raw_content);
     }
 
     // ---- token 清零（停用）后前置门不可用 → 拒绝而非越权 ----

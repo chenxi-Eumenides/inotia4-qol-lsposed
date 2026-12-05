@@ -113,21 +113,8 @@ bool read_target_c18_layout(save_backup::C18NativeBagLayout& out, std::string& v
     return true;
 }
 
-// 目标 C18 需要原生背包镜像、但旧备份（v1-v3）没有镜像：按目标布局生成空背包文件。
-// record 全零，loader 以「前五个 u64 全零」判定空记录；导入后扩展背包为空。
-bool build_empty_c18_native_bag(const std::string& version_label, int slot,
-                                save_backup::C18NativeBagLayout layout,
-                                save_backup::C18NativeBagImage& out) {
-    out = save_backup::C18NativeBagImage{};
-    out.source_version = version_label;
-    out.source_slot = slot;
-    out.record_count = layout == save_backup::C18NativeBagLayout::kLegacy192
-                           ? save_backup::kC18NativeBagLegacyRecordCount
-                           : save_backup::kC18NativeBagModernRecordCount;
-    out.records.assign(
-        static_cast<size_t>(out.record_count) * save_backup::kC18NativeBagRecordBytes, 0);
-    return save_backup::validate_c18_native_bag_image(out);
-}
+// 目标 C18 需要原生背包镜像、但 bundle 没有镜像：按缺失处理（auto_create），让游戏
+// 在保存时自建；不再物化空背包文件（空文件不是游戏可读的最小合法结构）。
 
 bool snapshot_c18_target(const std::string& path, bool& existed,
                          std::vector<uint8_t>& previous) {
@@ -705,6 +692,15 @@ std::string import_bundle_file(const std::string& path, int slot) {
             SAVE_BACKUP_LOG_ERROR("fail op=verify reason=checksum_mismatch");
             return result_error("backup checksum mismatch");
         }
+        // 主档解密失败降级导出的 bundle（meta dat_cipher=1，orig_plain 为密文）：整包拒绝，
+        // 不做任何写入/回滚。旧备份无该字段按 0 处理。
+        long long dat_cipher_flag = 0;
+        if (save_backup::json_find_int(parsed.meta_json, "dat_cipher", dat_cipher_flag) &&
+            dat_cipher_flag == 1) {
+            SB_LOG_WARN("dat is decrypt-failed; refusing import slot=%d reason=dat_decrypt_failed",
+                        slot);
+            return result_error("save data decrypt failed");
+        }
         // c18q 诊断：bundle 是否携带 C18Q 宝石伴生段（i4sum/gems/prefix），以及目标
         // 身份是否为 c18q。只读，不影响导入路径。
         SB_LOG("diag import bundle_version=%u slot=%d c18q_managed=%d i4sum=%d gems=%d prefix=%zu",
@@ -746,20 +742,19 @@ std::string import_bundle_file(const std::string& path, int slot) {
             (target_c18_layout == save_backup::C18NativeBagLayout::kLegacy192 ||
              target_c18_layout == save_backup::C18NativeBagLayout::kModern96);
         if (parsed.has_c18_native_bag && !target_has_c18_bag) {
-            SAVE_BACKUP_LOG_DEBUG("save backup import: slot%d C18 bag image skipped: layout=%d reason=%s",
-                   slot, static_cast<int>(target_c18_layout),
-                   c18_target_known ? "target_layout_has_no_native_bag"
-                                    : identity_error.c_str());
+            // 目标布局 unsupported/identity 不可知：无法确定 C18Lbag/C18Lwh 目标路径，
+            // 跳过该文件并 WARN，不整包失败。
+            SB_LOG_WARN("save backup import: slot%d C18 bag image skipped: layout=%d "
+                        "reason=%s",
+                        slot, static_cast<int>(target_c18_layout),
+                        c18_target_known ? "target_layout_has_no_native_bag"
+                                         : identity_error.c_str());
         } else if (!parsed.has_c18_native_bag && target_has_c18_bag) {
-            // 旧备份没有 C18 背包镜像：生成空背包继续导入（扩展背包内容为空），
-            // 而不是整次拒绝。镜像在 checksum 校验之后合成，不参与旧 bundle 的校验。
-            if (!build_empty_c18_native_bag(target_c18_version, slot, target_c18_layout,
-                                            parsed.c18_native_bag)) {
-                return result_error("C18 bag image invalid");
-            }
-            parsed.has_c18_native_bag = true;
-            SB_LOG("save backup import: slot%d missing C18 bag image, materialized empty image (%s) fallback=empty_c18_bag",
-                   slot, target_c18_version.c_str());
+            // bundle 缺 C18 镜像：按缺失处理（auto_create），不物化空背包文件，
+            // 游戏保存时自建。
+            SB_LOG("save backup import: slot%d c18 bag image absent in bundle "
+                   "reason=auto_create skip class=c18_bag",
+                   slot);
         }
     }
     const bool c18_write = target_has_c18_bag && parsed.has_c18_native_bag;
@@ -813,12 +808,12 @@ std::string import_bundle_file(const std::string& path, int slot) {
     }
 
     // 2a) 仓库写回预校验/预加密（必须在写任何文件之前，保证 .rollback/ 与现存文件不被触碰）：
-    //     fail-closed —— 任一项失败整次导入失败。
-    //       flags=0（密文 wh4）：必须能用本机密钥解密（v2 旧备份仅支持同设备导入；
-    //                            导入后再导出仍由 warehouse flags 路径决定可跨设备）。
-    //       flags=1（明文 wh4）：补 slot + 重算 +0x38 完整性校验 + 重加密 + 往返自检。
-    //     变体能力门禁：仅 available 执行写回；unsupported/unknown/unavailable 都是版本或
-    //     探测差异，整步跳过（不校验也不写，目标槽已有 wh4 保持原样）。
+    //     写回只看 bundle 是否携带仓库段（wh_write = has_warehouse），不再按目标变体能力
+    //     gate；标准路径的父目录（save_dir）已定位，存在即写。
+    //       flags=1（明文 wh4）：补 slot + 重算 +0x38 完整性校验 + 重加密 + 往返自检；
+    //       flags=0（密文 wh4）：必须能用本机密钥解密。
+    //     逐级降级：单项重加密失败或密文不可解 → 跳过该文件并 WARN（解密失败不整包失败，
+    //     目标槽已有 wh4 保持原样）。
     std::vector<std::vector<uint8_t>> wh_payloads;
     qol::contracts::QolTargetFeatureState target_state =
         qol::contracts::QolTargetFeatureState::kUnknown;
@@ -827,33 +822,30 @@ std::string import_bundle_file(const std::string& path, int slot) {
         if (save_backup::state::snapshot().game != nullptr && save_backup::state::snapshot().game->target.warehouse_companion_file_state != nullptr) {
             (void)save_backup::state::snapshot().game->target.warehouse_companion_file_state(&target_state);
         }
-        if (target_state == qol::contracts::QolTargetFeatureState::kAvailable) {
-            wh_write = true;
-            const char* wh_key = save_backup::port::hub_key();
-            wh_payloads.resize(parsed.warehouse.size());
-            for (size_t i = 0; i < parsed.warehouse.size(); ++i) {
-                const save_backup::WarehouseFile& wf = parsed.warehouse[i];
-                if ((wf.flags & save_backup::kWarehouseFlagPlain) != 0) {
-                    const save_backup::WarehouseReencryptStatus status =
-                        save_backup::port::warehouse_reencrypt_on_device(wf, slot, wh_key, wh_payloads[i]);
-                    if (status != save_backup::WarehouseReencryptStatus::kOk) {
-                        return result_error(("warehouse companion reencrypt failed (" +
-                                       std::string(save_backup::warehouse_reencrypt_status_name(status)) +
-                                       "): " + wf.suffix).c_str());
-                    }
-                } else {
-                    if (!save_backup::port::warehouse_blob_usable_on_this_device(wf.data.data(), wf.data.size(),
-                                                              wh_key)) {
-                        return result_error(("warehouse companion not decryptable on this device: " +
-                                       wf.suffix).c_str());
-                    }
-                    wh_payloads[i] = wf.data;
+        wh_write = true;
+        const char* wh_key = save_backup::port::hub_key();
+        wh_payloads.resize(parsed.warehouse.size());
+        for (size_t i = 0; i < parsed.warehouse.size(); ++i) {
+            const save_backup::WarehouseFile& wf = parsed.warehouse[i];
+            if ((wf.flags & save_backup::kWarehouseFlagPlain) != 0) {
+                const save_backup::WarehouseReencryptStatus status =
+                    save_backup::port::warehouse_reencrypt_on_device(wf, slot, wh_key, wh_payloads[i]);
+                if (status != save_backup::WarehouseReencryptStatus::kOk) {
+                    wh_payloads[i].clear();
+                    SB_LOG_WARN("save backup import: slot%d warehouse companion skipped: %s "
+                                "status=%s reason=decrypt_failed",
+                                slot, wf.suffix.c_str(),
+                                save_backup::warehouse_reencrypt_status_name(status));
                 }
+            } else if (!save_backup::port::warehouse_blob_usable_on_this_device(
+                           wf.data.data(), wf.data.size(), wh_key)) {
+                wh_payloads[i].clear();
+                SB_LOG_WARN("save backup import: slot%d warehouse companion not decryptable "
+                            "on this device: %s reason=decrypt_failed",
+                            slot, wf.suffix.c_str());
+            } else {
+                wh_payloads[i] = wf.data;
             }
-        } else {
-            SB_LOG("save backup import: slot%d warehouse companion skipped: state=%s files=%zu fallback=skip_warehouse",
-                   slot, save_backup::port::warehouse_state_name(target_state),
-                   parsed.warehouse.size());
         }
     }
 
@@ -1016,15 +1008,21 @@ std::string import_bundle_file(const std::string& path, int slot) {
     };
 
     // 6) warehouse_companion：仅 v2/v3/v4（has_warehouse=true）写回；v1 完全跳过。
+    //    预校验失败的项 payload 为空 → 跳过不写（见 2a 的 decrypt_failed 降级）。
     auto import_warehouse = [&]() -> std::string {
         if (!wh_write) return {};
         size_t wh_written = 0;
         size_t wh_reencrypted = 0;
+        size_t wh_skipped = 0;
         for (size_t i = 0; i < parsed.warehouse.size(); ++i) {
             const save_backup::WarehouseFile& wf = parsed.warehouse[i];
+            const std::vector<uint8_t>& payload = wh_payloads[i];
+            if (payload.empty()) {
+                ++wh_skipped;
+                continue;
+            }
             const std::string target =
                 save_dir + "/save" + std::to_string(slot) + ".dat" + wf.suffix;
-            const std::vector<uint8_t>& payload = wh_payloads[i];
             const bool existed = file_exists(target);
             std::string rb;
             if (existed) {
@@ -1061,10 +1059,11 @@ std::string import_bundle_file(const std::string& path, int slot) {
             ++wh_written;
             if ((wf.flags & save_backup::kWarehouseFlagPlain) != 0) ++wh_reencrypted;
         }
-        if (wh_written > 0) {
-            SB_LOG("save backup import: slot%d warehouse companion files wrote=%zu skipped=0 "
+        if (wh_written > 0 || wh_skipped > 0) {
+            SB_LOG("save backup import: slot%d warehouse companion files wrote=%zu skipped=%zu "
                    "reencrypted=%zu (state=%s)",
-                   slot, wh_written, wh_reencrypted, save_backup::port::warehouse_state_name(target_state));
+                   slot, wh_written, wh_skipped, wh_reencrypted,
+                   save_backup::port::warehouse_state_name(target_state));
         }
         return {};
     };
@@ -1096,10 +1095,13 @@ std::string import_bundle_file(const std::string& path, int slot) {
         return {};
     };
 
-    // 7) C18Q 伴生（v5 managed 段）：i4sum/gems/prefix 三类作为整体接管。
-    //    * bundle 内该类有数据 → 原子写目标（has_* 允许 0 字节文件）；
-    //    * bundle 内该类缺失（managed 但无文件）→ 删除目标旧文件（接管语义：缺失也要清理）；
-    //    * prefix → 先删除 bundle 外的现存文件，再写入 bundle 内文件。
+    // 7) C18Q 伴生（v5 managed 段）：文件存在才接管，缺失按 auto_create 处理。
+    //    * bundle 内该类有数据（has_*/prefix 非空）→ snapshot 后原子写目标（接管语义）；
+    //    * bundle 内该类缺失 → 跳过且不 remove 目标旧文件（游戏保存时会自建）；
+    //    * prefix → bundle 有文件时，删除目标多余 prefix（stale）后写入 bundle 内文件；
+    //      bundle 无 prefix 时完全不触碰目标 prefix。
+    //    * prefix 跨槽：源名 prefix{source_slot}. 前缀替换为 prefix{slot}.，比较/快照/
+    //      写盘/回滚全部用目标名，避免源槽名落盘。
     //    回滚沿用 wh4 模式：修改前把每个将被覆盖/删除的现存文件复制到 rollback_dir
     //   （rb 副本按 tx_id 命名）；任一步失败逆序恢复原文件/删除新建文件，成功后删除副本。
     struct C18QRollback {
@@ -1170,31 +1172,62 @@ std::string import_bundle_file(const std::string& path, int slot) {
             return result_error((std::string(message) + "; rollback failed").c_str());
         };
 
-        // 快照阶段：全部将被触碰的目标先于任何修改生成回滚副本。
-        if (!snapshot_c18q_target(i4sum_target) || !snapshot_c18q_target(gems_target)) {
+        // prefix 目标名计算（先于任何快照/写盘）：源前缀 prefix{source_slot}. 替换为
+        // prefix{slot}.；非法目标名在任何文件被触碰前失败（fail_c18q 回滚此前已写类别）。
+        struct C18QPrefixTarget {
+            std::string name;
+            const ::save_backup::C18QCompanionFile* file;
+        };
+        std::vector<C18QPrefixTarget> prefix_targets;
+        if (!parsed.c18q_prefix.empty()) {
+            const std::string source_prefix =
+                "prefix" + std::to_string(parsed.source_slot) + ".";
+            const std::string target_prefix = "prefix" + std::to_string(slot) + ".";
+            for (const ::save_backup::C18QCompanionFile& f : parsed.c18q_prefix) {
+                std::string target_name = f.name;
+                if (target_name.compare(0, source_prefix.size(), source_prefix) == 0) {
+                    target_name = target_prefix + f.name.substr(source_prefix.size());
+                    SAVE_BACKUP_LOG_DEBUG("save backup import slot=%d: prefix remap source=%s "
+                                          "target=%s",
+                                          slot, f.name.c_str(), target_name.c_str());
+                }
+                if (!::save_backup::valid_c18q_prefix_name(target_name)) {
+                    return fail_c18q("invalid C18Q prefix name");
+                }
+                prefix_targets.push_back(C18QPrefixTarget{std::move(target_name), &f});
+            }
+        }
+
+        // 快照阶段：全部将被触碰的目标先于任何修改生成回滚副本；缺失类不触碰目标。
+        if (parsed.has_c18q_i4sum && !snapshot_c18q_target(i4sum_target)) {
+            return fail_c18q("rollback backup failed");
+        }
+        if (parsed.has_c18q_gems && !snapshot_c18q_target(gems_target)) {
             return fail_c18q("rollback backup failed");
         }
         std::vector<std::string> stale_prefix;
-        const std::vector<std::string> existing_prefix =
-            qol::features::save_backup::list_c18q_prefix_files(data_dir, slot);
-        for (const std::string& existing : existing_prefix) {
-            const std::string name = file_name_of(existing);
-            bool in_bundle = false;
-            for (const ::save_backup::C18QCompanionFile& f : parsed.c18q_prefix) {
-                if (f.name == name) {
-                    in_bundle = true;
-                    break;
+        if (!prefix_targets.empty()) {
+            const std::vector<std::string> existing_prefix =
+                qol::features::save_backup::list_c18q_prefix_files(data_dir, slot);
+            for (const std::string& existing : existing_prefix) {
+                const std::string name = file_name_of(existing);
+                bool in_bundle = false;
+                for (const C18QPrefixTarget& t : prefix_targets) {
+                    if (t.name == name) {
+                        in_bundle = true;
+                        break;
+                    }
+                }
+                if (!in_bundle) stale_prefix.push_back(existing);
+            }
+            for (const C18QPrefixTarget& t : prefix_targets) {
+                if (!snapshot_c18q_target(data_dir + "/" + t.name)) {
+                    return fail_c18q("rollback backup failed");
                 }
             }
-            if (!in_bundle) stale_prefix.push_back(existing);
-        }
-        for (const ::save_backup::C18QCompanionFile& f : parsed.c18q_prefix) {
-            if (!snapshot_c18q_target(data_dir + "/" + f.name)) {
-                return fail_c18q("rollback backup failed");
+            for (const std::string& stale : stale_prefix) {
+                if (!snapshot_c18q_target(stale)) return fail_c18q("rollback backup failed");
             }
-        }
-        for (const std::string& stale : stale_prefix) {
-            if (!snapshot_c18q_target(stale)) return fail_c18q("rollback backup failed");
         }
 
         // c18q 诊断：写回前后用 lstat 记录目标文件存在性与 prefix 数量。
@@ -1214,8 +1247,8 @@ std::string import_bundle_file(const std::string& path, int slot) {
                parsed.c18q_prefix.size(), data_dir.empty() ? 1 : 0);
         diag_c18q_targets();
 
-        // 修改阶段：i4sum → gems → prefix（先清后写）。remove_file 对不存在的目标成功且
-        // 不计数；接管语义下「bundle 缺失 + 目标本就不存在」是无操作。
+        // 修改阶段：i4sum → gems → prefix（先清 stale 再写）。缺失类按 auto_create 跳过：
+        // 不删除目标旧文件，游戏保存时自建。
         size_t c18q_written = 0;
         size_t c18q_removed = 0;
         auto remove_c18q_target = [&](const std::string& target) -> bool {
@@ -1230,8 +1263,9 @@ std::string import_bundle_file(const std::string& path, int slot) {
                 return fail_c18q("C18Q companion write failed");
             }
             ++c18q_written;
-        } else if (!remove_c18q_target(i4sum_target)) {
-            return fail_c18q("C18Q companion cleanup failed");
+        } else {
+            SB_LOG("save backup import: slot%d c18q companion absent in bundle reason=auto_create skip class=i4sum",
+                   slot);
         }
         if (parsed.has_c18q_gems) {
             if (!write_file_bytes_atomic(gems_target, parsed.c18q_gems.data(),
@@ -1239,15 +1273,16 @@ std::string import_bundle_file(const std::string& path, int slot) {
                 return fail_c18q("C18Q companion write failed");
             }
             ++c18q_written;
-        } else if (!remove_c18q_target(gems_target)) {
-            return fail_c18q("C18Q companion cleanup failed");
+        } else {
+            SB_LOG("save backup import: slot%d c18q companion absent in bundle reason=auto_create skip class=gems",
+                   slot);
         }
         for (const std::string& stale : stale_prefix) {
             if (!remove_c18q_target(stale)) return fail_c18q("C18Q companion cleanup failed");
         }
-        for (const ::save_backup::C18QCompanionFile& f : parsed.c18q_prefix) {
-            const std::string target = data_dir + "/" + f.name;
-            if (!write_file_bytes_atomic(target, f.data.data(), f.data.size())) {
+        for (const C18QPrefixTarget& t : prefix_targets) {
+            const std::string target = data_dir + "/" + t.name;
+            if (!write_file_bytes_atomic(target, t.file->data.data(), t.file->data.size())) {
                 return fail_c18q("C18Q companion write failed");
             }
             ++c18q_written;

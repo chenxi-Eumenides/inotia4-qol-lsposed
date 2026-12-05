@@ -151,6 +151,8 @@ auto_create(bool), default_factory, max_bytes
 2. **阶段 B**：wh4/C18 逐级解密与默认/跳过策略；i4 伴生 CRC/bind 校验；同设备跨槽 rebind。
 3. **阶段 C**：跨设备 i4 rebind/transfer；`i4sum` 布局与重建闭合；端到端双设备验证。
 
+**阶段 A 落地记录（2026-12-05）**：在 v5 格式内完成（未引入 v6）——收集去掉 C18Q 变体 gate（`managed` 由实际收集结果决定）；主档解密失败降级导出 raw + meta `dat_cipher:1`，导入整包拒绝；wh4 写回不再按目标能力 gate，单项解密失败跳过并 WARN；C18/C18Q/wh4 缺失按 auto_create 跳过（不再物化空背包、不再删除目标旧文件）；prefix 跨槽改名；bundle 仍为 v5，通用 opaque 条目表（name+flags+bytes）留给 v6 与原生包（c18q `.i4save`/c18 tar.gz）可行性结论后接入。原生能力证据：c18q `libi4ext.so` 导出 `i4transfer_export/import`（依赖运行时槽状态，调用契约未确认）；c18 libgame 内嵌 tar.gz shell（非导出 API）；其余变体仅 Hub `savedata/upload/download`。
+
 ### 9.5 待确认
 
 - “都进行导入导出”是否允许把目标变体不使用的文件写到标准路径（本设计按“写，惰性存在”处理）。

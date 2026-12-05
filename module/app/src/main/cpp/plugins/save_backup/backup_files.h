@@ -17,13 +17,16 @@ enum class BackupFileKind : uint8_t {
 };
 
 struct CollectedDat {
-    std::vector<uint8_t> plain;  // 已把块0槽字节归一化为 0xFF
+    std::vector<uint8_t> plain;  // 已把块0槽字节归一化为 0xFF；decrypt_failed 时为原始密文字节
     int map_id = 0;
     long long save_time = 0;
     int save_version = 0;
     int hero_level = -1;
     int hero_index = -1;
     int class_idx = -1;
+    // 解密读取失败降级：plain 持有 save{slot}.dat 原始密文字节，meta 侧置 dat_cipher=1；
+    // 导入侧对 dat_cipher=1 整包拒绝，密文不会回写存档目录。
+    bool decrypt_failed = false;
 };
 
 struct CollectedSidecar {
@@ -43,7 +46,8 @@ struct CollectedC18NativeBag {
 
 // C18Q 三类伴生文件（.i4sum / gems / prefix）的导出侧收集结果。
 // bytes 按原始字节保存，不做格式解析；has_* 为 0 字节文件也置位的簿记。
-// managed 由 game_identity（series_name=="c18q"）决定，不管理时不收集。
+// 收集不按游戏变体过滤（文件存在就备份）；managed 由实际收集结果决定：
+// 三类全空时 managed=false（不生成 managed 段，导入不删目标），任一类非空时 managed=true。
 struct CollectedC18Q {
     bool managed = false;
     bool has_i4sum = false;
@@ -103,8 +107,6 @@ struct BackupFilesSource {
     const char* (*save_hub_key)();
     int (*encrypt_process)(void* data, int32_t len, int32_t mode, const char* key);
     bool (*get_data_directory)(std::string& out);
-    // 当前游戏是否为 C18Q 变体（series_name=="c18q"）；不可用返回 false。
-    bool (*is_c18q)();
 };
 void backup_files_bind_source(const BackupFilesSource& source);
 

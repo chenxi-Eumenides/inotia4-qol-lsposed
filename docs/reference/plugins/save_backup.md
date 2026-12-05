@@ -182,17 +182,17 @@ Kotlin postAndAwait
   `u8 flags | u8[3] reserved | u32 i4sumLen | i4sum | u32 gemsLen | gems | u32 prefixCount | [u16 nameLen | name | u32 dataLen | data]...`
   再接 `metaLen | metaJson | crc32`。flags bit0=i4sum、bit1=gems、bit2=prefix，managed 时三位全置；未托管时 flags=0、三段为空。
 - C18 normalized image 保存 source version label、source slot、96/192 source record_count、header `+0x10..+0x12` 保留字节和 opaque records；其他原生 header 字段在导入时按目标重建，不保存另一文件族副本。
-- C18Q 三段保存 `.i4sum`、`i4_gems`、`prefix` 文件族的原始字节，不解析格式。导入时 managed 段作为整体接管：bundle 有数据则写，缺失则清理目标旧文件；prefix 先删除 bundle 外的现存文件再写入。
+- C18Q 三段保存 `.i4sum`、`i4_gems`、`prefix` 文件族的原始字节，不解析格式。导入时按类处理：bundle 有该类数据则接管（snapshot 后原子写），缺失则跳过且不删除目标旧文件（auto_create，游戏保存时自建）；prefix 在 bundle 有文件时先删除目标多余 prefix 再写入。
 - v2：warehouse 段无 flags；v1：无 warehouse 段；v1–v4 的分段字节布局与 checksum 公式保持兼容。
 - `checksum`：v2 起 `sha256(origPlain ‖ module ‖ warehouseBlob)[0:12]`（v2 引入仓库段时即如此，v3 只改段内编码）；v1 无仓库段（空 blob，等价旧公式）；v4 再追加 `normalizedC18Image`；v5 再追加 C18Q 段原始字节。
-- `metaJson` 字段：`source_slot`、`export_time`、`map_id`、`hero_level`、`hero_index`、`save_version`、`save_time`、`original_sha256`、`module_sha256`、`checksum`、`class_idx`、`class_name`、`warehouse_count`、`warehouse_sha256`、`module_state`。
+- `metaJson` 字段：`source_slot`、`export_time`、`map_id`、`hero_level`、`hero_index`、`save_version`、`save_time`、`original_sha256`、`module_sha256`、`checksum`、`class_idx`、`class_name`、`warehouse_count`、`warehouse_sha256`、`module_state`。主档解密失败降级导出时在末尾追加 `dat_cipher:1`（`origPlain` 为原始密文字节）；正常导出不含该字段。
 - 原版明文块 0/1/2：块表、Information、Player、CharacterInfo；主角等级/职业取 CharacterInfo 第 0 条记录。
 
 ## 6. 业务流程
 
 ### 6.1 导出
 
-1. 取槽明文（`save.facts.load_data`）、sidecar、wh4 伴生文件；C18 image 只看文件是否存在：per-slot `C18Lwh{N}.dat`/`C18Lbag{N}.dat` 存在即收集（`C18Lwh` 优先），都不存在时回退 shared `C18Lbag.dat`；不看游戏变体/版本标签，布局由文件头 record count 决定；source version 标签由 record count 合成（192→`v507`，96→`v521`）。C18Q 变体另收集 `save{N}.dat.i4sum`、`i4_gems_{N}.dat` 与 `prefix{N}.*`（见 §6.2.2）。
+1. 取槽明文（`save.facts.load_data`）、sidecar、wh4 伴生文件；C18 image 只看文件是否存在：per-slot `C18Lwh{N}.dat`/`C18Lbag{N}.dat` 存在即收集（`C18Lwh` 优先），都不存在时回退 shared `C18Lbag.dat`；不看游戏变体/版本标签，布局由文件头 record count 决定；source version 标签由 record count 合成（192→`v507`，96→`v521`）。C18Q 伴生 `save{N}.dat.i4sum`、`i4_gems_{N}.dat` 与 `prefix{N}.*` 同样只看文件是否存在，不按游戏变体过滤（文件存在就备份；三类全空时 managed=false，不生成 managed 段，见 §6.2.2）。主档解密读取失败时降级导出 `save{N}.dat` 原始密文字节并置 `dat_cipher:1`（WARN），不整次失败；原始字节也读不到才失败。
 2. 有外部 wh4 时尝试剥离 block3 内嵌 `WH96v002` 段。
 3. C18 文件严格校验 magic/version/count/slot/精确长度；记录体保持 opaque。C18 image 按原始文件字节读取，不调用会 `system()` 复制文件的游戏 selector，也不调用 `SAVE_Save` / C18 helper 改写当前槽；C18 文件无设备密钥加密证据，不做加解密。
 4. 计算 checksum、构造 meta/bundle、CRC32。
@@ -203,9 +203,9 @@ Kotlin postAndAwait
 ### 6.2 导入
 
 1. 主菜单门禁（`world.facts.state==4`，失败回退 `current_slot`）。
-2. 按内部 checksum 定位 bundle；校验 payload checksum、`module_state`。
-3. 读取当前 `game_identity` 判定目标 C18 文件族：目标是 C18 且布局已知时，带 C18 image 的备份按目标布局转换；旧备份（v1-v3）没有 image 时生成空背包镜像（record 全零，扩展背包为空）。目标不是 C18、身份不可读或 C18 版本布局未知时，跳过 C18 数据（不写 C18 文件，目标已有 C18 文件保持原字节）并继续导入。变体/版本差异本身不导致导入失败；C18 转换或写盘失败仍按事务回滚报错。
-4. 取目标槽 lease；预加密 dat；仅当目标 `warehouse_companion_file_state == available`（monster 仓库能力）时预加密 wh4（补目标槽、重算 wh4 `+0x38`、往返自检），否则跳过 wh4 并记日志。C18 目标按已知布局构造唯一活动 per-slot 文件。
+2. 按内部 checksum 定位 bundle；校验 payload checksum、`module_state`；meta `dat_cipher=1`（主档为密文的降级导出）时整包拒绝，不做任何写入/回滚。
+3. 读取当前 `game_identity` 判定目标 C18 文件族：目标是 C18 且布局已知时，带 C18 image 的备份按目标布局转换。目标不是 C18、身份不可读或 C18 版本布局未知时，跳过 C18 数据（无法确定 `C18Lbag/C18Lwh` 目标路径，WARN 后不写 C18 文件，目标已有 C18 文件保持原字节）并继续导入。bundle 没有 C18 image 时按缺失处理（auto_create 跳过，不再物化空背包镜像）。变体/版本差异本身不导致导入失败；C18 转换或写盘失败仍按事务回滚报错。
+4. 取目标槽 lease；预加密 dat；bundle 携带 wh4 时逐项预加密（补目标槽、重算 wh4 `+0x38`、往返自检），不再按目标 `warehouse_companion_file_state` gate；单项重加密失败或密文本机解不开时跳过该文件并 WARN（decrypt_failed），不整包失败。
 5. 目标槽现存 dat/sidecar/C18 活动文件复制或快照到 `.rollback/`。
 6. 原子写 dat → sidecar → wh4 → C18 活动文件；失败按逆序回滚，C18 回滚记录包含原文件存在状态与原字节。
 7. 成功后清理回滚副本；`save_backup::port::mark_stale()`；返回 `BackupMeta`。
@@ -216,18 +216,18 @@ Kotlin postAndAwait
 - 两族使用相同 `C18BAG01` magic、20-byte header 和记录 schema；header count 是一致性字段，loader 的循环数由目标版本代码固定，不由 header count 决定，因此必须写完整目标数量记录。
 - 导入旧目标时，96 条源记录后补 96 条全零；导入新目标时，192 条源记录只取前 96 条，尾部直接丢弃且不另存。bundle 源 image 不变；导入只覆盖目标版本活动文件，不写 shared fallback，也不写另一族副本。
 - 历史 v514/v520→v586 未发现 `bagN`→`whN` 游戏迁移；此备份行为是用户确认的单 image 规范化策略，不表示游戏本身会迁移。
-- `data_dir/C18Lbag.dat` 只作为 primary 缺失时的只读 shared fallback，fallback header 可为 96 或 192 条；导入时 materialize 到目标版本 per-slot primary。目标不是 C18 或布局未知时整段跳过，不写任何 C18 文件；目标已有文件保持原字节。导出时 primary 与 shared 都不存在时该槽不产生 C18 image（不报错）；文件存在但损坏（magic/count/长度不符或非普通文件）时导出失败。导入旧备份（bundle 无 image）时按目标布局生成空 image（全零记录），扩展背包为空。
+- `data_dir/C18Lbag.dat` 只作为 primary 缺失时的只读 shared fallback，fallback header 可为 96 或 192 条；导入时 materialize 到目标版本 per-slot primary。目标不是 C18 或布局未知时整段跳过，不写任何 C18 文件；目标已有文件保持原字节。导出时 primary 与 shared 都不存在时该槽不产生 C18 image（不报错）；文件存在但损坏（magic/count/长度不符或非普通文件）时导出失败。导入旧备份（bundle 无 image）时按缺失处理（auto_create 跳过，游戏保存时自建），不生成空背包文件。
 
 ### 6.2.2 C18Q 伴生文件
 
-- 仅在 `game_identity.series_name == "c18q"` 时收集与接管；其他变体不写、不删这些文件。
+- 收集与接管只看文件是否存在，不按 `game_identity` 变体过滤：非 c18q 变体上存在的 `.i4sum`/gems/prefix 同样入包（目标变体不用时惰性保留，切回该变体时可用）。三类全空时 `managed=false`，bundle 编码为 canonical 空段，导入不接管不删除。
 - 文件：
   - `save_dir/save{N}.dat.i4sum`：主档校验/摘要伴生文件，原始字节。
   - `data_dir/i4_gems_{N}.dat`：独立宝石存档，原始字节。
   - `data_dir/prefix{N}.dat`、`.a.dat`、`.b.dat`、`.{c}.dat`、`.a.bind`、`.b.bind`：前缀文件族，原始字节；按 `prefix{N}.` 边界收集，避免命中 `prefix10.*`。
-- 导出时 `managed=true`，即使某类文件不存在也置对应 managed 位；导入时该段作为整体接管：bundle 有数据则原子写，缺失则删除目标旧文件；prefix 先删除 bundle 外现存文件再写入。
+- 导出时 `managed` 按实际收集结果置位（任一类非空即 true）；导入时按类处理：bundle 有该类数据则 snapshot 后原子写（接管），缺失则跳过且不删除目标旧文件（auto_create，INFO 日志）；prefix 在 bundle 有文件时先删除目标多余 prefix 再写入，bundle 无 prefix 时不触碰目标 prefix。prefix 跨槽导入时把源名 `prefix{source_slot}.` 前缀改写为 `prefix{target_slot}.`（DEBUG 日志），stale 比较/快照/写盘/回滚全部用目标名；改写后名字不合法则整次导入失败回滚。
 - 导入/删槽与 dat/sidecar/wh4/C18 使用同一槽操作 lease 和 `.rollback/`/`.sb-trash-<id>` 事务；失败逆序恢复。
-- `.i4save` 导出/导入族不纳入 bundle；跨槽迁移使用 MOD 的 `.i4save`。
+- `.i4save` 导出/导入族（c18q `libi4ext` 的 `i4transfer_export/import`，`export_slot%u.i4save`/`import_slot%d.i4save`）当前不纳入 bundle：原生 API 依赖运行时槽状态（`i4xt_recover`/`i4snp_capture_at`），调用契约未确认；bundle 设计预留 opaque 原生包条目（name+flags+bytes），确认后按变体接入。
 
 ### 6.3 删除
 
@@ -296,7 +296,9 @@ Kotlin postAndAwait
 | `bundle write failed` | 备份落盘失败 |
 | `backup name collision` | `_1.._99` 用尽 |
 | `warehouse read failed` / `warehouse file too large` / `warehouse limit exceeded` | wh4 收集/容量失败 |
-| `load failed` | 明文读取失败 |
+| `load failed` | 明文读取失败（降级读原始字节也失败时导出报此错误） |
+| `save data decrypt failed` | 导入 meta `dat_cipher=1` 的降级导出 bundle（主档为密文，整包拒绝） |
+| `invalid C18Q prefix name` | prefix 跨槽改写后的目标名不合法 |
 | `game identity unavailable` / `C18 game version unsupported` | 导入时目标身份不可读、非 C18 或布局未知导致 C18 段拒绝（导出侧不再产生这两个错误；导出按文件存在驱动） |
 | `C18 data directory unavailable` | 导入写 C18 活动文件时无法从 Native init 的动态 `data_dir` 定位 |
 | `C18 bag file unreadable or corrupt` | 导出收集到的 C18 文件非普通文件或 header/count/长度不符合证据（per-slot 与 shared 都不存在时不报错、不产生 image） |
@@ -304,19 +306,19 @@ Kotlin postAndAwait
 | `command unavailable` | typed command 未注册/post 失败 |
 | `ticket unavailable` / `ticket timeout` | Kotlin 票据回取失败/超时 |
 
-目标变体不支持的 C18 image 与 wh4 属于跳过项，不是错误：导入仍成功返回 `BackupMeta`，只写日志说明跳过原因；目标槽已有对应文件保持原字节。
+目标变体不支持的 C18 image、bundle 缺失的 C18/C18Q/wh4 类与解不开的 wh4 密文项属于跳过项，不是错误：导入仍成功返回 `BackupMeta`，只写日志说明跳过原因（缺失类记 `auto_create skip`，解密失败记 `decrypt_failed`）；目标槽已有对应文件保持原字节。
 
 L4 用 `Outcome<T>`/`BackupError`；`api/json_codec` 负责映射到上述文案与 HTTP 形状。
 
 ## 9. 测试与验收
 
-当前基线（2026-10-30；含跨版本导入降级）：
+当前基线（2026-12-05；备份文件策略阶段 A——文件存在即备份、逐级降级、缺失 auto_create）：
 
-- `save_backup_gate_tests`：**401 passed / 0 failed**（含 L6 typed command payload/票据 ACK 契约、跨版本变体数据跳过 5 用例）。
-- `host_tests`：**2791 passed / 0 failed**。
-- `save_warehouse_validate_tests`：**252 passed / 0 failed**；`save_backup_rollback_tests` 通过。
-- `check_arch`：layers/offsets/jni/resources 全绿；`check_jni` 0 违规；`git diff --check` 通过。
-- Android Debug：`scripts/build-debug.sh` 成功（2026-10-30，APK `output/inotia4_qol_lsposed_debug_2610301929_03df5527425a.apk`）。
+- `save_backup_gate_tests`：**490 passed / 0 failed**（含 L6 typed command payload/票据 ACK 契约、跨版本变体数据跳过用例、非 c18q C18Q 收集、主档 raw 降级导出/导入拒绝、prefix 跨槽重命名、缺失类不删目标、wh4 写回与解密失败跳过）。
+- `host_tests`：**7640 passed / 0 failed**。
+- `save_warehouse_validate_tests`：**421 passed / 0 failed**；`save_backup_rollback_tests` 通过。
+- `check_arch`：layers/offsets/jni/resources/symbols/http_routes/log_policy 全绿。
+- Android Debug：`scripts/build-debug.sh` 成功（2026-12-05，APK `output/inotia4_qol_lsposed_debug_2612051804_84b6dbc9f8b9.apk`）。
 
 **禁止真机验证**：当前策略要求多代理不得同时使用一台真机；本文不把真机证据作为本次重构的完成条件。后续如获授权，按以下清单复跑：
 
