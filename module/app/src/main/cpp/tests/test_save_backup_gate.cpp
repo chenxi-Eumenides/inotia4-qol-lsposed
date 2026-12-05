@@ -1808,6 +1808,40 @@ int main() {
         CHECK(::unlink((data_dir + "/prefix2.b.bind").c_str()) == 0);
     }
 
+    // ---- 逐文件降级：单个 C18/C18Q 文件损坏不再拖垮整包导出 ----
+    {
+        // per-slot C18 bag +0x13 槽字节与文件名槽位不匹配（真机现象：共享 fallback 被
+        // 复制成 per-slot 名）：只跳过该文件并 WARN，收集成功、present=false。
+        g_test_series = "original";
+        const std::string mismatched = data_dir + "/C18Lbag3.dat";
+        // header slot 字节 = slot0（+0x13 == 1），文件名对应 slot2（要求 == 3）→ 解析失败。
+        const std::vector<uint8_t> bad_bag = make_c18_file(
+            save_backup::kC18NativeBagLegacyRecordCount, 0, 0x3D);
+        CHECK(write_file(mismatched, std::string(bad_bag.begin(), bad_bag.end())));
+        qol::features::save_backup::SlotSnapshot bad_snapshot;
+        std::string bad_error;
+        CHECK(qol::features::save_backup::collect_slot_snapshot(2, bad_snapshot, bad_error));
+        CHECK(bad_error.empty());
+        CHECK(!bad_snapshot.c18_native_bag.present);
+        CHECK(::unlink(mismatched.c_str()) == 0);
+
+        // C18Q 单文件读失败（非 root 下权限 0000）：跳过该类并 WARN，收集成功。
+        if (::geteuid() != 0) {
+            const std::string bad_i4sum = save_dir + "/save2.dat.i4sum";
+            CHECK(write_file(bad_i4sum, "I4SUM-BAD"));
+            CHECK(::chmod(bad_i4sum.c_str(), 0000) == 0);
+            qol::features::save_backup::SlotSnapshot skip_snapshot;
+            std::string skip_error;
+            CHECK(qol::features::save_backup::collect_slot_snapshot(2, skip_snapshot,
+                                                                    skip_error));
+            CHECK(skip_error.empty());
+            CHECK(!skip_snapshot.c18q.has_i4sum);
+            CHECK(!skip_snapshot.c18q.managed);
+            (void)::chmod(bad_i4sum.c_str(), 0644);
+            CHECK(::unlink(bad_i4sum.c_str()) == 0);
+        }
+    }
+
     // ---- 阶段A：主档解密失败降级导出（meta dat_cipher=1）与导入整包拒绝 ----
     // 用 slot2：slot0 在前段 last-good 失败用例中保留了 referenced lease，export 会被占。
     {

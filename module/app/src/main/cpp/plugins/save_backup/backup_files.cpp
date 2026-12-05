@@ -179,6 +179,8 @@ bool fill_c18_bag_image(int slot, uint32_t count, const std::array<uint8_t, 3>& 
 
 bool collect_c18_native_bag(int slot, SlotSnapshot& out, std::string& err) {
     // 是否导出 C18 只看对应文件是否存在，不看游戏变体/身份；不调用任何游戏函数。
+    // 单个 bag 文件解析失败（如共享 fallback 被复制成 per-slot 名导致 +0x13 槽字节
+    // 不匹配）只跳过该文件并 WARN，不拖垮整包导出。
     std::string data_dir;
     if (!g_source.get_data_directory(data_dir) || data_dir.empty()) {
         SAVE_BACKUP_LOG_DEBUG("save backup export slot=%d: c18 bag absent", slot);
@@ -191,10 +193,20 @@ bool collect_c18_native_bag(int slot, SlotSnapshot& out, std::string& err) {
     for (const char* family : kC18SlotFileFamilies) {
         const std::string path = data_dir + "/" + family + slot_suffix;
         const C18BagProbe probe = read_c18_bag_file(path, slot, count, reserved, records, err);
-        if (probe == C18BagProbe::kError) return false;
+        if (probe == C18BagProbe::kError) {
+            SAVE_BACKUP_LOG_WARN("save backup export slot=%d: c18 bag skipped: %s "
+                                 "reason=c18_bag_invalid",
+                                 slot, path.c_str());
+            err.clear();
+            continue;
+        }
         if (probe == C18BagProbe::kAbsent) continue;
         if (!fill_c18_bag_image(slot, count, reserved, records, out.c18_native_bag.image, err)) {
-            return false;
+            SAVE_BACKUP_LOG_WARN("save backup export slot=%d: c18 bag skipped: %s "
+                                 "reason=c18_bag_invalid",
+                                 slot, path.c_str());
+            err.clear();
+            continue;
         }
         out.c18_native_bag.present = true;
         SAVE_BACKUP_LOG_DEBUG("save backup export slot=%d: c18 bag source=%s records=%u", slot, path.c_str(),
@@ -206,13 +218,23 @@ bool collect_c18_native_bag(int slot, SlotSnapshot& out, std::string& err) {
     // export reads the fallback only and does not mutate game state or files.
     const std::string shared = data_dir + "/C18Lbag.dat";
     const C18BagProbe probe = read_c18_bag_file(shared, -1, count, reserved, records, err);
-    if (probe == C18BagProbe::kError) return false;
+    if (probe == C18BagProbe::kError) {
+        SAVE_BACKUP_LOG_WARN("save backup export slot=%d: c18 bag skipped: %s "
+                             "reason=c18_bag_invalid",
+                             slot, shared.c_str());
+        err.clear();
+        return true;  // 该槽不产生 C18 image，导出继续
+    }
     if (probe == C18BagProbe::kAbsent) {
         SAVE_BACKUP_LOG_DEBUG("save backup export slot=%d: c18 bag absent", slot);
         return true;
     }
     if (!fill_c18_bag_image(slot, count, reserved, records, out.c18_native_bag.image, err)) {
-        return false;
+        SAVE_BACKUP_LOG_WARN("save backup export slot=%d: c18 bag skipped: %s "
+                             "reason=c18_bag_invalid",
+                             slot, shared.c_str());
+        err.clear();
+        return true;
     }
     out.c18_native_bag.present = true;
     SAVE_BACKUP_LOG_DEBUG("save backup export slot=%d: c18 bag source=%s records=%u", slot, shared.c_str(), count);
@@ -251,7 +273,8 @@ C18QProbe read_c18q_companion(const std::string& path, std::vector<uint8_t>& out
 }
 
 // 是否收集 C18Q 只看文件是否存在，不按游戏变体过滤；目录不可得视为该类别 absent，
-// 不失败。managed 由实际收集结果决定：三类全空时为 false（导入侧不接管不删除）。
+// 不失败。单文件不可读（权限/超限/读失败）只跳过该类并 WARN，不拖垮整包导出。
+// managed 由实际收集结果决定：三类全空时为 false（导入侧不接管不删除）。
 bool collect_c18q(int slot, SlotSnapshot& out, std::string& err) {
     std::string save_dir;
     const bool have_save_dir =
@@ -264,8 +287,12 @@ bool collect_c18q(int slot, SlotSnapshot& out, std::string& err) {
         const std::string i4sum_path = save_dir + "/save" + std::to_string(slot) + ".dat.i4sum";
         std::vector<uint8_t> bytes;
         const C18QProbe probe = read_c18q_companion(i4sum_path, bytes, err);
-        if (probe == C18QProbe::kError) return false;
-        if (probe == C18QProbe::kRead) {
+        if (probe == C18QProbe::kError) {
+            SAVE_BACKUP_LOG_WARN("save backup export slot=%d: c18q companion skipped: %s "
+                                 "class=i4sum reason=read_failed",
+                                 slot, i4sum_path.c_str());
+            err.clear();
+        } else if (probe == C18QProbe::kRead) {
             out.c18q.has_i4sum = true;
             out.c18q.i4sum = std::move(bytes);
         }
@@ -274,8 +301,12 @@ bool collect_c18q(int slot, SlotSnapshot& out, std::string& err) {
         const std::string gems_path = data_dir + "/i4_gems_" + std::to_string(slot) + ".dat";
         std::vector<uint8_t> bytes;
         const C18QProbe probe = read_c18q_companion(gems_path, bytes, err);
-        if (probe == C18QProbe::kError) return false;
-        if (probe == C18QProbe::kRead) {
+        if (probe == C18QProbe::kError) {
+            SAVE_BACKUP_LOG_WARN("save backup export slot=%d: c18q companion skipped: %s "
+                                 "class=gems reason=read_failed",
+                                 slot, gems_path.c_str());
+            err.clear();
+        } else if (probe == C18QProbe::kRead) {
             out.c18q.has_gems = true;
             out.c18q.gems = std::move(bytes);
         }
@@ -289,7 +320,13 @@ bool collect_c18q(int slot, SlotSnapshot& out, std::string& err) {
         for (const std::string& path : prefix_files) {
             std::vector<uint8_t> bytes;
             const C18QProbe probe = read_c18q_companion(path, bytes, err);
-            if (probe == C18QProbe::kError) return false;
+            if (probe == C18QProbe::kError) {
+                SAVE_BACKUP_LOG_WARN("save backup export slot=%d: c18q companion skipped: %s "
+                                     "class=prefix reason=read_failed",
+                                     slot, path.c_str());
+                err.clear();
+                continue;  // 跳过该文件，不影响其他 prefix 文件
+            }
             if (probe == C18QProbe::kAbsent) continue;  // 列表与读取之间被删除：按 absent 处理
             ::save_backup::C18QCompanionFile file;
             file.name = path.substr(path.find_last_of('/') + 1);
