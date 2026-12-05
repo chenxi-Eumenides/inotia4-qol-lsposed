@@ -1493,11 +1493,24 @@ const contracts::ResourceClaim kResources[] = {
      0,
      reinterpret_cast<void*>(&select_char_back_wrapper)},
     // ---- 同帧读档确认（save-serial-confirm）----
-    // 临时诊断（diag build）：hook:SAVE_Load 与 hook:SAVE_LoadFile 暂不注册——验证
-    // C18Q pair=0 是否由这两个 load hook 造成（前两步已排除 SAVE_Save 与
-    // SAVE_LoadCharacterAll）。game 原生读档完全不被 core.save 改写；候选/失败标记
-    // 不再产生，读档确认由 600 帧看门狗收敛，属预期诊断态；正式修复后恢复本两项
-    // 并回退 kResourceCount。
+    // 临时诊断（diag build，二分）：只恢复 hook:SAVE_LoadFile（SAVE_Save /
+    // SAVE_LoadCharacterAll / SAVE_Load 维持不注册）——四 hook 全移除时 pair=1，
+    // 逐步恢复定位截断源：本轮 pair=0 → SAVE_LoadFile 是截断源；pair=1 → 本轮恢复
+    // hook:SAVE_Load。正式修复后按结论恢复并回退 kResourceCount。
+    {"hook:SAVE_LoadFile",
+     "elf-export:SAVE_LoadFile",
+     contracts::ResourceMechanism::kEntryHook,
+     contracts::ResourcePolicy::kPrivate,
+     contracts::ResourceRequirement::kRequired,
+     contracts::ResourceFailure::kFailClosed,
+     true,
+     "core.save",
+     "加载尝试两相标记：入口记录 attempt（pending kResume + 当前槽匹配）、返回落 "
+     "file_loaded/load_failed（失败是普通返回，同帧收敛判据）；SAVE_Load 内部唯一 "
+     "bl SAVE_LoadFile@0x12abc4，七变体同构",
+     nullptr,
+     0,
+     reinterpret_cast<void*>(&save_load_file_wrapper)},
     // 临时诊断（diag build）：hook:SAVE_LoadCharacterAll 暂不注册——验证 C18Q
     // pair=0 是否由本 hook/bypass 造成（上一步已排除 SAVE_Save）。候选与 bypass
     // scope 不再建立，读档确认由 load_failed 或看门狗收敛，属预期诊断态；正式
