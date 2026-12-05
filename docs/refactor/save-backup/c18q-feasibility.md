@@ -157,3 +157,44 @@ auto_create(bool), default_factory, max_bytes
 
 - “都进行导入导出”是否允许把目标变体不使用的文件写到标准路径（本设计按“写，惰性存在”处理）。
 - 哪些文件确认不会自行创建，需要默认工厂；当前证据只足以把 wh4/C18/C18Q 标记为自动创建。
+
+## 10. 原生打包备份调查（2026-12-05 追加）
+
+### 10.1 C18 的 `s_latest.tgz`
+
+设备上实际存在 `/sdcard/Android/media/<pkg>/dat/s_latest.tgz`（2.35MB）。成员清单：
+
+```text
+C18Lbag.dat
+C18Lbag2.dat
+C18Lbag3.dat
+C18Lwh1.dat
+appinfo.dat
+envinfo.dat
+eventdata.dat
+i_mapfeature.dat
+i_pack.dat
+i_tile.dat
+fcea920f7412b5da7be0cf42b8c93759/save0.dat
+fcea920f7412b5da7be0cf42b8c93759/save1.dat
+fcea920f7412b5da7be0cf42b8c93759/save2.dat
+```
+
+结论：
+
+- 包含主档、C18 native bag、部分全局 `.dat`。
+- **不包含** `saveN.dat.wh4-*`、`saveN.dat.i4sum`、`i4_gems_N.dat`、`prefixN.*`。
+- 主档位于 `MD5(hub_key)` 子目录；跨设备时目标 key 不同，直接解包到源 key 目录后目标游戏通常找不到。
+- 因此 C18 tar 是**同设备同槽的原始文件包**，不是跨设备/跨槽的迁移格式。
+
+### 10.2 C18Q 的 `.i4save`
+
+- `libi4ext.so` 的 `i4transfer_export/import` 是原生 transfer 包入口；导入会调用 `i4rb_rebind` 重绑定主档/gems/prefix，成功后要求重启。
+- 包涉及 `save{slot}.dat.i4sum`、`i4_gems_{slot}.dat`、`prefix{slot}.*`、`.i4gem-*` 成员；完整成员表和 ABI（参数/结果缓冲区/目录语义/线程/游戏状态）尚未闭合。
+- 不能把 `.i4save` 原始字节拆进当前 v5 的 C18Q 段；应作为**独立的 opaque native package** 保存/恢复。
+
+### 10.3 建议
+
+- 保留阶段 A 的逐文件逻辑作为通用底座。
+- 新增 v6 `native_artifact` 可选段：保存已存在的 `s_latest.tgz` / `.i4save` 原始字节和相对路径；导入写回原路径，由变体原生 UI/重启流程消费。
+- 若后续闭合 `i4transfer_export/import` ABI，再在主线程调用原生 export/import，并把“需要重启”反馈给 UI。
