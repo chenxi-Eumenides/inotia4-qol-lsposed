@@ -174,6 +174,13 @@ QolGameHost& fake_game_host() {
 }
 
 // ---- slot_operation 表：authorize（owner_identity）+ infra gate/store（与 host_sdk 同构）----
+// 失败路径顺序探针：op_release 时记录 i4 备份目录是否已恢复删除（restore_now 应先于
+// release 完成；旧实现析构恢复发生在 release 之后，探针会记录到目录仍存在）。
+bool g_release_probe_enabled = false;
+const std::string* g_release_probe_dir = nullptr;
+bool g_release_probe_backup_absent_at_release = false;
+bool has_entry_prefix(const std::string& dir, const std::string& prefix);
+
 QolResult op_acquire(void*, QolOwnerToken owner, uint32_t mask, QolSlotOperationLease* out) {
     if (!contracts::succeeded(qol::host::owner_authorize_slot_operation(owner)))
         return contracts::error(kQolErrBlocked, "not authorized", 13);
@@ -191,6 +198,10 @@ QolResult op_refresh(void*, QolOwnerToken owner, uint64_t id, QolSlotOperationLe
     return qol::infra::slot_operation::refresh(owner, id, out);
 }
 QolResult op_release(void*, QolOwnerToken owner, const QolSlotOperationLease* lease) {
+    if (g_release_probe_enabled && g_release_probe_dir != nullptr) {
+        g_release_probe_backup_absent_at_release =
+            !has_entry_prefix(*g_release_probe_dir, ".i4save-target-");
+    }
     if (!contracts::succeeded(qol::host::owner_authorize_slot_operation(owner)))
         return contracts::error(kQolErrBlocked, "not authorized", 13);
     return qol::infra::slot_operation::release(owner, lease);
@@ -816,13 +827,13 @@ int main() {
         append_be32(v2, save_backup::crc32_ieee(v2.data(), v2.size()));
         const std::string v2_path = root + "/backups/v2_" + ck_v2 + ".qol_save";
         CHECK(write_file(v2_path, std::string(v2.begin(), v2.end())));
-        // additive 语义：bundle 外的现存 wh4 后缀必须保留。
+        // 非 additive：bundle 外的现存 wh4 后缀删除，bundle 内后缀照常写入。
         const std::string keep_wh = save_dir + "/save2.dat.wh4-keep000000000001";
         CHECK(write_file(keep_wh, "KEEP-WH4"));
         const std::string v2_import = save_backup_import_json(ck_v2.c_str(), 2);
         CHECK(body_ok(v2_import));
         CHECK(::access((save_dir + "/save2.dat.wh4-000001a043a2bba1").c_str(), F_OK) == 0);
-        CHECK(read_file(keep_wh) == "KEEP-WH4");
+        CHECK(::access(keep_wh.c_str(), F_OK) != 0);  // bundle 未列出 → 删除
     }
 
     // ---- 导入门禁：游戏运行中（world state != 4）拒绝，dat/sidecar 均不变 ----
@@ -957,9 +968,24 @@ int main() {
     CHECK(qol::infra::slot_operation::acquire(g_occupier, 1, &verify).ok == kQolOk);
     CHECK(qol::infra::slot_operation::release(g_occupier, &verify).ok == kQolOk);
 
-    // ---- 删槽：无占用时放行；dat/sidecar/wh4/C18/trash/index 全部清理 ----
+    // ---- 删槽：无占用时放行；dat/sidecar/wh4/i4 散文件/C18/trash/index 全部清理 ----
     const std::string delete_wh = save_dir + "/save0.dat.wh4-0000000000000004";
     CHECK(write_file(delete_wh, "WH4-DELETE"));
+    // c18q/i4 散文件按存在性参与删槽（对应旧版本从未发布，删槽一并清理）。
+    // save_dir 与 data_dir 各放一份同名文件，验证 trash 目标名唯一化（序号前缀）
+    // 后互不覆盖。
+    const std::string del_i4sum = save_dir + "/save0.dat.i4sum";
+    const std::string del_i4sum_data = data_dir + "/save0.dat.i4sum";
+    const std::string del_gems = data_dir + "/i4_gems_0.dat";
+    const std::string del_prefix = data_dir + "/prefix0.a.dat";
+    const std::string del_prefix_save = save_dir + "/prefix0.a.dat";
+    const std::string del_gemtmp = data_dir + "/.i4gem-0-crash.blob";
+    CHECK(write_file(del_i4sum, "I4SUM-DEL"));
+    CHECK(write_file(del_i4sum_data, "I4SUM-DEL-DATA"));
+    CHECK(write_file(del_gems, "GEMS-DEL"));
+    CHECK(write_file(del_prefix, "PREFIX-DEL"));
+    CHECK(write_file(del_prefix_save, "PREFIX-DEL-SAVE"));
+    CHECK(write_file(del_gemtmp, "GEMTMP-DEL"));
     // C18 per-slot 文件按存在性参与删槽；共享 C18Lbag.dat 是游戏 selector 的全局
     // fallback，不属于单槽，删单槽不能删它。
     const std::string slot1_c18 = data_dir + "/C18Lbag2.dat";
@@ -972,6 +998,12 @@ int main() {
     CHECK(body_ok(deleted));
     CHECK(::access(dat_path.c_str(), F_OK) != 0);
     CHECK(::access(delete_wh.c_str(), F_OK) != 0);
+    CHECK(::access(del_i4sum.c_str(), F_OK) != 0);
+    CHECK(::access(del_i4sum_data.c_str(), F_OK) != 0);  // 同名另一份也删
+    CHECK(::access(del_gems.c_str(), F_OK) != 0);
+    CHECK(::access(del_prefix.c_str(), F_OK) != 0);
+    CHECK(::access(del_prefix_save.c_str(), F_OK) != 0);
+    CHECK(::access(del_gemtmp.c_str(), F_OK) != 0);
     CHECK(::access(slot1_c18.c_str(), F_OK) == 0);  // 属于其他槽，不删
     CHECK(::access(slot2_c18.c_str(), F_OK) == 0);
     CHECK(::access(shared_c18.c_str(), F_OK) == 0);  // 共享 fallback 不删
@@ -989,12 +1021,36 @@ int main() {
     CHECK(::unlink(slot2_c18.c_str()) == 0);
     CHECK(::unlink(shared_c18.c_str()) == 0);
 
-    // ---- 删槽 unlink 失败：dat/sidecar/wh4 全部移回，内容不变 ----
+    // ---- 删槽（只有 i4 散文件、无 dat/sidecar/wh4/C18）：仍算 save exists 并能删除 ----
+    // 用 slot 1：其他槽（slot 2）仍有 dat，save 目录可按 save*.dat 定位（生产形态）。
+    const std::string only_i4sum = save_dir + "/save1.dat.i4sum";
+    const std::string only_gems = data_dir + "/i4_gems_1.dat";
+    const std::string only_prefix = data_dir + "/prefix1.a.dat";
+    CHECK(write_file(only_i4sum, "I4SUM-ONLY"));
+    CHECK(write_file(only_gems, "GEMS-ONLY"));
+    CHECK(write_file(only_prefix, "PREFIX-ONLY"));
+    const std::string deleted_slot1_only_i4 = save_backup_delete_slot_json(1);
+    CHECK(body_ok(deleted_slot1_only_i4));
+    CHECK(::access(only_i4sum.c_str(), F_OK) != 0);
+    CHECK(::access(only_gems.c_str(), F_OK) != 0);
+    CHECK(::access(only_prefix.c_str(), F_OK) != 0);
+    CHECK(!has_entry_prefix(save_dir, ".sb-trash-"));
+    CHECK(!has_entry_prefix(data_dir, ".sb-trash-"));
+
+    // ---- 删槽 unlink 失败：dat/sidecar/wh4/i4 散文件全部移回，内容不变 ----
     CHECK(write_file(dat_path, original_dat));
     CHECK(qol::infra::store::write_section(0, "m", 1, &payload, 1) ==
           qol::infra::store::Status::kOk);
     const std::string rollback_wh = save_dir + "/save0.dat.wh4-0000000000000005";
     CHECK(write_file(rollback_wh, "WH4-ROLLBACK"));
+    const std::string rb_i4sum = save_dir + "/save0.dat.i4sum";
+    const std::string rb_i4sum_data = data_dir + "/save0.dat.i4sum";
+    const std::string rb_gems = data_dir + "/i4_gems_0.dat";
+    const std::string rb_prefix_save = save_dir + "/prefix0.a.dat";
+    CHECK(write_file(rb_i4sum, "I4SUM-ROLLBACK"));
+    CHECK(write_file(rb_i4sum_data, "I4SUM-ROLLBACK-DATA"));
+    CHECK(write_file(rb_gems, "GEMS-ROLLBACK"));
+    CHECK(write_file(rb_prefix_save, "PREFIX-ROLLBACK-SAVE"));
     std::vector<uint8_t> before_failed_delete;
     CHECK(qol::infra::store::read_container(0, &before_failed_delete) ==
           qol::infra::store::Status::kOk);
@@ -1008,10 +1064,39 @@ int main() {
           qol::infra::store::Status::kOk);
     CHECK(after_failed_delete == before_failed_delete);
     CHECK(read_file(rollback_wh) == "WH4-ROLLBACK");
+    CHECK(read_file(rb_i4sum) == "I4SUM-ROLLBACK");
+    CHECK(read_file(rb_i4sum_data) == "I4SUM-ROLLBACK-DATA");  // 同名两份各自恢复
+    CHECK(read_file(rb_gems) == "GEMS-ROLLBACK");
+    CHECK(read_file(rb_prefix_save) == "PREFIX-ROLLBACK-SAVE");
     CHECK(::unlink(rollback_wh.c_str()) == 0);
+    CHECK(::unlink(rb_i4sum.c_str()) == 0);
+    CHECK(::unlink(rb_i4sum_data.c_str()) == 0);
+    CHECK(::unlink(rb_gems.c_str()) == 0);
+    CHECK(::unlink(rb_prefix_save.c_str()) == 0);
     CHECK(!has_entry_prefix(save_dir, ".sb-trash-"));
     CHECK(!has_entry_prefix(root + "/saves", ".sb-trash-"));
     CHECK(!has_entry_prefix(root + "/backups", ".trash-"));
+
+    // ---- 游戏删档 hook：i4 散文件同名两份都清理（dat 已被游戏删除，hook 只清残留）----
+    {
+        const std::string hook_i4sum_save = save_dir + "/save2.dat.i4sum";
+        const std::string hook_i4sum_data = data_dir + "/save2.dat.i4sum";
+        const std::string hook_prefix_data = data_dir + "/prefix2.a.dat";
+        const std::string hook_prefix_save = save_dir + "/prefix2.a.dat";
+        CHECK(write_file(hook_i4sum_save, "I4SUM-HOOK-SAVE"));
+        CHECK(write_file(hook_i4sum_data, "I4SUM-HOOK-DATA"));
+        CHECK(write_file(hook_prefix_data, "PREFIX-HOOK-DATA"));
+        CHECK(write_file(hook_prefix_save, "PREFIX-HOOK-SAVE"));
+        // feature.h 的 hook 入口在全局命名空间。
+        save_backup_slot_deleted_sync(2);
+        CHECK(::access(hook_i4sum_save.c_str(), F_OK) != 0);
+        CHECK(::access(hook_i4sum_data.c_str(), F_OK) != 0);
+        CHECK(::access(hook_prefix_data.c_str(), F_OK) != 0);
+        CHECK(::access(hook_prefix_save.c_str(), F_OK) != 0);
+        CHECK(!has_entry_prefix(save_dir, ".sb-trash-"));
+        CHECK(!has_entry_prefix(data_dir, ".sb-trash-"));
+        CHECK(!has_entry_prefix(root + "/backups", ".trash-"));
+    }
 
     // ---- C：自动备份条目与自动导入 ----
     {
@@ -1514,13 +1599,13 @@ int main() {
         const std::string slot1_dat = save_dir + "/save1.dat";
         const std::string slot1_dat_before = "slot1-before-old-bundle";
         CHECK(write_file(slot1_dat, slot1_dat_before));
-        // v3 没有 C18 段：目标 C18 缺失按 auto_create 处理（不再物化空背包文件），
-        // dat/sidecar 照常导入，既有 C18 文件字节保持不变。
+        // v3 没有 C18 段：目标为已知 C18 布局 → 删除 per-slot 旧背包（槽内只留 bundle
+        // 内容，shared fallback 不删），dat/sidecar 照常导入。
         const std::string old_bundle_result =
             save_backup_import_json(legacy_checksum.c_str(), 1);
         CHECK(body_ok(old_bundle_result));
         CHECK(read_file(slot1_dat) != slot1_dat_before);
-        CHECK(read_file_vector(old_slot1_primary) == old_slot1);
+        CHECK(::access(old_slot1_primary.c_str(), F_OK) != 0);
 
         // shared 96 条导入到旧版 per-slot bag 文件：尾部补零，shared 文件保持不变。
         CHECK(body_ok(save_backup_import_json(export_checksum.c_str(), 2)));
@@ -1711,7 +1796,7 @@ int main() {
             save_dir + "/save2.dat.wh4-keep000000000001";  // SB-12 段遗留，内容固定
 
         // (d) warehouse state=unsupported：写回不再按目标变体能力 gate；
-        //     标准路径父目录存在即写，dat 更新，bundle 外 wh4 保持 additive。
+        //     标准路径父目录存在即写，dat 更新，bundle 外 wh4 删除（非 additive）。
         g_test_series = "overhaul";
         g_test_version = "20260810";
         g_test_identity_known = 1;
@@ -1724,14 +1809,14 @@ int main() {
         CHECK(read_file(slot2_dat) != slot2_dat_before_wh);
         CHECK(read_file_vector(slot2_wh_target) ==
               std::vector<uint8_t>({0x11, 0x22, 0x33, 0x44}));
-        CHECK(read_file(slot2_keep_wh) == "KEEP-WH4");
+        CHECK(::access(slot2_keep_wh.c_str(), F_OK) != 0);  // bundle 未列出 → 删除
         g_test_series = series_before;
         g_test_version = version_before;
         g_test_identity_known = known_before;
         g_test_c18_candidate = candidate_before;
         g_test_warehouse_state = warehouse_state_before;
 
-        // (e) warehouse state=unknown：同 (d)，写回与变体能力无关。
+        // (e) warehouse state=unknown：同 (d)，写回与变体能力无关，bundle 外 wh4 删除。
         g_test_warehouse_state = static_cast<int32_t>(QolTargetFeatureState::kUnknown);
         const std::string slot2_dat_before_unknown = "slot2-before-wh-unknown";
         CHECK(write_file(slot2_dat, slot2_dat_before_unknown));
@@ -1739,7 +1824,7 @@ int main() {
         CHECK(read_file(slot2_dat) != slot2_dat_before_unknown);
         CHECK(read_file_vector(slot2_wh_target) ==
               std::vector<uint8_t>({0x11, 0x22, 0x33, 0x44}));
-        CHECK(read_file(slot2_keep_wh) == "KEEP-WH4");
+        CHECK(::access(slot2_keep_wh.c_str(), F_OK) != 0);
         g_test_series = series_before;
         g_test_version = version_before;
         g_test_identity_known = known_before;
@@ -1983,9 +2068,9 @@ int main() {
         CHECK(write_file(root + "/backups/" + bundle_name,
                          std::string(bundle.begin(), bundle.end())));
 
-        // 目标槽 i4 文件齐全：import 必须先整体移入备份目录（之后丢弃），wh4 不属于
-        // i4 目标，原样保留。save_dir 与 data_dir 各放一份同名 save2.dat，验证备份名
-        // 唯一化（序号前缀）后互不覆盖。
+        // 目标槽 i4 文件齐全：import 必须先整体移入备份目录（之后丢弃）。save_dir 与
+        // data_dir 各放一份同名 save2.dat，验证备份名唯一化（序号前缀）后互不覆盖。
+        // wh4 不属于 i4 目标（由 wh 类别的非 additive 清理处理）。
         const std::string slot2_dat = save_dir + "/save2.dat";
         CHECK(write_file(slot2_dat, "C18Q-I4SAVE-BEFORE"));
         const std::string data_dir_dat = data_dir + "/save2.dat";
@@ -2021,8 +2106,8 @@ int main() {
         CHECK(::access(gems_target.c_str(), F_OK) != 0);
         CHECK(::access(prefix_target.c_str(), F_OK) != 0);
         CHECK(::access(data_dir_dat.c_str(), F_OK) != 0);
-        CHECK(read_file(wh4_target) == "WH4-KEEP");  // wh4 不在移动范围
-        // 备份目录已随成功删除
+        // wh4 不在 i4 移动范围，但 bundle 无仓库段 → 非 additive 清理在同一导入内删除
+        CHECK(::access(wh4_target.c_str(), F_OK) != 0);
         CHECK(!has_entry_prefix(save_dir, ".i4save-target-"));
         CHECK(!has_entry_prefix(data_dir, ".i4save-target-"));
         // 临时包已清理
@@ -2048,9 +2133,16 @@ int main() {
         g_i4_import_target_dat_present = true;
         g_i4_import_calls = 0;
         g_i4_import_ok = false;
+        // 顺序探针：release 时备份目录必须已恢复删除（restore_now 先于 release）
+        g_release_probe_enabled = true;
+        g_release_probe_dir = &save_dir;
+        g_release_probe_backup_absent_at_release = false;
         const std::string failed = save_backup_import_json(ck_fail.c_str(), 2);
+        g_release_probe_enabled = false;
+        g_release_probe_dir = nullptr;
         g_i4_import_ok = true;
         CHECK(failed.find("i4save import failed") != std::string::npos);
+        CHECK(g_release_probe_backup_absent_at_release);  // 恢复先于 lease 释放
         CHECK(g_i4_import_calls == 1);
         // MAIN_ABSENT：失败路径的 import 调用时目标 dat 同样已移走
         CHECK(g_i4_import_target_dat_present == false);
@@ -2177,13 +2269,113 @@ int main() {
         CHECK(body_ok(save_backup_import_json(ck_bad_slot.c_str(), 2)));
         CHECK(g_i4_import_calls == 0);
 
-        // v5 legacy（无 i4save 段）导入 c18q 目标：只写原版文件，不调 native。
+        // v5/legacy（无 i4save 段）导入 c18q 目标：不调 native；目标槽旧 i4 散文件先
+        // 移入备份目录并随导入成功丢弃（对应旧版本从未发布），只写 orig dat——干净
+        // 老存档，不生成 xattr/blob/prefix。
+        CHECK(write_file(slot2_dat, "C18Q-LEGACY-BEFORE"));
+        CHECK(write_file(i4sum_target, "I4SUM-LEGACY"));
+        CHECK(write_file(gems_target, "GEMS-LEGACY"));
+        CHECK(write_file(prefix_target, "PREFIX-LEGACY"));
         const std::string legacy_ck = make_bundle(root, "eeeeeeeeeeee", {});
         g_i4_import_calls = 0;
         const std::string legacy_import = save_backup_import_json(legacy_ck.c_str(), 2);
         CHECK(body_ok(legacy_import));
         CHECK(g_i4_import_calls == 0);
+        CHECK(read_file(slot2_dat) != "C18Q-LEGACY-BEFORE");  // orig dat 已写入
+        CHECK(::access(i4sum_target.c_str(), F_OK) != 0);     // 旧散文件已随备份丢弃
+        CHECK(::access(gems_target.c_str(), F_OK) != 0);
+        CHECK(::access(prefix_target.c_str(), F_OK) != 0);
+        CHECK(!has_entry_prefix(save_dir, ".i4save-target-"));
+
+        // v5 bundle 携带非空 C18Q 段：解析/checksum 兼容，导入只消费段字节——目标槽
+        // 旧散文件照常清理，不写任何 loose 文件。
+        std::vector<uint8_t> c18q5_nonempty;
+        c18q5_nonempty.push_back(1);  // flags
+        c18q5_nonempty.insert(c18q5_nonempty.end(), 3, 0);  // reserved 必须 0
+        const auto append_be32_into = [&c18q5_nonempty](uint32_t v) {
+            c18q5_nonempty.push_back(static_cast<uint8_t>(v >> 24));
+            c18q5_nonempty.push_back(static_cast<uint8_t>(v >> 16));
+            c18q5_nonempty.push_back(static_cast<uint8_t>(v >> 8));
+            c18q5_nonempty.push_back(static_cast<uint8_t>(v));
+        };
+        append_be32_into(4);
+        c18q5_nonempty.insert(c18q5_nonempty.end(), {'I', '4', 'S', 'M'});
+        append_be32_into(0);  // gemsLen
+        append_be32_into(0);  // prefixCount
+        std::vector<uint8_t> plain_v5seg(16, 0);
+        plain_v5seg[8] = 4;
+        plain_v5seg[6] = 31;
+        const std::string ck_v5seg = save_backup::compute_checksum(
+            save_backup::kBundleVersionV5, plain_v5seg, {}, {}, {}, c18q5_nonempty);
+        const std::string meta_v5seg =
+            "{\"checksum\":\"" + ck_v5seg + "\",\"module_state\":0}";
+        std::vector<uint8_t> bundle_v5seg;
+        append_be32(bundle_v5seg, save_backup::kBundleMagic);
+        append_be16(bundle_v5seg, save_backup::kBundleVersionV5);
+        bundle_v5seg.insert(bundle_v5seg.end(), {0, 0, 0, 0});
+        bundle_v5seg.insert(bundle_v5seg.end(), 8, 0);
+        append_be32(bundle_v5seg, static_cast<uint32_t>(plain_v5seg.size()));
+        bundle_v5seg.insert(bundle_v5seg.end(), plain_v5seg.begin(), plain_v5seg.end());
+        append_be32(bundle_v5seg, 0);  // module
+        append_be32(bundle_v5seg, 0);  // warehouse
+        append_be32(bundle_v5seg, 0);  // c18
+        bundle_v5seg.insert(bundle_v5seg.end(), c18q5_nonempty.begin(), c18q5_nonempty.end());
+        append_be16(bundle_v5seg, static_cast<uint16_t>(meta_v5seg.size()));
+        bundle_v5seg.insert(bundle_v5seg.end(), meta_v5seg.begin(), meta_v5seg.end());
+        append_be32(bundle_v5seg, save_backup::crc32_ieee(bundle_v5seg.data(), bundle_v5seg.size()));
+        const std::string v5seg_name = "v5-c18q-segment-" + ck_v5seg + ".qol.bak";
+        CHECK(write_file(root + "/backups/" + v5seg_name,
+                         std::string(bundle_v5seg.begin(), bundle_v5seg.end())));
+        CHECK(write_file(slot2_dat, "C18Q-V5SEG-BEFORE"));
+        CHECK(write_file(i4sum_target, "I4SUM-V5SEG"));
+        CHECK(write_file(gems_target, "GEMS-V5SEG"));
+        g_i4_import_calls = 0;
+        const std::string v5seg_import = save_backup_import_json(ck_v5seg.c_str(), 2);
+        CHECK(body_ok(v5seg_import));
+        CHECK(g_i4_import_calls == 0);
+        CHECK(read_file(slot2_dat) != "C18Q-V5SEG-BEFORE");
         CHECK(::access(i4sum_target.c_str(), F_OK) != 0);
+        CHECK(::access(gems_target.c_str(), F_OK) != 0);
+        CHECK(::access(prefix_target.c_str(), F_OK) != 0);
+
+        // 老存档导入失败（bundle 未列出的 wh4 清理失败）：已删除的 wh4 从 rb 副本恢复、
+        // 目标 i4 散文件整体移回、dat 保持导入前内容——目标不变为半套状态。
+        const std::string fail2_ck = make_bundle(root, "ffffffffffff", {});
+        CHECK(write_file(slot2_dat, "C18Q-LEGACY-FAIL-BEFORE"));
+        CHECK(write_file(i4sum_target, "I4SUM-LEGACY-FAIL"));
+        CHECK(write_file(gems_target, "GEMS-LEGACY-FAIL"));
+        CHECK(write_file(prefix_target, "PREFIX-LEGACY-FAIL"));
+        const std::string stale_wh = save_dir + "/save2.dat.wh4-aastale0000001";
+        CHECK(write_file(stale_wh, "STALE-A"));
+        // 删除失败注入：wh4 名为指向稳定锚文件的符号链接——list 命中（stat 穿透为
+        // REG），copy_file 以 O_NOFOLLOW 打开失败 → 删除阶段失败 → 整体回滚。
+        const std::string anchor = data_dir + "/stable-anchor.dat";
+        CHECK(write_file(anchor, "ANCHOR"));
+        const std::string bad_wh = save_dir + "/save2.dat.wh4-badlink00001";
+        // 链接目标必须用相对链接目录的路径（../ = data_dir），否则按链接所在目录解析
+        // 会悬空，list_warehouse_companions 的 stat 穿透失败、注入无效。
+        CHECK(::symlink("../stable-anchor.dat", bad_wh.c_str()) == 0);
+        g_i4_import_calls = 0;
+        g_i4_import_ok = true;
+        g_release_probe_enabled = true;
+        g_release_probe_dir = &save_dir;
+        g_release_probe_backup_absent_at_release = false;
+        const std::string legacy_failed = save_backup_import_json(fail2_ck.c_str(), 2);
+        g_release_probe_enabled = false;
+        g_release_probe_dir = nullptr;
+        CHECK(legacy_failed.find("warehouse cleanup failed") != std::string::npos);
+        CHECK(g_release_probe_backup_absent_at_release);  // 恢复先于 lease 释放
+        CHECK(g_i4_import_calls == 0);
+        CHECK(read_file(slot2_dat) == "C18Q-LEGACY-FAIL-BEFORE");
+        CHECK(read_file(i4sum_target) == "I4SUM-LEGACY-FAIL");
+        CHECK(read_file(gems_target) == "GEMS-LEGACY-FAIL");
+        CHECK(read_file(prefix_target) == "PREFIX-LEGACY-FAIL");
+        CHECK(read_file(stale_wh) == "STALE-A");  // 已删除项从 rb 副本恢复
+        CHECK(read_file(bad_wh) == "ANCHOR");     // 删除失败的条目保持原状（经链接读锚）
+        CHECK(!has_entry_prefix(save_dir, ".i4save-target-"));
+        CHECK(::unlink(stale_wh.c_str()) == 0);
+        CHECK(::unlink(bad_wh.c_str()) == 0);
+        CHECK(::unlink(anchor.c_str()) == 0);
 
         // 非 c18q 目标：忽略 i4save 段，按现有散文件逻辑导入。
         g_test_series = "original";

@@ -243,6 +243,12 @@ fcea920f7412b5da7be0cf42b8c93759/save2.dat
 - sidecar/wh4/C18 失败回滚：`restore_from_rollback(..., restore_dat=false)` 跳过 dat 还原并视为已恢复，保留 i4 已写的主档，只回滚 sidecar/wh4/C18。
 - 日志：`diag i4save_target_moved slot=%d files=%zu backup=%s`、`diag i4save_target_restored slot=%d files=%zu`、`diag i4save_import_first slot=%d result=...`。
 
+### 12.4 旧散文件丢弃与全变体槽清理（2026-12-06 追加）
+
+- 用户确认：c18q 旧版 C18Q 散文件对应版本从未发布，直接丢弃、当作无备份。导入扩展到所有 c18q 目标（不只 native_import）：目标 i4 文件先移入 `.i4save-target-<tx_id>/`；有 i4save 走 MAIN_ABSENT apply（成功丢弃备份）；无 i4save 只写 orig dat/sidecar/monster，成功后**丢弃**备份（目标槽只留干净老存档，不生成 xattr/blob/prefix）；失败由 RAII guard 析构整体移回（restore 幂等、单点执行，避免双恢复）。导出补 `diag export c18q loose ignored`（限频一次）。
+- 扩展到全变体的完整替换语义：导入后槽内只留 bundle 实际包含的内容——warehouse 改为非 additive（bundle 未列出的目标 wh4 删除，无仓库段则全部删除，rb 副本可回滚，错误 `warehouse cleanup failed`）；bundle 缺 C18 image 且目标为已知布局时删除 per-slot C18（共享 `C18Lbag.dat` 不删，错误 `C18 stale file cleanup failed`）；module absent→delete 语义已有。
+- 删槽（面板/HTTP 与游戏删档 hook）清理全部已知 per-slot 文件：dat、sidecar、wh4、i4 散文件（不含主 dat）、per-slot C18；共享 `C18Lbag.dat` 不删；只有 i4 散文件也算槽存在；`save slot deleted` 日志的 `c18q=<count>` 修复为实际数量（原实现缺参）。
+
 ### 12.3 待真机验证
 
 - 目标 dat 缺失时 `i4snp_capture_at` 是否确实走 `MAIN_ABSENT (1)` 分支且 `i4xt_apply` 接受空槽导入（静态证据支持，未上设备）。

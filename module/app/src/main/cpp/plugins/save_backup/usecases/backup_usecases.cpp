@@ -908,6 +908,12 @@ static bool build_export_bundle(int slot, BuiltExport& out, std::string& err) {
     std::vector<uint8_t> i4save_package;
     bool i4save_snapshot_ok = false;
     if (bridge_is_c18q()) {
+        // c18q 旧版 loose 伴生（.i4sum/i4_gems/prefix 等）不进入 bundle（对应版本从未
+        // 发布，v5 段恒为 canonical 空结构）；目标残留由导入/删槽清理。限频一次。
+        static std::atomic<bool> c18q_loose_ignored_logged{false};
+        if (!c18q_loose_ignored_logged.exchange(true)) {
+            SB_LOG("diag export c18q loose ignored slot=%d reason=not_managed", slot);
+        }
         i4save_package = export_i4save_package(slot, i4save_snapshot_ok);
     }
     out.i4save_blob = save_backup::encode_i4save_segment(i4save_package);
