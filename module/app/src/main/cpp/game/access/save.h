@@ -46,6 +46,13 @@ int save_is_ok();
 // core.save 钻石探针一并移除）。g_base 未就绪返回 false；读取值经 out 返回。
 bool save_netstore_gem(int32_t* out);
 
+// 临时钻石诊断（dl_iterate_phdr 按 dlpi 名定位 libi4ext 加载基址，v1.45 偏移直调
+// 只读 getter；确认后随 core.save 钻石探针一并移除）。未定位到库返回 false，不崩溃。
+// out_phase/out_ready/out_quarantined 为 i4dr_phase/i4dr_ready/i4dr_quarantined 原值。
+bool save_i4_diamond_state(int32_t* out_phase, int32_t* out_ready, int32_t* out_quarantined);
+// 返回 true = 已定位并调用；out_rc 为 i4dr_balance 原始返回值，快照经 out_snapshot。
+bool save_i4_diamond_balance(int32_t* out_snapshot, int* out_rc);
+
 // 同帧读档确认门的对象有效性事实（game 层）：主控角色与背包必要对象就绪。
 // SAVE_Load 返回 1 不保证角色对象有效（反汇编注记），SetState(0) 确认门前置校验；
 // g_base 未就绪/主控缺失按未就绪处理（fail-closed）。
