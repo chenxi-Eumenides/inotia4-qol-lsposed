@@ -772,20 +772,16 @@ struct BuiltExport {
     int warehouse_count = 0;
 };
 
-// c18q 源走 i4save 原生包：安全时机 = 主菜单 state==4、无活动槽 current_slot==-1、
-// 不在原生存档选择页（main_menu_save_slot）。任一检查不可用/不满足都视为不安全
-//（fail-closed：跳过 native package，不影响原版文件导出）。
+// c18q 源走 i4save 原生包：安全时机 = 主菜单 state==4、不在原生存档选择页
+//（main_menu_save_slot）。任一检查不可用/不满足都视为不安全（fail-closed：跳过
+// native package，不影响原版文件导出）。
+// 注意：主菜单下 current_slot 可能保留上次槽号（真机 slot0 实测），不能作为安全
+// 时机判据；与 import_allowed_now 的 world state 口径一致。
 bool native_timing_safe() {
     const auto ctx = save_backup::state::snapshot();
     if (ctx.world_facts == nullptr || ctx.world_facts->state == nullptr) return false;
     int32_t state = -1;
     if (!qol::contracts::succeeded(ctx.world_facts->state(&state)) || state != 4) return false;
-    if (ctx.save_facts == nullptr || ctx.save_facts->current_slot == nullptr) return false;
-    int32_t current_slot = -1;
-    if (!qol::contracts::succeeded(ctx.save_facts->current_slot(&current_slot)) ||
-        current_slot != -1) {
-        return false;
-    }
     if (ctx.sdk == nullptr || ctx.sdk->ui == nullptr || ctx.sdk->ui->screen_name == nullptr) {
         return false;
     }

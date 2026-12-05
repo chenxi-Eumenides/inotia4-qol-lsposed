@@ -1845,10 +1845,11 @@ int main() {
     }
     {
         // c18q 源导出：注入 mock port → bundle 携带 i4save 包；loose C18Q 全空；dat 仍在。
+        // current_slot=0 模拟真机主菜单保留上次槽号：不作为安全时机判据。
         save_backup::port::i4save::set_ops_for_test(&i4_mock_ops());
         g_test_series = "c18q";
         g_world_state = 4;
-        g_current_slot = -1;
+        g_current_slot = 0;
         g_test_screen_name = "main_menu";
         g_i4_export_calls = 0;
         g_plain_variant = 7;

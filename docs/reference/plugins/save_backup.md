@@ -221,7 +221,7 @@ Kotlin postAndAwait
 ### 6.2.2 c18q i4save 原生包
 
 - c18q 变体只走 i4save 原生路径：导出调 `libi4ext` 的 `i4transfer_export`（`export_slot{N+1}.i4save`）生成 opaque 原始包放入 v6 段；`.i4sum`/`i4_gems_N.dat`/`prefixN.*` 散文件不再导出/导入（已退出本模块管理）。其他变体忽略 i4save 段，散文件逻辑不变。
-- 导出时机（全部满足才生成 native package；否则 WARN 跳过、原版文件照常导出）：源变体 c18q、`libi4ext` 已加载且 ABI 可解析、主菜单 state==4、`current_slot==-1`、不在 `main_menu_save_slot` 页。
+- 导出时机（全部满足才生成 native package；否则 WARN 跳过、原版文件照常导出）：源变体 c18q、`libi4ext` 已加载且 ABI 可解析、主菜单 state==4、不在 `main_menu_save_slot` 页。主菜单下 `current_slot` 可能保留上次槽号，不作为安全时机判据（与导入门禁的 world state 口径一致）。
 - i4save 与 orig 同快照：导出前后各取一次 `save{N}.dat` 密文文件 hash，不一致则 i4save 作废（WARN `dat_changed`）；meta 记 `i4save_source_slot` 与 `i4save_orig_sha256`（orig_plain 摘要）作为同快照凭证。
 - 导入（仅 c18q 目标 + v6 i4save 段非空）：先由模块事务覆盖原版文件（dat/sidecar/monster/C18），再把 `import_slot{N+1}.i4save` 写入 `external_dir/qol/.i4save-tmp` 并调 `i4transfer_import`（key=`HubSave_GetKey()`，len=strnlen(key,64)；空/0/≥64 前置拒绝 `i4save key unavailable`）；最终主档以 i4save 为准。凭证校验（sha256(orig_plain)==`i4save_orig_sha256` 且 `i4save_source_slot`==bundle 头槽位）不匹配时跳过 i4save 并 WARN，只用 orig。native 失败时保留本次已写的原版文件作为回退，返回 `i4save import failed`；成功后清 `libi4ext` restart flag（`+0x279180`），清失败返回 `i4save flag clear failed`。
 - 旧备份（v1–v5，无 i4save 段）导入 c18q：只写原版文件，不写任何 C18Q 散文件（auto_create，游戏保存时自建）。
