@@ -203,6 +203,7 @@ bool core_save_log_debug_enabled() {
 // 全部原版与自动保存经 hook:SAVE_Save 进入唯一联合协调器；读档/新档入口先进入转换
 // 状态机（prepare_detach → RenderPre 确认序 → ready）。loading 旁路按 P3b-2 准入矩阵
 // 经 Adapter 探针判定，仅在读档转换窗口内放行。
+// 临时诊断（diag build）：hook:SAVE_Save 暂不注册，普通保存不经 QoL 协调（直走原版）。
 
 const contracts::QolSaveTransactionPort* g_save_tx = nullptr;
 const contracts::QolGameHost* g_game = nullptr;
@@ -662,7 +663,9 @@ int32_t logic_clock_frame(int64_t frame, void*) {
 
 // hook:SAVE_Save handler。游戏可见 int = 原版真实返回（invoked=1）；
 // 协调器未执行原版（prepare 失败/旁路拒绝）返回 0（invoked=0，fail-closed）。
-int save_save_wrapper() {
+// 临时诊断（diag build）：本 wrapper 暂不从 kResources 注册，仅保留编译；
+// 正式修复恢复 hook:SAVE_Save 声明后重新生效。
+[[maybe_unused]] int save_save_wrapper() {
     if (!main_thread_now()) {
         CS_LOG_INFO(kCoreSaveLogDomain, "diag save_return_zero reason=not_main_thread");
         return 0;
@@ -1442,19 +1445,9 @@ void plugin_deactivate(contracts::PluginContext& ctx);
 int32_t save_on_resource_ready_trampoline(const char* resource_id, void* backup);
 
 const contracts::ResourceClaim kResources[] = {
-    {"hook:SAVE_Save",
-     "F_SAVE_VMA",
-     contracts::ResourceMechanism::kEntryHook,
-     contracts::ResourcePolicy::kPrivate,
-     contracts::ResourceRequirement::kRequired,
-     contracts::ResourceFailure::kFailClosed,
-     true,
-     "core.save",
-     "SAVE_Save 是全部原版/自动保存的唯一写盘入口；接管后联合保存经协调器执行，"
-     "读档期调用走 loading 旁路矩阵",
-     nullptr,
-     0,
-     reinterpret_cast<void*>(&save_save_wrapper)},
+    // 临时诊断（diag build）：hook:SAVE_Save 暂不注册——验证 C18Q 钻石 pair capture
+    // 是否被 QoL 的 SAVE_Save hook 截断。普通保存不再由 QoL 协调，属预期诊断态；
+    // 正式修复后恢复本项与 kResourceCount。
     {"hook:GAME_StartResumeGame",
      "F_GAME_START_RESUME_GAME_VMA",
      contracts::ResourceMechanism::kEntryHook,
