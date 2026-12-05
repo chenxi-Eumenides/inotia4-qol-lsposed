@@ -250,6 +250,7 @@ struct AdapterState {
     int call_count = 0;
     int32_t original_result = 1;
     bool fail_call = false;
+    bool variant_reject = false;
     bool evidence_fail = 0;
     QolSaveFileEvidence evidence{7, {1, 2, 3, 4}};
 } g_adapter;
@@ -264,6 +265,9 @@ QolResult adapter_call(void*, const QolSlotOperationLease*, int32_t, QolSaveOrig
     out->invoked = 1;
     out->result_valid = 1;
     out->original_result = g_adapter.original_result;
+    // 模拟 c18q 原版 save 已执行但钻石快照被变体 quarantine：Adapter 以 invoked=1
+    // 返回错误，上层必须按保存失败收敛且不提交 sidecar。
+    if (g_adapter.variant_reject) return error(kQolErrBlocked, "diamond snapshot quarantined", 29);
     return ok();
 }
 QolResult adapter_read_evidence(void*, const QolSlotOperationLease*, int32_t,
@@ -456,6 +460,20 @@ int main() {
     CHECK(consumer_state.outcomes.back() ==
           static_cast<uint32_t>(QolSlotDataOutcome::kOriginalSaveFailed));
     g_adapter.original_result = 1;
+
+    // ---- 原版已执行但变体拒绝存档（c18q 钻石 quarantine）：失败且不提交 sidecar ----
+    g_adapter.variant_reject = true;
+    CHECK(save_coordinator_settle(0, 0, 3, &body) == SaveSettle::kFailed);
+    CHECK(body.find("save rejected by variant") != std::string::npos);
+    CHECK(journal_on_disk_missing());
+    CHECK(consumer_state.outcomes.back() ==
+          static_cast<uint32_t>(QolSlotDataOutcome::kOriginalSaveFailed));
+    QolSaveOriginalResult variant_rejected{};
+    CHECK(save_coordinator_save_entry(0, 0, 3, &variant_rejected, &body) ==
+          SaveSettle::kFailed);
+    CHECK(variant_rejected.invoked == 1);       // 原版执行过。
+    CHECK(variant_rejected.result_valid == 0);  // wrapper 对游戏返回 0，不透传成功。
+    g_adapter.variant_reject = false;
 
     // ---- 原版 0 但 journal 清理失败（条件清理不成立）：保留证据转 degraded ----
     g_adapter.original_result = 0;

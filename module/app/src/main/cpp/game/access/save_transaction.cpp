@@ -8,6 +8,7 @@
 #include <string>
 
 #include "contracts/save_route.h"
+#include "game/access/save.h"
 #include "game/access/save_file_evidence.h"
 #include "game/access/qol_log_seam.h"
 
@@ -288,6 +289,18 @@ QolResult save_transaction_call_original_save(const contracts::QolSlotOperationL
     out->invoked = 1;
     out->result_valid = 1;
     out->original_result = original;
+    // c18q：原版 save 返回成功不代表钻石快照已落盘。i4 框架在 save 链里自行校验
+    // diamond pair；校验失败会把会话置为 quarantine（phase=4），变体下一次读档会
+    // 拒绝该存档（gem: load ... pair=0 → 钻石未就绪）。此时必须让上层把本次保存
+    // 作为失败收敛，不能提交模块 sidecar 并对外报告成功。
+    // 只拦 quarantine：phase=1/3 是读档/保存事务的中间态，不能在事务中途误判。
+    int32_t phase = -1;
+    int32_t ready = -1;
+    int32_t quarantined = -1;
+    if (original != 0 && save_i4_diamond_state(&phase, &ready, &quarantined) &&
+        quarantined != 0) {
+        return fail(kQolErrBlocked, "diamond snapshot quarantined");
+    }
     return contracts::ok();
 }
 

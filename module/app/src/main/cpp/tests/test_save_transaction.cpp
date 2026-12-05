@@ -7,6 +7,12 @@
 #include <vector>
 #include <unistd.h>
 
+// Host 测试不链接 Android 的 libi4ext 探针；save_transaction.cpp 的保存后校验在
+// 这里解析为「库不存在」，等价于非 c18q 变体路径（不触发 quarantine 拦截）。
+namespace qol::game {
+bool save_i4_diamond_state(int32_t*, int32_t*, int32_t*) { return false; }
+}  // namespace qol::game
+
 namespace contracts = qol::contracts;
 using namespace qol::contracts;
 

@@ -298,6 +298,31 @@ ExecuteResult save_execute_impl(int32_t slot, uint64_t frame, bool frame_retry) 
     const auto invoked = g.adapter->call_original_save(g.adapter->adapter_ctx, &tx.lease, slot,
                                                        &original);
     tx.original = original;  // SAVE_Save 入口透传原版真实 int（invoked=0 时调用方返回 0）。
+    if (!succeeded(invoked) && original.invoked != 0) {
+        // 原版已执行，但 Adapter 在返回后判定该存档不可接受（c18q：钻石快照
+        // quarantine）。原版文件已经写出，模块事务必须按失败收敛：清理/保留 journal、
+        // 取消 sidecar 提交，不能把变体已判废的存档对外报告为保存成功。
+        // 同时清掉 result_valid，让 SAVE_Save wrapper 对游戏返回 0（保存失败），
+        // 促使游戏/玩家重试，而不是把 1（成功）透传出去后继续停留在坏档上。
+        tx.original.result_valid = 0;
+        tx.original.original_result = 0;
+        if (!cleanup_prepared_journal_if_ours(tx, slot)) {
+            (void)mark_degraded(tx);
+            finish_capture(tx, value(QolSlotDataOutcome::kDegraded));
+            CS_LOG_ERROR(kCoreSaveLogDomain,
+                        "degrade op=save slot=%d tx=%llu reason=variant_rejected_journal_preserved code=%d",
+                        slot, static_cast<unsigned long long>(transaction), invoked.code);
+            return {SaveSettle::kFailed, "save rejected by variant; journal preserved"};
+        }
+        finish_capture(tx, value(QolSlotDataOutcome::kOriginalSaveFailed));
+        release_credentials(tx);
+        tx.tx_id = 0;
+        CS_LOG_WARN(kCoreSaveLogDomain,
+                    "save abort slot=%d tx=%llu step=variant_verify invoked=%d original=%d code=%d journal=cleaned",
+                    slot, static_cast<unsigned long long>(transaction), original.invoked,
+                    original.original_result, invoked.code);
+        return {SaveSettle::kFailed, "save rejected by variant"};
+    }
     if (!succeeded(invoked) || original.invoked == 0) {
         // Adapter 未执行原版：按原版前失败处理（条件清理 + cancelled）。
         if (!cleanup_prepared_journal_if_ours(tx, slot)) {
