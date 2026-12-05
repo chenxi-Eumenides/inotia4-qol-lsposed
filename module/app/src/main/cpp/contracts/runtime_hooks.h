@@ -73,16 +73,18 @@ typedef struct QolRuntimeHooksApi {
     bool (*save_has_unready_load_transition)(int32_t* out_target);
 
     // ---- 同帧读档确认（save-serial-confirm，P3c 尾部追加）----
-    // 读档确认不再走 RenderPre observe：SAVE_Load 正常返回 1 时 core.save 记录「成功候选」，
-    // GAMESTATE_ProcessMapChange 的 SetState(0) 返回后经 save_try_confirm_on_play_entry
-    // 同帧确认；外层 ProcessMapChange wrapper 返回时仍未确认则同帧 cancel。
+    // 读档确认不再走 RenderPre observe：SAVE_Load 内 bl MAP_Load 调用点（call patch）
+    // 在原版地图加载返回后由 core.save 记录「成功候选」，GAMESTATE_ProcessMapChange 的
+    // SetState(0) 返回后经 save_try_confirm_on_play_entry 同帧确认；外层
+    // ProcessMapChange wrapper 返回时仍未确认则同帧 cancel。
 
     // 只读查询 core 未决转换（core pending 的唯一真相，不依赖会被清空的 game 层镜像）。
     // 存在返回 true；out_kind 为 QolSaveTransitionKind 值域（0=kResume 1=kBeginNew）。
     bool (*save_pending_info)(uint64_t* out_token, int32_t* out_slot, uint32_t* out_kind);
 
-    // SetState(0) 返回后的同帧确认门：pending kResume + token/slot 匹配 + SAVE_Load 成功候选
-    // 三重门控后才执行 save_transition_confirm。返回 kQolPlayConfirm*；kFailed 时外层
+    // SetState(0) 返回后的同帧确认门：pending kResume + token/slot 匹配 + 读档成功候选
+    //（MAP_Load 调用点建立）三重门控后才执行 save_transition_confirm。返回
+    // kQolPlayConfirm*；kFailed 时外层
     // ProcessMapChange wrapper 会在本次返回时同帧 cancel（session 保持非 ready、保存被拒）。
     uint32_t (*save_try_confirm_on_play_entry)();
 

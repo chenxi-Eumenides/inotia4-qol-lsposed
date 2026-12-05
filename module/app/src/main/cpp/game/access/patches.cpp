@@ -73,6 +73,10 @@ constexpr SiteEntry kSites[] = {
     {"P_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE", F_GAMESTATE_PROCESS_MAP_CHANGE_VMA,
      F_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE_CALL_OFF,
      F_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE_CALL_WORD, 0, PatchKind::kBlRedirect},
+    // c18q 读档：SAVE_Load 在 SAVE_LoadCharacterAll 之后 bl MAP_Load。QoL 在该调用点
+    // 观测候选（不碰 i4 的 LoadFile/CharacterAll hook），原字七变体一致。
+    {"P_SAVE_LOAD_MAP_LOAD", F_SAVE_LOAD_VMA, F_SAVE_LOAD_MAP_LOAD_CALL_OFF,
+     F_SAVE_LOAD_MAP_LOAD_CALL_WORD, 0, PatchKind::kBlRedirect},
     // 自动出售入口按钮绘制宿主（owner=autosell）：+0x1cc 原 bl UIDesc_Draw 改指模块 wrapper。
     {"P_SCENE_DRAW_EQUIP_DESC", F_SCENE_DRAW_EQUIP_VMA, F_SCENE_DRAW_EQUIP_DESC_CALL_OFF,
       F_SCENE_DRAW_EQUIP_DESC_CALL_WORD, 0, PatchKind::kBlRedirect},

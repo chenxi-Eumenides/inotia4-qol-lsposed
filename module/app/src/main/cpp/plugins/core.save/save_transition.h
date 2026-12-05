@@ -7,9 +7,11 @@
 namespace qol::features::core_save {
 
 // ---- 选角/进档转换状态机（读档/新档发起经宿主 save_route 转接 native_call）----
-// 读档（kResume）确认走同帧串行门：SAVE_Load 返回 1 记录成功候选，ProcessMapChange 的
-// SetState(0) 调用点前同步 confirm，外层 wrapper 返回仍未确认则同帧 cancel；RenderPre
-// 观测只保留 catch-up 补加载、新档 selection 确认与漏钩诊断，超时仅作长 deadline 看门狗。
+// 读档（kResume）确认走同帧串行门：SAVE_Load 内 bl MAP_Load 调用点（call patch）
+// 在原版地图加载返回后建立成功候选，
+// ProcessMapChange 的 SetState(0) 调用点前同步 confirm，外层 wrapper 返回仍未确认则
+// 同帧 cancel；RenderPre 观测只保留 catch-up 补加载、新档 selection 确认与漏钩诊断，
+// 超时仅作长 deadline 看门狗。
 enum class TransitionKind : uint32_t { kResume = 0, kBeginNew = 1 };
 enum class TransitionPhase : uint32_t {
     kDetached = 0,       // 旧 session 准入已撤销，等待选角。
@@ -67,22 +69,23 @@ bool save_transition_pending_observation(uint64_t* out_token, int32_t* out_targe
 // phase 已进入确认中/终态时返回 false。out_kind 为 TransitionKind 值域。
 bool save_transition_pending_info(uint64_t* out_token, int32_t* out_slot, uint32_t* out_kind);
 // ---- 同帧读档确认（save-serial-confirm；调用方限游戏主线程 hook wrapper）----
-// 加载尝试标记（SAVE_LoadFile hook，phase 1）：pending kResume 且 token/slot 匹配时
-// 记录 attempt 并清 file_loaded/load_failed；无 pending/异槽/新档不记录。
-// SAVE_LoadFile 失败是普通返回（w0==0），不依赖 SAVE_Load 的失败尾跳。
+// 加载尝试标记（兼容/测试分支；生产不 hook SAVE_Load/SAVE_LoadFile）：pending kResume
+// 且 token/slot 匹配时记录 attempt 并清 file_loaded/load_failed；无 pending/异槽/新档
+// 不记录。SAVE_LoadFile 失败是普通返回（w0==0），不依赖 SAVE_Load 的失败尾跳。
 bool save_transition_note_load_file_begin(uint64_t token, int32_t slot, uint64_t frame);
 // SAVE_LoadFile 正常返回（w0==1 / w0==0）：仅当 attempt 已记录时更新标记。
 void save_transition_note_load_file_result(bool loaded);
 // SAVE_Load 正常返回非 1（文件成功但挂接/地图阶段失败等已知失败）：标记 load_failed，
 // 紧随的 ProcessMapChange settle 同帧收敛；attempt 未记录（加载早期失败）时不标记。
 void save_transition_note_load_attempt_failed();
-// 成功候选（SAVE_LoadCharacterAll hook，phase 2）：attempt 已记录且文件加载成功
-//（file_loaded）且与 pending kResume token/slot 匹配时建立候选——SAVE_LoadCharacterAll
-// 只在 SAVE_LoadFile 成功后被 SAVE_Load 直接调用，不依赖 SAVE_Load 入口 hook 命中。
+// 成功候选（SAVE_Load+0x74 MAP_Load 调用点 call patch）：读档链三函数均不 entry-hook
+//（c18q i4 在 SAVE_LoadFile/SAVE_LoadCharacterAll 上有 diamond pair capture hook，
+// no-op entry hook 覆盖也会破坏 capture）。无 file attempt 时直接用 pending kResume 的
+// id/target_slot 建候选（生产常态）；有 file attempt 时保持两相校验（file_loaded +
+// token/slot 匹配）。
 bool save_transition_note_load_characters_begin(uint64_t frame);
 // SAVE_Load 正常返回 1：pending kResume 且 token/slot 匹配时记录成功候选（覆盖旧候选）。
-// 生产路径已由 note_load_characters_begin 承接（SAVE_Load 可能为间接调用，未命中不得
-// 阻断候选建立）；本入口保留为候选原语与测试缝。
+// 生产路径已由 note_load_characters_begin 承接；本入口保留为候选原语与测试缝。
 bool save_transition_note_load_success(uint64_t token, int32_t slot, uint64_t frame);
 // 成功候选只读查询（漏钩诊断用）：存在且未消费时返回 true。
 bool save_transition_load_candidate(uint64_t* out_token, int32_t* out_slot, uint64_t* out_frame);

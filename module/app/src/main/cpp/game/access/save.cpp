@@ -168,6 +168,11 @@ int save_load_data(int32_t slot, void** out_buf, int* out_len) {
     return fn_save_load_data(slot, out_buf, out_len);
 }
 
+void* save_map_load(int32_t map_id, int32_t flag) {
+    if (g_base == 0) return nullptr;
+    return reinterpret_cast<void* (*)(int32_t, int32_t)>(g_base + F_MAP_LOAD_VMA)(map_id, flag);
+}
+
 void save_mem_free(void* buf) {
     if (fn_mem_free != nullptr && buf != nullptr) fn_mem_free(buf);
 }

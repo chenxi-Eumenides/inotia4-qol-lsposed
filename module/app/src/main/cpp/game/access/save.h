@@ -64,6 +64,8 @@ bool save_play_objects_ready();
 bool save_load_deps_ready();
 // SAVE_LoadData(slot, &buf, &len) 原值（1=成功）；成功得到的 buf 须经 save_mem_free 归还。
 int save_load_data(int32_t slot, void** out_buf, int* out_len);
+// MAP_Load(map_id, flag)：SAVE_Load 在角色挂接后的地图加载；返回调用方此处未使用。
+void* save_map_load(int32_t map_id, int32_t flag);
 void save_mem_free(void* buf);
 // 当前设备密钥（HUB_Save_GetKey）；未解析/不可得返回 nullptr。
 const char* save_hub_get_key();

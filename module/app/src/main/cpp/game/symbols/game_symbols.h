@@ -603,15 +603,21 @@ constexpr uintptr_t F_SAVE_LOAD_SAVE_SLOT_VMA = 0x1298dc;      // int (int32_t, 
 constexpr uintptr_t F_SAVE_LOAD_CHARACTER_ALL_VMA = 0x129c98;  // void () 读档挂接全部角色（SAVE_LoadFile 成功后调用；内部唯一 bl SAVE_Save@0x129f24 是读档期原版 backup 调用点，地址不落代码，绑定期扫描建立）
 constexpr uintptr_t F_SAVE_LOAD_CHARACTER_EX_VMA = 0x129c40;  // void* (int32_t saveSlot, int32_t mercSlot) SAVE_LoadCharacterEx：返回 CHAR* 或 NULL；先按 mercSlot 查活 CHAR，未命中才读存档
 constexpr size_t F_SAVE_LOAD_CHARACTER_ALL_SPAN = 0x32c;       // SAVE_LoadCharacterAll 函数字节长度（静态反汇编）；loading 旁路 BL 扫描窗口，窗口内命中不唯一即拒绝建立
-// ---- 同帧读档确认链（save-serial-confirm）：SAVE_Load 成功候选 → ProcessMapChange
-// SetState(0) 前同步确认 ----
+// ---- 同帧读档确认链（save-serial-confirm）：MAP_Load 调用点成功候选 →
+// ProcessMapChange SetState(0) 前同步确认 ----
 // SAVE_Load@0x12aba0：int (void)；入口 bl SAVE_LoadFile@0x129348，成功分支
 // SAVE_LoadCharacterAll@0x129c98 → MAP_Load → ... → 0x12acdc `mov w0,#1` 清理返回；
 // 失败路径尾跳 0x751a00（隐藏段，不保证回到调用方后置代码）。返回 1 只表示流程成功
 // 收尾，不保证角色对象有效。c18/monster 在 ProcessMapChange+0x1ac 直接 bl SAVE_Load；
-// c18q 该槽为 `b 0x7b5800`（隐藏段跳板），故 SAVE_Load 按符号入口 hook 覆盖间接调用。
+// c18q 该槽为 `b 0x7b5800`（隐藏段跳板）。读档链三函数均不 entry-hook：c18q i4 在
+// SAVE_LoadFile/SAVE_LoadCharacterAll 上有 diamond pair capture hook，no-op entry hook
+//（只调 backup）也会破坏 capture（SAV-05）；候选改在 SAVE_Load+0x74 的 MAP_Load
+// 调用点观测（见下方常量）。
 constexpr uintptr_t F_SAVE_LOAD_VMA = 0x12aba0;            // int (void) SAVE_Load：读档总入口（SAVE_LoadFile → 角色挂接 → MAP_Load），1=成功；入口 bl SAVE_LoadFile@0x12abc4、成功分支 bl SAVE_LoadCharacterAll@0x12ac08（七变体同构）
-constexpr uintptr_t F_SAVE_LOAD_FILE_VMA = 0x129348;       // int (void) SAVE_LoadFile：读档文件解密装载，0/1；无入参（槽号由自身从当前槽全局读取，反汇编核实）——加载尝试两相标记 hook 点
+constexpr uintptr_t F_MAP_LOAD_VMA = 0x1149d4;             // MAP_Load(map_id, flag)：SAVE_Load 在角色挂接后调用；返回调用方此处未使用
+constexpr size_t F_SAVE_LOAD_MAP_LOAD_CALL_OFF = 0x74;     // SAVE_Load+0x74（0x12ac14）bl MAP_Load；七变体同址同字（0x97ffa770）
+constexpr uint32_t F_SAVE_LOAD_MAP_LOAD_CALL_WORD = 0x97ffa770;
+constexpr uintptr_t F_SAVE_LOAD_FILE_VMA = 0x129348;       // int (void) SAVE_LoadFile：读档文件解密装载，0/1；无入参（槽号由自身从当前槽全局读取，反汇编核实）
 constexpr uintptr_t F_GAMESTATE_PROCESS_MAP_CHANGE_VMA = 0x9c7ec;  // void () GAMESTATE_ProcessMapChange：切图态状态机（GAMESTATE_Process 经函数指针间接调用，无直接 BL 调用点）
 constexpr uintptr_t F_GAMESTATE_ENTER_PLAY_VMA = 0x9ca70;  // void () GAMESTATE_EnterPlay：切图完成进入 play（ProcessMapChange 内 SetState(0) 跳转表落点）
 // ProcessMapChange 内 `mov w0,#0; bl GAMESTATE_SetState`（进 play）调用点：+0x194 置参，

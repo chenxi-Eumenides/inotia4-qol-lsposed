@@ -249,12 +249,23 @@ SET-01/SET-02 为历史问题，已结项并移入文末已修复附录。当前
 | ID | 级 | 问题 | 证据 | 状态 |
 |---|---|---|---|---|
 | SAV-04 | P1 | 读档/新档失败一次即可锁死整个存档域：确认序（`ensure_in_operation` / journal 判定 / `slot_data_confirm_transition`）失败时只回退 phase 重试，pending 转换永不收敛并长期持有该槽 slot operation lease；此后所有 `save_transition_begin` 在 `already_pending` / `operation_busy` 处静默失败 —— 读档按钮不执行原版转换、新档同样被拒、删档报 `slot operation unavailable`。`save_transition.cpp` 原本全链路零日志，失败原因不可观测 | 真机日志 `apk/logs/qol-点击存档进入失败.log`（vivo V2218A / Android 16 / 模块 1.0.2）：23:52:28 首次进档 begin 成功且原版读档确实进入世界（23:52:29 世界 hook active），但 `slot data load` 与 `save enter fired` 全程缺失、session 始终 `not_admitted`；23:52:57 起 7 次 `save enter blocked by transition gate slot=0`、17 次 `new game begin rejected`、23:54:04 `slot operation unavailable slot=0`。对照：模拟器同代码基线（模块 1.0.1，core.save 源码与 HEAD 一致）读档正常，说明非版本回归 | 代码已实现（诊断 + 收敛）：begin/confirm/cancel/journal/provider/含 lease 占用来源的全失败分支 WARN（300 帧节流）；确认窗口只开一次、仅在确认成功后拆计时器、到期 cancel 收敛 pending 并封锁该槽补加载抖动；catch-up begin 同样武装计时器；期限由 LogicPre+RenderPre 双驱动。Host 11/11 受影响 target 通过（含新增 F7「confirm 永久失败→超时 cancel→后续 begin 可成功」），`scripts/build-debug.sh` 通过（`54849c2ffd07`）。**确认序失败的确切触发未定**（真机容器与存档不可得）：最可能是目标槽模块容器残留 prepared-stage `module.save.journal`（§7 冻结限制，按契约不得自动抹证据）或 `ensure_in_operation` 持续 IO 失败；待下次真机日志按新增 WARN 定案。真机复现取证 = NOT_ACCEPTED |
+| SAV-05 | P1 | core.save 读档链 entry hook 覆盖 c18q v1.45 i4 框架在 `SAVE_LoadFile`/`SAVE_LoadCharacterAll` 上的 diamond pair capture hook，配对失衡（pair=0）→ i4dr quarantine（phase=4）→ 钻石余额 -2 /「数据保存异常」/存档 UI「未就绪」；no-op wrapper（只调 backup）同样 pair=0——i4 capture 依赖入口静态字节，12 字节入口 patch 本身即破坏 capture | 真机 A/B（c18q v1.45）：①移除 `SAVE_Load`+`SAVE_LoadFile` 两 hook 后仍 `pair=0`（`hook:SAVE_LoadCharacterAll` 仍在覆盖）；②再移除 CharacterAll hook 后 `gem: ... pair=1 ready=1`、`diag diamond ... phase=2 snapshot=200 netstore_gem=200`；③只恢复 `SAVE_LoadFile` 单变量即回到 `pair=0 phase=4`。最终修复：读档链三函数均不 entry-hook，候选改在 `SAVE_Load+0x74`（0x12ac14，原字 0x97ffa770 bl MAP_Load，七变体同址同字）调用点 call patch 观测；c18q 真机 slot0 读档 `pair=1 phase=2 snapshot=200 netstore_gem=200`、保存后重进同样、slot1 `phase=2 snapshot=200`。Host 4 target 全绿、`build-debug.sh` 通过。其他变体真机未验收 |
 
 ### 2026-12-04 SAV-04 同帧串行修复
 
 根因：将 `SAVE_IsOK` 误作 world-ready 信号，并以 RenderPre observe/超时跨帧推进确认。实现改为 `SAVE_LoadFile` 与 `SAVE_LoadCharacterAll` 两段式候选，在 `ProcessMapChange` 的 `SetState(0)` 返回后同帧确认；失败或离开确认门未确认时同帧 cancel，并收窄 loading bypass scope。2026-12-04 合并后验证：`scripts/build-debug.sh` 通过；Host `save_facts_plugin_tests`、`save_transition_tests`、`save_transaction_tests`、`runtime_hooks_contract_tests` 全绿；`check_symbols` 522/522、`check_resources`、`check_arch` 通过。真机仍为 **NOT_ACCEPTED**。待真机确认：c18q 隐藏段间接调用链；失败尾跳不返回、无法 settle 的极端路径。
 
 2026-12-04 追加：c18q v1.45 正常读档报「数据保存异常」，分析指向 confirm 先于原版 `SetState(0)` 的顺序（原流程为进入 world 后确认）。已改为原版 `GAMESTATE_SetState(0)`（含 EnterPlay 的 `SV_TSkillPointSet`/`SV_TStatPointSet`）完整返回后同帧 confirm，避开变体 EnterPlay 与 `SAVE_Save` 保存前 `SV_GoldGet`/`SV_TStatPointGet`/`SV_TSkillPointGet` 校验的时序冲突；`SAVE_LoadCharacterAll` bypass scope 未改。Host save 相关测试通过，真机待验证。
+
+### 2026-12-05 SAV-05 读档链 entry hook 与 i4 diamond pair capture 冲突
+
+根因（真机 A/B 已确证）：c18q v1.45 的 i4 框架在 `SAVE_LoadFile` 与 `SAVE_LoadCharacterAll` 上有自己的 diamond pair capture hook（配对进入/返回标记），QoL 的 entry hook 覆盖任一函数都会使 i4 配对失衡（pair=0）→ i4dr quarantine（phase=4）→ 钻石余额 -2、存档 UI「未就绪」。no-op wrapper（只调 backup、不改行为）同样 pair=0——i4 capture 依赖函数入口静态字节，QoL 的 12 字节入口 patch 本身即破坏 capture。A/B 证据：移除 `SAVE_Load`+`SAVE_LoadFile` 两 hook 后仍 pair=0（CharacterAll hook 仍在覆盖）；再移除 `SAVE_LoadCharacterAll` hook 后 `gem: ... pair=1 ready=1`、`diag diamond ... phase=2 snapshot=200 netstore_gem=200`；只恢复 `SAVE_LoadFile` 单变量即回到 `pair=0 phase=4`（二分提交已回退，结论保留于此）。
+
+第一次修复尝试（本分支曾以独立提交存在，后并为本提交）：移除两 hook、候选改由 `hook:SAVE_LoadCharacterAll` 建立。真机仍失败：`i4ext: gem: load slot=0 main=0 chars=11 pair=0 ready=0`、`diag diamond ... phase=4 quarantined=1`——CharacterAll entry hook 同样覆盖 i4 capture，该失败记录保留作为 no-op-hook 也不可行的证据。
+
+最终修复：读档链 `SAVE_Load`/`SAVE_LoadFile`/`SAVE_LoadCharacterAll` 一律不 entry-hook；读档候选改在 `SAVE_Load+0x74`（`0x12ac14`，原指令 `0x97ffa770 bl MAP_Load@0x1149d4`）调用点 call patch：原版 `MAP_Load` 完整返回后（角色挂接已完成、时点先于 `+0x198` 确认门）按 pending kResume 的 id/target_slot 建立 candidate；无 pending 的普通切图透传不建候选。`SAVE_Save` entry hook 不破坏 pair capture，保留。站点原字七变体（c18q v1.45/C18L/狂暴/幻想/monster/原版/盗版大修）逐一核对同址同字，Required+FailClosed；若未来变体在该调用点分叉，安装失败按 fail-closed 降级（session 非 ready、保存被拒），回退方案为按变体 gate。file attempt 两相标记 API 保留给测试覆盖兼容分支。`SAVE_Save` bypass、ProcessMapChange/SetState(0) 确认顺序、600 帧看门狗、钻石诊断探针均未改。
+
+真机验收（c18q v1.45）：slot0 读档 `pair=1 phase=2 snapshot=200 netstore_gem=200`；保存后重进同样通过；slot1 `phase=2 snapshot=200`（pair=0/ready=1 迁移路径）。Host `save_facts_plugin_tests`（993）、`save_transition_tests`（222）、`save_transaction_tests`（87）、`runtime_hooks_contract_tests`（13）全绿；`scripts/build-debug.sh` 通过。其他变体真机未验收。
 
 ## 附录：已修复问题（存证）
 

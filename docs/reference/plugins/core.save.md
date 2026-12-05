@@ -73,11 +73,10 @@ descriptor 不声明 required/optional capability；它发布以上三个 capabi
 
 读档确认不再由 RenderPre observe 和跨帧超时驱动，而按本次原版调用链同步收敛：
 
-1. `SAVE_LoadFile@0x129348` 入口记录 load attempt；普通返回值 1 设置 `file_loaded`，0 设置 `load_failed`。
-2. `SAVE_LoadCharacterAll@0x129c98` 正常返回后建立 success candidate。loading bypass scope 仅覆盖该函数，不延伸到整个读档或地图加载过程。
-3. `GAMESTATE_ProcessMapChange+0x198`（`0x9c984`，原指令 `0x9402d303`）先调用原版 `GAMESTATE_SetState(0)` 并待其完整返回（EnterPlay 执行完毕），同帧在其返回后调用确认门；外层 `ProcessMapChange` wrapper 在本次 invocation 返回时，对 `load_failed` 或已过确认门但未确认的 pending 同帧 cancel。confirm 排在原版返回之后是为避开变体（c18q v1.45）EnterPlay 内 `SV_TSkillPointSet`/`SV_TStatPointSet` 与 `SAVE_Save` 保存前 `SV_GoldGet` 等校验的时序（与旧流程「进入 world 后确认」一致）。
+1. 成功候选由 `SAVE_Load+0x74`（`0x12ac14`，原指令 `0x97ffa770 bl MAP_Load@0x1149d4`，七变体同址同字）的 call patch 建立：原版 `MAP_Load` 完整返回后（SAVE_Load 序列中地图加载在角色挂接之后，候选时点先于确认门）按 pending kResume 的 id/target_slot 记录 candidate。模块对读档链三个函数 `SAVE_Load`/`SAVE_LoadFile`/`SAVE_LoadCharacterAll` 一律不 entry-hook：c18q v1.45 的 i4 框架在 `SAVE_LoadFile` 与 `SAVE_LoadCharacterAll` 上有自己的 diamond pair capture hook（配对进入/返回标记），QoL entry hook 覆盖任一都会使 i4 配对失衡（pair=0）→ i4dr quarantine（phase=4）→ 钻石余额 -2 / 存档 UI「未就绪」；no-op wrapper（只调 backup）同样 pair=0——i4 capture 依赖函数入口静态字节，QoL 的 12 字节入口 patch 本身即破坏 capture。真机 A/B：三函数全不 hook + MAP_Load 调用点观测候选后 `pair=1`、`phase=2`、`snapshot=200`、`netstore_gem=200`（保存后重进、slot1 迁移路径同样通过）。`SAVE_Save` 的 entry hook 不破坏 pair capture，保留；其读档期旁路按 SAVE_Save 旁路矩阵裁决。
+2. `GAMESTATE_ProcessMapChange+0x198`（`0x9c984`，原指令 `0x9402d303`）先调用原版 `GAMESTATE_SetState(0)` 并待其完整返回（EnterPlay 执行完毕），同帧在其返回后调用确认门；外层 `ProcessMapChange` wrapper 在本次 invocation 返回时，对已过确认门但未确认的 pending 同帧 cancel。confirm 排在原版返回之后是为避开变体（c18q v1.45）EnterPlay 内 `SV_TSkillPointSet`/`SV_TStatPointSet` 与 `SAVE_Save` 保存前 `SV_GoldGet` 等校验的时序（与旧流程「进入 world 后确认」一致）。
 
-`SAVE_Load@0x12aba0` 仅用于诊断，不作为候选成立条件；c18q 可能通过间接调用到达相关函数。失败后 session 保持 Unavailable，普通保存 fail-closed，catch-up 设置屏障。600 帧看门狗仅是 hook 完全未命中或进程异常时的最后兜底，不是正常读档结算机制。该实现尚无真机验收，状态 **NOT_ACCEPTED**。
+`SAVE_Load`/`SAVE_LoadFile` 的加载尝试两相标记（file attempt）API 保留为兼容/测试路径，生产不再写入。失败收敛不依赖入口 hook：候选缺失/对象缺失由 `+0x198` 门同帧拒绝、外层 wrapper 同帧 cancel；600 帧看门狗仅是 patch 完全未命中或进程异常时的最后兜底，不是正常读档结算机制。影响面与回退：call patch 站点 Required+FailClosed，站点原字已在七变体逐一核对一致；若未来变体在该调用点分叉，安装失败按 fail-closed 降级（session 保持非 ready、保存被拒），回退方案为按变体 gate 恢复旧入口 hook 链（需重新评估 i4 capture 影响）。该实现真机验收以 c18q v1.45 通过（钻石 pair=1/phase=2、读档/保存重进正常），其他变体 **NOT_ACCEPTED**。
 
 ## 6. 文件地图
 

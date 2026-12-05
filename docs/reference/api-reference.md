@@ -1717,7 +1717,7 @@ choice 扩展注册类型为 `kChoice`，不改变既有 `kToggle=0`、`kEntry=1
 
 **运行时 hooks 契约（native）**：`QolRuntimeHooksApi` 版本为 1.4；minor 4 在尾部追加 `save_pending_info`、`save_try_confirm_on_play_entry`、`gamestate_set_state_0`。前者只读查询 core 未决转换的 token/slot/kind；第二项在 `GAMESTATE_ProcessMapChange+0x198` 的 `SetState(0)` 前同步尝试确认，返回 0=idle、1=done、2=failed；第三项复刻原版 `GAMESTATE_SetState(0)` 调用。`QolSaveCallKind` 保留既有 0–5 值，新增 `kTryConfirmOnPlay=6`、`kPendingInfo=7`。
 
-相关符号解析项为 `SAVE_Load`、`SAVE_LoadFile`、`SAVE_LoadCharacterAll`、`GAMESTATE_ProcessMapChange`、`GAMESTATE_EnterPlay`；另在 `ProcessMapChange+0x198` 对原 `SetState(0)` 调用点安装 call patch。
+相关符号解析项为 `SAVE_LoadCharacterAll`、`GAMESTATE_ProcessMapChange`、`GAMESTATE_EnterPlay`、`MAP_Load`（`0x1149d4`）；另在 `ProcessMapChange+0x198` 与 `SAVE_Load+0x74`（原字 `0x97ffa770 bl MAP_Load`）安装 call patch。读档链 `SAVE_Load`/`SAVE_LoadFile`/`SAVE_LoadCharacterAll` 不做 entry hook 也不 patch 其调用点：c18q i4 框架在其上有 diamond pair capture hook，no-op 入口 hook 也会触发钻石 quarantine（SAV-05）。
 
 `QolPopupStateEntry` 与 hooks 层 `PopupStateEntry` 均含 `uint64_t generation` 身份代；acquire 成功写入非零代次，restore 后归零。restore 按身份代校验当前占用，不匹配时拒绝写回，防止延迟 pop/restore 覆盖已重新占用的表项。
 

@@ -54,9 +54,10 @@ struct LoadCandidate {
     uint64_t frame = 0;
 };
 
-// 加载尝试（SAVE_LoadFile hook 两相标记）：attempted=入口已记录；file_loaded/load_failed
-// =正常返回标记。SAVE_LoadFile 失败是普通返回（w0==0），settle 据此同帧收敛，不依赖
-// SAVE_Load 的失败尾跳；file_loaded 是 SAVE_LoadCharacterAll 建立候选的前置。
+// 加载尝试两相标记（SAVE_Load/SAVE_LoadFile 已不 hook；生产不再写入，由测试缝填充
+// 覆盖兼容分支）：attempted=入口已记录；file_loaded/load_failed=正常返回标记。
+// SAVE_LoadFile 失败是普通返回（w0==0），settle 据此同帧收敛；attempted 时 file_loaded
+// 是调用点建立候选的前置（无 attempt 时候选直接由 pending 建立）。
 struct LoadFileAttempt {
     bool attempted = false;
     uint64_t token = 0;
@@ -594,17 +595,24 @@ void save_transition_note_load_attempt_failed() {
 
 bool save_transition_note_load_characters_begin(uint64_t frame) {
     std::lock_guard<std::mutex> lock(g.mutex);
-    // SAVE_LoadCharacterAll 只在 SAVE_LoadFile 成功后被 SAVE_Load 直接调用；文件加载
-    // 标记缺失（LoadFile hook 未命中/未走该链）不得建立候选（fail-closed，不产生假 ready）。
-    if (!g.file_attempt.attempted || !g.file_attempt.file_loaded) return false;
-    if (!g.has_pending || g.pending.id != g.file_attempt.token ||
-        g.pending.kind != TransitionKind::kResume ||
-        g.pending.target_slot != g.file_attempt.slot)
-        return false;
-    g.candidate = LoadCandidate{true, g.file_attempt.token, g.file_attempt.slot, frame};
+    if (!g.has_pending || g.pending.kind != TransitionKind::kResume) return false;
+    // 生产不 entry-hook 读档链（c18q i4 在 SAVE_LoadFile/SAVE_LoadCharacterAll 上有
+    // diamond pair capture hook，no-op entry hook 也会破坏 capture）；候选由 MAP_Load
+    // 调用点在原版地图加载（角色挂接已完成）返回后建立：
+    // - 无 file attempt（生产常态）：直接用 pending 的 id/target_slot 建候选；
+    // - 有 file attempt（兼容/测试分支）：须 file_loaded 且 token/slot 匹配（fail-closed）。
+    if (g.file_attempt.attempted) {
+        if (!g.file_attempt.file_loaded ||
+            g.pending.id != g.file_attempt.token ||
+            g.pending.target_slot != g.file_attempt.slot)
+            return false;
+        g.candidate = LoadCandidate{true, g.file_attempt.token, g.file_attempt.slot, frame};
+    } else {
+        g.candidate = LoadCandidate{true, g.pending.id, g.pending.target_slot, frame};
+    }
     CS_LOG_INFO(kCoreSaveLogDomain, "op=load result=candidate token=%llu slot=%d frame=%llu "
                                     "source=load_characters",
-                static_cast<unsigned long long>(g.file_attempt.token), g.file_attempt.slot,
+                static_cast<unsigned long long>(g.candidate.token), g.candidate.slot,
                 static_cast<unsigned long long>(frame));
     return true;
 }
@@ -651,9 +659,9 @@ uint32_t save_transition_try_confirm_on_play() {
             return static_cast<uint32_t>(contracts::kQolPlayConfirmIdle);
         // 门已运行：无论裁决如何，本次 invocation 返回都允许外层收敛。
         g.play_gate_ran = true;
-        // 三重门控之二/三：token/slot 匹配 + SAVE_Load 成功候选。无候选即 SAVE_Load
-        // 失败（返回 0 或尾跳未回）——不确认，原版 SetState(0) 后世界进入但 session
-        // 保持非 ready（保存被拒），外层 wrapper 返回时同帧 cancel。
+        // 三重门控之二/三：token/slot 匹配 + 读档成功候选（MAP_Load 调用点建立）。
+        // 无候选即候选未建立（挂接未到达/被拒）——不确认，原版 SetState(0) 后世界进入
+        // 但 session 保持非 ready（保存被拒），外层 wrapper 返回时同帧 cancel。
         if (!g.candidate.valid || g.candidate.token != g.pending.id ||
             g.candidate.slot != g.pending.target_slot) {
             CS_LOG_WARN(kCoreSaveLogDomain,

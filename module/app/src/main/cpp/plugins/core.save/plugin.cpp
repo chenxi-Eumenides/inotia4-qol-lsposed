@@ -33,6 +33,9 @@ int save_current_slot();
 bool save_netstore_gem(int32_t* out);
 bool save_i4_diamond_state(int32_t* out_phase, int32_t* out_ready, int32_t* out_quarantined);
 bool save_i4_diamond_balance(int32_t* out_snapshot, int* out_rc);
+// patch:SAVE_LOAD_MAP_LOAD 执行体（SAVE_Load+0x74 原版地图加载直调，见
+// save_load_map_load_patch_handler）。
+void* save_map_load(int32_t map_id, int32_t flag);
 }  // namespace qol::game
 #endif
 
@@ -229,9 +232,9 @@ std::atomic<uint64_t> g_resume_last_frame{0};
 std::atomic<uint64_t> g_resume_clock_backward_window_begin{0};
 std::atomic<uint32_t> g_resume_clock_backward_count{0};
 // kResume 长 deadline 看门狗：约 10 秒（30fps）。已知失败路径均走同帧收敛（SetState(0)
-// 门裁决 + settle，或 SAVE_LoadFile/SAVE_Load 失败标记 + settle）；本期限只兜底「hook
-// 完全未命中/失败尾跳未回任何 settle/进程异常」的最后手段，只取消仍 pending 的 token，
-// 不是正常收敛路径。
+// 门裁决 + settle，或已知失败标记 + settle；读档链已不 entry-hook，失败标记只由测试缝
+// 可达）；本期限只兜底「patch 完全未命中/失败尾跳未回任何 settle/进程异常」的最后
+// 手段，只取消仍 pending 的 token，不是正常收敛路径。
 constexpr uint64_t kResumeConfirmTimeoutFrames = 600;
 constexpr uint32_t kResumeClockBackwardLimit = 3;
 // 确认窗口只开一次：记录已开启确认窗口的 token。observe 每帧不再重置 elapsed，
@@ -271,15 +274,11 @@ using SaveSaveFn = int (*)();
 using GoToNewGameFn = void (*)(int32_t);
 using SelectCharBackFn = void (*)();
 using GameStartResumeGameFn = int (*)(int32_t);
-using SaveLoadFn = int (*)();       // int SAVE_Load(void)
-using VoidHookFn = void (*)();      // SAVE_LoadCharacterAll / GAMESTATE_ProcessMapChange
+using VoidHookFn = void (*)();      // GAMESTATE_ProcessMapChange
 SaveSaveFn g_backup_save_save = nullptr;
 GoToNewGameFn g_backup_goto_new_game = nullptr;
 SelectCharBackFn g_backup_select_back = nullptr;
 GameStartResumeGameFn g_backup_game_start_resume_game = nullptr;
-SaveLoadFn g_backup_save_load = nullptr;
-SaveLoadFn g_backup_save_load_file = nullptr;    // int SAVE_LoadFile(void)
-VoidHookFn g_backup_load_character_all = nullptr;
 VoidHookFn g_backup_process_map_change = nullptr;
 
 bool main_thread_now() {
@@ -440,7 +439,7 @@ QolResult cs_prepare_stop(void* /*user*/) {
 // 2) kResume 不再由本观测确认：同帧串行门（ProcessMapChange SetState(0) 前的
 //    save_transition_try_confirm_on_play）是唯一确认路径；此处只保留漏钩诊断
 //    （候选长期未被门消费 = 门 patch 未运行），不再把 SAVE_IsOK/world_ready 当确认信号。
-// 3) kBeginNew（新档 selection）仍由本观测确认：新档世界进入没有 SAVE_Load 成功候选
+// 3) kBeginNew（新档 selection）仍由本观测确认：新档世界进入没有读档成功候选
 //    可串行（准入在选角出口），确认序语义与迁移前一致。
 void save_transition_observe() {
     const uint64_t now = g_logic_frame.load();
@@ -788,8 +787,9 @@ void goto_new_game_wrapper(int32_t slot) {
 
 // hook:GAME_StartResumeGame handler：所有继续存档入口的统一转换校验。
 // 按钮 call patch / API 路径已先 begin；此处按 core pending（唯一真相）裁决：同槽
-// kResume 直接透传原版，异槽/新档 selection 拒绝。宽 loading bypass 已收窄到
-// SAVE_LoadCharacterAll（见 save_load_character_all_wrapper），本入口不再建 scope。
+// kResume 直接透传原版，异槽/新档 selection 拒绝。本入口不建 loading bypass scope；
+// 读档期内部 bl SAVE_Save 的准入由 SAVE_Save 旁路矩阵裁决（c18q 真机实证：无
+// CharacterAll scope 的读档收敛与钻石状态正常）。
 int save_resume_entry_wrapper(int32_t slot) {
     if (!main_thread_now() || slot < 0 || slot > 2 ||
         g_backup_game_start_resume_game == nullptr) {
@@ -842,75 +842,18 @@ void select_char_back_wrapper() {
     if (g_backup_select_back != nullptr) g_backup_select_back();
 }
 
-// ---- 同帧读档确认（save-serial-confirm）的四个 hook handler ----
+// ---- 同帧读档确认（save-serial-confirm）的 handler ----
 
-// hook:SAVE_Load handler：调用 backup 后在正常返回处读 w0。本 hook 降级为诊断与已知
-// 失败标记：candidate 由 SAVE_LoadCharacterAll hook 建立（SAVE_Load 在 c18q 为间接调用
-// /可能被隐藏段绕过，未命中不得阻断候选）。返回非 1（文件成功但挂接/地图阶段失败等）
-// 标记 load_failed，由紧随的 ProcessMapChange settle 同帧收敛；失败尾跳不回本 wrapper
-// 时由下一 settle（file attempt 已标记）或看门狗收敛。
-int save_load_entry_wrapper() {
-    CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_enter caller=%p",
-                __builtin_return_address(0));
-    if (g_backup_save_load == nullptr) {
-        CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_exit result=0");
-        return 0;
-    }
-    const int result = g_backup_save_load();
-    if (result != 1 && main_thread_now()) {
-        save_transition_note_load_attempt_failed();
-    }
-    CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_exit result=%d", result);
-    return result;
-}
-
-// ---- SAVE_LoadFile hook（加载尝试两相标记；候选与失败收敛的输入）----
-// 入口：pending kResume 且当前槽==目标槽时记录 attempt（清 file_loaded/load_failed）；
-// 正常返回：w0==1 → file_loaded、w0==0 → load_failed（普通返回，同帧收敛判据）。
-// SAVE_LoadFile 无入参（槽号由其自身从当前槽全局读取，反汇编核实），wrapper 原型
-// int(*)(void) 与真实 ABI 一致；无 pending/异槽不记录、不改状态。
-
-void save_load_file_begin_impl() {
-    if (!main_thread_now()) return;
-    uint64_t pending_token = 0;
-    int32_t pending_target = -1;
-    uint32_t pending_kind = 0;
-    if (!save_transition_pending_info(&pending_token, &pending_target, &pending_kind) ||
-        pending_kind != static_cast<uint32_t>(TransitionKind::kResume)) {
-        return;
-    }
-    int32_t current = -1;
-    if (g_port == nullptr || g_port->read.current_slot == nullptr ||
-        !contracts::succeeded(g_port->read.current_slot(&current)) || current != pending_target) {
-        return;  // 异槽/槽不可用：不记录 attempt（不取消、不改状态）。
-    }
-    (void)save_transition_note_load_file_begin(pending_token, pending_target,
-                                               g_logic_frame.load());
-}
-
-int save_load_file_return_impl(int result) {
-    if (main_thread_now()) save_transition_note_load_file_result(result == 1);
-    return result;
-}
-
-int save_load_file_wrapper() {
-    CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_file_enter caller=%p",
-                __builtin_return_address(0));
-    if (g_backup_save_load_file == nullptr) {
-        CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_file_exit result=0");
-        return 0;
-    }
-    save_load_file_begin_impl();
-    const int result = save_load_file_return_impl(g_backup_save_load_file());
-    CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_file_exit result=%d", result);
-    return result;
-}
-
-// hook:SAVE_LoadCharacterAll handler：入口建立成功候选（SAVE_LoadCharacterAll 只在
-// SAVE_LoadFile 成功后被 SAVE_Load 直接调用——bl 0x129c98，候选不依赖 SAVE_Load 入口
-// hook 命中）；随后建 loading bypass scope（begin→backup→end，覆盖内部唯一
-// bl SAVE_Save@0x129f24）。无未决 kResume（新档 selection/普通调用）直接透传；
-// scope 占用（重入/嵌套）拒绝执行内部含 SAVE_Save 的加载（fail-closed）。
+// 读档链三个函数（SAVE_Load/SAVE_LoadFile/SAVE_LoadCharacterAll）一律不 entry-hook：
+// c18q v1.45 的 i4 框架在 SAVE_LoadFile 与 SAVE_LoadCharacterAll 上有自己的 diamond
+// pair capture hook（配对进入/返回标记），QoL entry hook 覆盖任一都会使 i4 配对失衡
+// → i4dr quarantine（phase=4）→ 钻石余额 -2 /「数据保存异常」。no-op wrapper（只调
+// backup）同样 pair=0——i4 capture 依赖函数入口静态字节，QoL 的 12 字节入口 patch
+// 本身即破坏 capture。真机 A/B：三函数全不 hook + MAP_Load 调用点观测候选后
+// pair=1 / phase=2 / snapshot=200 / netstore_gem=200（保存后重进、slot1 迁移路径
+// 同样通过）。SAVE_Save 的 entry hook 不破坏 pair capture，保留。候选改由
+// SAVE_Load+0x74 的 bl MAP_Load 调用点 call patch 建立（原版 MAP_Load 完整返回后，
+// 七变体同址同字）；file attempt 两相标记 API 保留给测试覆盖兼容分支。
 
 bool save_load_characters_candidate_impl() {
     if (!main_thread_now()) return false;
@@ -919,27 +862,42 @@ bool save_load_characters_candidate_impl() {
     uint32_t pending_kind = 0;
     if (!save_transition_pending_info(&pending_token, &pending_target, &pending_kind) ||
         pending_kind != static_cast<uint32_t>(TransitionKind::kResume)) {
+        CS_LOG_WARN(kCoreSaveLogDomain,
+                    "reject op=load_characters token=%llu slot=%d reason=no_pending_resume",
+                    static_cast<unsigned long long>(pending_token), pending_target);
         return false;
     }
-    // 候选由 transition 层校验 file attempt（attempted && file_loaded && token/slot 匹配）。
+    // 候选由 transition 层裁决：无 file attempt（生产常态）直接用 pending 建候选；
+    // 有 file attempt（兼容/测试分支）须 file_loaded 且 token/slot 匹配。
     const bool marked =
         save_transition_note_load_characters_begin(g_logic_frame.load());
     if (!marked) {
         CS_LOG_WARN(kCoreSaveLogDomain,
-                    "reject op=load_characters token=%llu slot=%d reason=file_load_not_confirmed",
+                    "reject op=load_characters token=%llu slot=%d reason=candidate_rejected",
                     static_cast<unsigned long long>(pending_token), pending_target);
     }
     return marked;
 }
 
-void save_load_character_all_wrapper() {
-    CS_LOG_INFO(kCoreSaveLogDomain, "diag load_characters_enter caller=%p",
-                __builtin_return_address(0));
-    if (g_backup_load_character_all == nullptr) return;
-    if (!main_thread_now()) {
-        g_backup_load_character_all();
-        return;
-    }
+#if !defined(__ANDROID__)
+// Host 测试构建：MAP_Load 执行体注入点（Android 生产直调 qol::game::save_map_load，
+// 本缝不参与），由 save_map_load_for_test 按真实时序装配。
+void* (*g_test_map_load_body)(int32_t, int32_t) = nullptr;
+#endif
+
+// patch:SAVE_LOAD_MAP_LOAD handler（SAVE_Load+0x74 原 bl MAP_Load 调用点）：直调原版
+// 地图加载，完整返回后建立 success candidate（SAVE_Load 序列中 MAP_Load 在角色挂接
+// 之后，候选时点仍先于 +0x198 确认门）。QoL 不碰 SAVE_LoadFile/SAVE_LoadCharacterAll
+// 的入口或调用点，i4 的 pair capture 保持完整。无未决 kResume（普通切图/新档语境
+//——SAVE_Load 每次切图都执行）透传不建候选。
+void* save_load_map_load_patch_handler(int32_t map_id, int32_t flag) {
+#if defined(__ANDROID__)
+    void* result = qol::game::save_map_load(map_id, flag);
+#else
+    void* result =
+        g_test_map_load_body != nullptr ? g_test_map_load_body(map_id, flag) : nullptr;
+#endif
+    if (!main_thread_now()) return result;
     uint64_t pending_token = 0;
     int32_t pending_target = -1;
     uint32_t pending_kind = 0;
@@ -947,37 +905,15 @@ void save_load_character_all_wrapper() {
         pending_kind != static_cast<uint32_t>(TransitionKind::kResume)) {
         CS_LOG_INFO(kCoreSaveLogDomain,
                     "diag load_characters_passthrough reason=no_pending_resume");
-        g_backup_load_character_all();
-        return;
+        return result;
     }
-    const auto& hooks = qol::contracts::qol_runtime_hooks();
-    uint64_t bypass = 0;
-    if (hooks.save_load_bypass_begin != nullptr) {
-        bypass = hooks.save_load_bypass_begin(
-            pending_token, pending_target,
-            static_cast<uint32_t>(contracts::QolSaveCallKind::kResume));
+    // 成功候选只在原版地图加载完整返回后建立；提前返回/异常不经过此处，候选不置位
+    //（void 返回无法区分内部失败，fail-closed 交给 +0x198 门/settle）。
+    const bool marked = save_load_characters_candidate_impl();
+    if (marked) {
+        CS_LOG_INFO(kCoreSaveLogDomain, "diag map_load_candidate map=%d", map_id);
     }
-    if (bypass == 0) {
-        // scope 占用（重入/嵌套）或 hook 缺失：不执行原版挂接，也不建立候选——角色
-        // 实际未挂接时置位候选会让 +0x198 门凭旧角色指针假确认。fail-closed：门
-        // Failed → 外层 settle 同帧 cancel，不产生假 ready。
-        CS_LOG_WARN(kCoreSaveLogDomain,
-                    "skip op=load_characters slot=%d token=%llu reason=bypass_scope_occupied",
-                    pending_target, static_cast<unsigned long long>(pending_token));
-        CS_LOG_INFO(kCoreSaveLogDomain, "diag load_characters_skip reason=bypass_zero");
-        return;
-    }
-    CS_LOG_INFO(kCoreSaveLogDomain, "open bypass scope slot=%d token=%llu entry=load_character_all",
-                pending_target, static_cast<unsigned long long>(pending_token));
-    g_backup_load_character_all();
-    // 成功候选只在原版挂接正常返回后建立（角色已实际挂接）；提前返回/异常不经过此处，
-    // 候选不置位（void 返回无法区分内部失败，fail-closed 交给门/settle）。
-    const bool candidate_marked = save_load_characters_candidate_impl();
-    CS_LOG_INFO(kCoreSaveLogDomain, "diag load_characters_returned candidate=%d",
-                candidate_marked ? 1 : 0);
-    if (hooks.save_load_bypass_end != nullptr) hooks.save_load_bypass_end(bypass);
-    CS_LOG_INFO(kCoreSaveLogDomain, "close bypass scope slot=%d token=%llu entry=load_character_all",
-                pending_target, static_cast<unsigned long long>(pending_token));
+    return result;
 }
 
 // hook:GAMESTATE_ProcessMapChange handler（外层 wrapper）：entry 快照本次 invocation
@@ -1436,8 +1372,11 @@ const contracts::HttpEndpointDescriptor kSaveWriteEndpoints[] = {
 void plugin_deactivate(contracts::PluginContext& ctx);
 
 // ---- 资源声明（P3c）：SAVE_Save 完整入口 + 新档边界 + 选角取消 + 同帧读档确认链
-//（SAVE_Load 诊断 / SAVE_LoadFile 加载尝试两相标记 / SAVE_LoadCharacterAll 候选与
-// bypass scope / ProcessMapChange 外层 wrapper 与 SetState(0) 确认门 call patch）----
+//（SAVE_Load+0x74 MAP_Load 调用点 call patch / ProcessMapChange 外层 wrapper 与
+// SetState(0) 确认门 call patch）。读档链 SAVE_Load/SAVE_LoadFile/SAVE_LoadCharacterAll
+// 均 entry-hook 不做：c18q i4 在 LoadFile 与 CharacterAll 上有 diamond pair capture
+// hook，no-op entry hook 覆盖也会破坏 capture（见 save_load_map_load_patch_handler 上方
+// 说明）----
 
 int32_t save_on_resource_ready_trampoline(const char* resource_id, void* backup);
 
@@ -1494,48 +1433,20 @@ const contracts::ResourceClaim kResources[] = {
      0,
      reinterpret_cast<void*>(&select_char_back_wrapper)},
     // ---- 同帧读档确认（save-serial-confirm）----
-    {"hook:SAVE_Load",
-     "elf-export:SAVE_Load",
-     contracts::ResourceMechanism::kEntryHook,
+    {"patch:SAVE_LOAD_MAP_LOAD",
+     "P_SAVE_LOAD_MAP_LOAD",
+     contracts::ResourceMechanism::kCallPatch,
      contracts::ResourcePolicy::kPrivate,
      contracts::ResourceRequirement::kRequired,
      contracts::ResourceFailure::kFailClosed,
      true,
      "core.save",
-     "读档总入口（诊断 + 已知失败标记）：返回非 1 标记 load_failed 供 settle 同帧收敛；"
-     "candidate 不依赖本 hook（c18q 为间接调用）；跨变体按 elf-export 名解析，缺符号 "
-     "fail-closed",
+     "SAVE_Load+0x74 的 bl MAP_Load 调用点：原版地图加载返回后建立 success candidate。"
+     "SAVE_LoadFile/SAVE_LoadCharacterAll 不 entry-hook 也不 patch 调用点——no-op 入口"
+     " hook 也会覆盖 c18q i4 的 pair capture（SAV-05）",
      nullptr,
-     0,
-     reinterpret_cast<void*>(&save_load_entry_wrapper)},
-    {"hook:SAVE_LoadFile",
-     "elf-export:SAVE_LoadFile",
-     contracts::ResourceMechanism::kEntryHook,
-     contracts::ResourcePolicy::kPrivate,
-     contracts::ResourceRequirement::kRequired,
-     contracts::ResourceFailure::kFailClosed,
-     true,
-     "core.save",
-     "加载尝试两相标记：入口记录 attempt（pending kResume + 当前槽匹配）、返回落 "
-     "file_loaded/load_failed（失败是普通返回，同帧收敛判据）；SAVE_Load 内部唯一 "
-     "bl SAVE_LoadFile@0x12abc4，七变体同构",
-     nullptr,
-     0,
-     reinterpret_cast<void*>(&save_load_file_wrapper)},
-    {"hook:SAVE_LoadCharacterAll",
-     "elf-export:SAVE_LoadCharacterAll",
-     contracts::ResourceMechanism::kEntryHook,
-     contracts::ResourcePolicy::kPrivate,
-     contracts::ResourceRequirement::kRequired,
-     contracts::ResourceFailure::kFailClosed,
-     true,
-     "core.save",
-     "成功候选（原版挂接正常返回后才建立）+ loading bypass scope 收窄到本函数入口→返回"
-     "（只在 SAVE_LoadFile 成功后被直接调用；覆盖内部唯一 bl SAVE_Save）；scope 占用"
-     "（重入/嵌套）拒绝执行且不置位候选",
-     nullptr,
-     0,
-     reinterpret_cast<void*>(&save_load_character_all_wrapper)},
+     120,
+     reinterpret_cast<void*>(&save_load_map_load_patch_handler)},
     {"hook:GAMESTATE_ProcessMapChange",
      "elf-export:GAMESTATE_ProcessMapChange",
      contracts::ResourceMechanism::kEntryHook,
@@ -1578,9 +1489,6 @@ int plugin_install(contracts::PluginContext& ctx) {
     g_backup_goto_new_game = nullptr;
     g_backup_select_back = nullptr;
     g_backup_game_start_resume_game = nullptr;
-    g_backup_save_load = nullptr;
-    g_backup_save_load_file = nullptr;
-    g_backup_load_character_all = nullptr;
     g_backup_process_map_change = nullptr;
     g_leak_warned_token.store(0, std::memory_order_release);
 #if defined(__ANDROID__)
@@ -1800,9 +1708,6 @@ void plugin_deactivate(contracts::PluginContext& ctx) {
     g_port = nullptr;
     g_event_state = nullptr;
     g_event_owner = 0;
-    g_backup_save_load = nullptr;
-    g_backup_save_load_file = nullptr;
-    g_backup_load_character_all = nullptr;
     g_backup_process_map_change = nullptr;
     g_leak_warned_token.store(0, std::memory_order_release);
 #if defined(__ANDROID__)
@@ -1864,21 +1769,6 @@ int32_t save_on_resource_ready_impl(const char* resource_id, void* backup) {
         g_backup_select_back = reinterpret_cast<SelectCharBackFn>(backup);
         return 0;
     }
-    if (std::strcmp(resource_id, "hook:SAVE_Load") == 0) {
-        if (backup == nullptr) return 1;
-        g_backup_save_load = reinterpret_cast<SaveLoadFn>(backup);
-        return 0;
-    }
-    if (std::strcmp(resource_id, "hook:SAVE_LoadFile") == 0) {
-        if (backup == nullptr) return 1;
-        g_backup_save_load_file = reinterpret_cast<SaveLoadFn>(backup);
-        return 0;
-    }
-    if (std::strcmp(resource_id, "hook:SAVE_LoadCharacterAll") == 0) {
-        if (backup == nullptr) return 1;
-        g_backup_load_character_all = reinterpret_cast<VoidHookFn>(backup);
-        return 0;
-    }
     if (std::strcmp(resource_id, "hook:GAMESTATE_ProcessMapChange") == 0) {
         if (backup == nullptr) return 1;
         g_backup_process_map_change = reinterpret_cast<VoidHookFn>(backup);
@@ -1927,17 +1817,36 @@ std::size_t transition_ticket_context_count_for_test() {
 // 组合 entry → 确认门 → settle）。
 void save_map_change_begin_for_test() { map_change_attempt_begin_impl(); }
 void save_map_change_settle_for_test() { map_change_attempt_settle_impl(); }
-// SAVE_LoadFile hook 的两相标记（真实 backup 不可用时按真实时序组合入口/返回标记）。
-void save_load_file_begin_for_test() { save_load_file_begin_impl(); }
-void save_load_file_result_for_test(int result) { (void)save_load_file_return_impl(result); }
-// SAVE_LoadCharacterAll hook 的候选建立半（bypass scope 语义由 save_transaction 测试覆盖）。
+// SAVE_LoadFile 两相标记的兼容分支输入（生产已不 hook SAVE_Load/SAVE_LoadFile；测试缝
+// 只调 transition API，真实 backup 不可用时按真实时序组合入口/返回标记）。
+void save_load_file_begin_for_test() {
+    uint64_t token = 0;
+    int32_t slot = -1;
+    uint32_t kind = 0;
+    if (save_transition_pending_info(&token, &slot, &kind) &&
+        kind == static_cast<uint32_t>(TransitionKind::kResume)) {
+        (void)save_transition_note_load_file_begin(token, slot, g_logic_frame.load());
+    }
+}
+void save_load_file_result_for_test(int result) {
+    save_transition_note_load_file_result(result == 1);
+}
+// MAP_Load 调用点 call patch 的候选建立半（无 file attempt 的候选裁决由 transition 层
+// 完成；bypass scope 语义由 save_transaction 测试覆盖）。
 bool save_load_characters_candidate_for_test() {
     return save_load_characters_candidate_impl();
 }
-void save_load_character_all_for_test(void (*backup)()) {
-    g_backup_load_character_all = backup;
-    save_load_character_all_wrapper();
-    g_backup_load_character_all = nullptr;
+// 模拟 patch:SAVE_LOAD_MAP_LOAD：host 下 handler 的 MAP_Load 经 g_test_map_load_body
+// 注入（Android 生产直调 qol::game::save_map_load），返回后候选按真实时序建立。
+void* save_map_load_for_test(int32_t map_id, int32_t flag) {
+#if defined(__ANDROID__)
+    return save_load_map_load_patch_handler(map_id, flag);
+#else
+    g_test_map_load_body = [](int32_t, int32_t) -> void* { return nullptr; };
+    void* result = save_load_map_load_patch_handler(map_id, flag);
+    g_test_map_load_body = nullptr;
+    return result;
+#endif
 }
 bool save_load_candidate_exists_for_test() {
     uint64_t token = 0, frame = 0;

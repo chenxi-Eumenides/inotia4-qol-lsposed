@@ -546,8 +546,9 @@ SYM(F_CHAR_PROCESS_RECIPE_VMA, CHAR_ProcessRecipe)
 // ---- 存档写盘域入口（owner=core.save；原 elf-export 声明迁移为登记名）----
 SYM(F_SAVESLOT_GO_TO_NEW_GAME_VMA, SaveSlot_GoToNewGame)
 SYM(F_SELECTCHAR_BUTTON_BACK_EXE_VMA, SelectCharacter_ButtonBackExe)
-// ---- 同帧读档确认链（owner=core.save；SAVE_Load/ProcessMapChange 经 elf-export: 入口
-// hook 接管，登记名供 fn_resolve 与 check_symbols.py 校验使用）----
+// ---- 同帧读档确认链（owner=core.save；ProcessMapChange 经 elf-export: 入口 hook
+// 接管；读档链三函数均不 entry-hook——c18q i4 pair capture，候选走 SAVE_Load+0x74
+// MAP_Load 调用点 call patch——登记名仅供 fn_resolve 与 check_symbols.py 校验使用）----
 SYM(F_SAVE_LOAD_VMA, SAVE_Load)
 SYM(F_SAVE_LOAD_FILE_VMA, SAVE_LoadFile)
 SYM(F_GAMESTATE_PROCESS_MAP_CHANGE_VMA, GAMESTATE_ProcessMapChange)
