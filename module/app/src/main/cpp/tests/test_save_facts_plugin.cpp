@@ -504,29 +504,32 @@ int main() {
     CHECK(descriptor.ports[0].id == qol::contracts::QolPortId::QOL_PORT_SAVE);
     CHECK(descriptor.ports[1].id == qol::contracts::QolPortId::QOL_PORT_SAVE_WRITE);
     CHECK(descriptor.ports[2].id == qol::contracts::QolPortId::QOL_PORT_SAVE_TRANSACTION);
-    // P3c 资源声明：继续存档统一入口 + 新档边界 + 选角取消 + 同帧读档确认链
-    //（SAVE_Load 诊断 / SAVE_LoadFile 两相标记 / SAVE_LoadCharacterAll 候选与
-    // bypass scope / ProcessMapChange 外层 wrapper 为 kEntryHook；SetState(0)
+    // P3c 资源声明：SAVE_Save 完整入口 + 继续存档统一入口 + 新档边界 + 选角取消 +
+    // 同帧读档确认链（SAVE_Load 诊断 / SAVE_LoadFile 两相标记 / SAVE_LoadCharacterAll
+    // 候选与 bypass scope / ProcessMapChange 外层 wrapper 为 kEntryHook；SetState(0)
     // 确认门为 kCallPatch），均 Required+FailClosed。
-    // 临时诊断（diag build，二分）：只恢复 hook:SAVE_LoadFile，其余三个 load/save
-    // hook 维持不注册，资源数 9→6。
-    CHECK(descriptor.resources_count == 6 && descriptor.resources != nullptr);
+    CHECK(descriptor.resources_count == 9 && descriptor.resources != nullptr);
     for (uint32_t i = 0; i < descriptor.resources_count; ++i) {
         const auto& claim = descriptor.resources[i];
         CHECK(claim.requirement == qol::contracts::ResourceRequirement::kRequired);
         CHECK(claim.failure == qol::contracts::ResourceFailure::kFailClosed);
         CHECK(claim.handler != nullptr);
-        CHECK(claim.mechanism == (i == 5 ? qol::contracts::ResourceMechanism::kCallPatch
+        CHECK(claim.mechanism == (i == 8 ? qol::contracts::ResourceMechanism::kCallPatch
                                          : qol::contracts::ResourceMechanism::kEntryHook));
     }
-    CHECK(std::strcmp(descriptor.resources[0].id, "hook:GAME_StartResumeGame") == 0);
-    CHECK(std::strcmp(descriptor.resources[1].id, "hook:SaveSlot_GoToNewGame") == 0);
-    CHECK(std::strcmp(descriptor.resources[2].id, "hook:SelectCharacter_ButtonBackExe") == 0);
-    CHECK(std::strcmp(descriptor.resources[3].id, "hook:SAVE_LoadFile") == 0);
-    CHECK(std::strcmp(descriptor.resources[3].symbol, "elf-export:SAVE_LoadFile") == 0);
-    CHECK(std::strcmp(descriptor.resources[4].id, "hook:GAMESTATE_ProcessMapChange") == 0);
-    CHECK(std::strcmp(descriptor.resources[5].id, "patch:GAMESTATE_PROCESS_MAP_CHANGE+0x198") == 0);
-    CHECK(std::strcmp(descriptor.resources[5].symbol, "P_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE") ==
+    CHECK(std::strcmp(descriptor.resources[0].id, "hook:SAVE_Save") == 0);
+    CHECK(std::strcmp(descriptor.resources[0].symbol, "F_SAVE_VMA") == 0);
+    CHECK(std::strcmp(descriptor.resources[1].id, "hook:GAME_StartResumeGame") == 0);
+    CHECK(std::strcmp(descriptor.resources[2].id, "hook:SaveSlot_GoToNewGame") == 0);
+    CHECK(std::strcmp(descriptor.resources[3].id, "hook:SelectCharacter_ButtonBackExe") == 0);
+    CHECK(std::strcmp(descriptor.resources[4].id, "hook:SAVE_Load") == 0);
+    CHECK(std::strcmp(descriptor.resources[4].symbol, "elf-export:SAVE_Load") == 0);
+    CHECK(std::strcmp(descriptor.resources[5].id, "hook:SAVE_LoadFile") == 0);
+    CHECK(std::strcmp(descriptor.resources[5].symbol, "elf-export:SAVE_LoadFile") == 0);
+    CHECK(std::strcmp(descriptor.resources[6].id, "hook:SAVE_LoadCharacterAll") == 0);
+    CHECK(std::strcmp(descriptor.resources[7].id, "hook:GAMESTATE_ProcessMapChange") == 0);
+    CHECK(std::strcmp(descriptor.resources[8].id, "patch:GAMESTATE_PROCESS_MAP_CHANGE+0x198") == 0);
+    CHECK(std::strcmp(descriptor.resources[8].symbol, "P_GAMESTATE_PROCESS_MAP_CHANGE_SETSTATE") ==
           0);
     // 写面（阶段 5 票据契约）由同域 owner 声明式提供 3 条 POST。
     CHECK(descriptor.http_query_count == 0 && descriptor.http_queries == nullptr);
@@ -696,7 +699,7 @@ int main() {
         CHECK(g_backup_order == 1);
         CHECK(qol::features::core_save::save_load_candidate_exists_for_test());
         const auto play_gate = reinterpret_cast<void (*)()>(
-            qol::features::core_save::plugin_descriptor().resources[5].handler);
+            qol::features::core_save::plugin_descriptor().resources[8].handler);
         play_gate();
         CHECK(g_setstate0_called);
         CHECK(g_setstate0_seq != 0 && g_setstate0_seq < g_confirm_seq);  // 原版 SetState(0) 先完整返回，再 confirm。
@@ -805,7 +808,7 @@ int main() {
         CHECK(g_event_ready);  // catch-up 同帧确认（session 回 ready）。
         // 已确认的 invocation：wrapper（entry → backup → settle）返回无取消。
         const auto map_change = reinterpret_cast<void (*)()>(
-            qol::features::core_save::plugin_descriptor().resources[4].handler);
+            qol::features::core_save::plugin_descriptor().resources[7].handler);
         uint64_t done_token = 0;
         CHECK(transition_hooks.save_transition_begin_thunk(0, 1, &done_token) && done_token != 0);
         qol::features::core_save::save_load_file_begin_for_test();
@@ -927,11 +930,13 @@ int main() {
                    &output_size).code == kQolErrInvalidArgument);
     CHECK(std::string(output, output_size) ==
           "{\"ok\":false,\"error\":\"class_idx required (0-5)\"}");
-    // ---- P3c：SAVE_Save 入口面（临时诊断：hook 不注册，wrapper 未挂接；直接验证
-    // save_route/native_call 的 fail-closed）----
+    // ---- P3c：SAVE_Save 入口 wrapper（经 descriptor 资源 handler）----
     // 激活 provider（on_enabled → slot_data available）；无 session、无读档转换时
-    // kSave native_call fail-closed（invoked=0，不执行原版）。
+    // wrapper fail-closed 返回 0（invoked=0，不执行原版）。
     {
+        const auto save_save = reinterpret_cast<int (*)()>(
+            qol::features::core_save::plugin_descriptor().resources[0].handler);
+        CHECK(save_save() == 0);  // session 非 ready 且无旁路凭据。
         // begin thunk（host 缝的真实现经 save_route 派发）：成功取得 lease 后取消，
         // 确认序前 maintenance 探针保持 Blocked。
         const auto& hooks = qol_runtime_hooks();

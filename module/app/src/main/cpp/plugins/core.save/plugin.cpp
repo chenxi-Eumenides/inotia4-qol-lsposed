@@ -203,7 +203,6 @@ bool core_save_log_debug_enabled() {
 // 全部原版与自动保存经 hook:SAVE_Save 进入唯一联合协调器；读档/新档入口先进入转换
 // 状态机（prepare_detach → RenderPre 确认序 → ready）。loading 旁路按 P3b-2 准入矩阵
 // 经 Adapter 探针判定，仅在读档转换窗口内放行。
-// 临时诊断（diag build）：hook:SAVE_Save 暂不注册，普通保存不经 QoL 协调（直走原版）。
 
 const contracts::QolSaveTransactionPort* g_save_tx = nullptr;
 const contracts::QolGameHost* g_game = nullptr;
@@ -663,9 +662,7 @@ int32_t logic_clock_frame(int64_t frame, void*) {
 
 // hook:SAVE_Save handler。游戏可见 int = 原版真实返回（invoked=1）；
 // 协调器未执行原版（prepare 失败/旁路拒绝）返回 0（invoked=0，fail-closed）。
-// 临时诊断（diag build）：本 wrapper 暂不从 kResources 注册，仅保留编译；
-// 正式修复恢复 hook:SAVE_Save 声明后重新生效。
-[[maybe_unused]] int save_save_wrapper() {
+int save_save_wrapper() {
     if (!main_thread_now()) {
         CS_LOG_INFO(kCoreSaveLogDomain, "diag save_return_zero reason=not_main_thread");
         return 0;
@@ -852,9 +849,7 @@ void select_char_back_wrapper() {
 // /可能被隐藏段绕过，未命中不得阻断候选）。返回非 1（文件成功但挂接/地图阶段失败等）
 // 标记 load_failed，由紧随的 ProcessMapChange settle 同帧收敛；失败尾跳不回本 wrapper
 // 时由下一 settle（file attempt 已标记）或看门狗收敛。
-// 临时诊断（diag build）：本 wrapper 暂不从 kResources 注册，仅保留编译；正式修复
-// 恢复 hook:SAVE_Load 声明后重新生效。
-[[maybe_unused]] int save_load_entry_wrapper() {
+int save_load_entry_wrapper() {
     CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_enter caller=%p",
                 __builtin_return_address(0));
     if (g_backup_save_load == nullptr) {
@@ -898,9 +893,7 @@ int save_load_file_return_impl(int result) {
     return result;
 }
 
-// 临时诊断（diag build）：本 wrapper 暂不从 kResources 注册，仅保留编译；正式修复
-// 恢复 hook:SAVE_LoadFile 声明后重新生效。
-[[maybe_unused]] int save_load_file_wrapper() {
+int save_load_file_wrapper() {
     CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_file_enter caller=%p",
                 __builtin_return_address(0));
     if (g_backup_save_load_file == nullptr) {
@@ -939,9 +932,7 @@ bool save_load_characters_candidate_impl() {
     return marked;
 }
 
-// 临时诊断（diag build）：本 wrapper 暂不从 kResources 注册，仅保留编译（测试缝
-// save_load_character_all_for_test 直调）；正式修复恢复 hook 声明后重新生效。
-[[maybe_unused]] void save_load_character_all_wrapper() {
+void save_load_character_all_wrapper() {
     CS_LOG_INFO(kCoreSaveLogDomain, "diag load_characters_enter caller=%p",
                 __builtin_return_address(0));
     if (g_backup_load_character_all == nullptr) return;
@@ -1451,9 +1442,19 @@ void plugin_deactivate(contracts::PluginContext& ctx);
 int32_t save_on_resource_ready_trampoline(const char* resource_id, void* backup);
 
 const contracts::ResourceClaim kResources[] = {
-    // 临时诊断（diag build）：hook:SAVE_Save 暂不注册——验证 C18Q 钻石 pair capture
-    // 是否被 QoL 的 SAVE_Save hook 截断。普通保存不再由 QoL 协调，属预期诊断态；
-    // 正式修复后恢复本项与 kResourceCount。
+    {"hook:SAVE_Save",
+     "F_SAVE_VMA",
+     contracts::ResourceMechanism::kEntryHook,
+     contracts::ResourcePolicy::kPrivate,
+     contracts::ResourceRequirement::kRequired,
+     contracts::ResourceFailure::kFailClosed,
+     true,
+     "core.save",
+     "SAVE_Save 是全部原版/自动保存的唯一写盘入口；接管后联合保存经协调器执行，"
+     "读档期调用走 loading 旁路矩阵",
+     nullptr,
+     0,
+     reinterpret_cast<void*>(&save_save_wrapper)},
     {"hook:GAME_StartResumeGame",
      "F_GAME_START_RESUME_GAME_VMA",
      contracts::ResourceMechanism::kEntryHook,
@@ -1493,10 +1494,20 @@ const contracts::ResourceClaim kResources[] = {
      0,
      reinterpret_cast<void*>(&select_char_back_wrapper)},
     // ---- 同帧读档确认（save-serial-confirm）----
-    // 临时诊断（diag build，二分）：只恢复 hook:SAVE_LoadFile（SAVE_Save /
-    // SAVE_LoadCharacterAll / SAVE_Load 维持不注册）——四 hook 全移除时 pair=1，
-    // 逐步恢复定位截断源：本轮 pair=0 → SAVE_LoadFile 是截断源；pair=1 → 本轮恢复
-    // hook:SAVE_Load。正式修复后按结论恢复并回退 kResourceCount。
+    {"hook:SAVE_Load",
+     "elf-export:SAVE_Load",
+     contracts::ResourceMechanism::kEntryHook,
+     contracts::ResourcePolicy::kPrivate,
+     contracts::ResourceRequirement::kRequired,
+     contracts::ResourceFailure::kFailClosed,
+     true,
+     "core.save",
+     "读档总入口（诊断 + 已知失败标记）：返回非 1 标记 load_failed 供 settle 同帧收敛；"
+     "candidate 不依赖本 hook（c18q 为间接调用）；跨变体按 elf-export 名解析，缺符号 "
+     "fail-closed",
+     nullptr,
+     0,
+     reinterpret_cast<void*>(&save_load_entry_wrapper)},
     {"hook:SAVE_LoadFile",
      "elf-export:SAVE_LoadFile",
      contracts::ResourceMechanism::kEntryHook,
@@ -1511,10 +1522,20 @@ const contracts::ResourceClaim kResources[] = {
      nullptr,
      0,
      reinterpret_cast<void*>(&save_load_file_wrapper)},
-    // 临时诊断（diag build）：hook:SAVE_LoadCharacterAll 暂不注册——验证 C18Q
-    // pair=0 是否由本 hook/bypass 造成（上一步已排除 SAVE_Save）。候选与 bypass
-    // scope 不再建立，读档确认由 load_failed 或看门狗收敛，属预期诊断态；正式
-    // 修复后恢复本项并回退 kResourceCount。
+    {"hook:SAVE_LoadCharacterAll",
+     "elf-export:SAVE_LoadCharacterAll",
+     contracts::ResourceMechanism::kEntryHook,
+     contracts::ResourcePolicy::kPrivate,
+     contracts::ResourceRequirement::kRequired,
+     contracts::ResourceFailure::kFailClosed,
+     true,
+     "core.save",
+     "成功候选（原版挂接正常返回后才建立）+ loading bypass scope 收窄到本函数入口→返回"
+     "（只在 SAVE_LoadFile 成功后被直接调用；覆盖内部唯一 bl SAVE_Save）；scope 占用"
+     "（重入/嵌套）拒绝执行且不置位候选",
+     nullptr,
+     0,
+     reinterpret_cast<void*>(&save_load_character_all_wrapper)},
     {"hook:GAMESTATE_ProcessMapChange",
      "elf-export:GAMESTATE_ProcessMapChange",
      contracts::ResourceMechanism::kEntryHook,
