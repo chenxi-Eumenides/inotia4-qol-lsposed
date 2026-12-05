@@ -852,7 +852,9 @@ void select_char_back_wrapper() {
 // /可能被隐藏段绕过，未命中不得阻断候选）。返回非 1（文件成功但挂接/地图阶段失败等）
 // 标记 load_failed，由紧随的 ProcessMapChange settle 同帧收敛；失败尾跳不回本 wrapper
 // 时由下一 settle（file attempt 已标记）或看门狗收敛。
-int save_load_entry_wrapper() {
+// 临时诊断（diag build）：本 wrapper 暂不从 kResources 注册，仅保留编译；正式修复
+// 恢复 hook:SAVE_Load 声明后重新生效。
+[[maybe_unused]] int save_load_entry_wrapper() {
     CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_enter caller=%p",
                 __builtin_return_address(0));
     if (g_backup_save_load == nullptr) {
@@ -896,7 +898,9 @@ int save_load_file_return_impl(int result) {
     return result;
 }
 
-int save_load_file_wrapper() {
+// 临时诊断（diag build）：本 wrapper 暂不从 kResources 注册，仅保留编译；正式修复
+// 恢复 hook:SAVE_LoadFile 声明后重新生效。
+[[maybe_unused]] int save_load_file_wrapper() {
     CS_LOG_INFO(kCoreSaveLogDomain, "diag save_load_file_enter caller=%p",
                 __builtin_return_address(0));
     if (g_backup_save_load_file == nullptr) {
@@ -1489,34 +1493,11 @@ const contracts::ResourceClaim kResources[] = {
      0,
      reinterpret_cast<void*>(&select_char_back_wrapper)},
     // ---- 同帧读档确认（save-serial-confirm）----
-    {"hook:SAVE_Load",
-     "elf-export:SAVE_Load",
-     contracts::ResourceMechanism::kEntryHook,
-     contracts::ResourcePolicy::kPrivate,
-     contracts::ResourceRequirement::kRequired,
-     contracts::ResourceFailure::kFailClosed,
-     true,
-     "core.save",
-     "读档总入口（诊断 + 已知失败标记）：返回非 1 标记 load_failed 供 settle 同帧收敛；"
-     "candidate 不依赖本 hook（c18q 为间接调用）；跨变体按 elf-export 名解析，缺符号 "
-     "fail-closed",
-     nullptr,
-     0,
-     reinterpret_cast<void*>(&save_load_entry_wrapper)},
-    {"hook:SAVE_LoadFile",
-     "elf-export:SAVE_LoadFile",
-     contracts::ResourceMechanism::kEntryHook,
-     contracts::ResourcePolicy::kPrivate,
-     contracts::ResourceRequirement::kRequired,
-     contracts::ResourceFailure::kFailClosed,
-     true,
-     "core.save",
-     "加载尝试两相标记：入口记录 attempt（pending kResume + 当前槽匹配）、返回落 "
-     "file_loaded/load_failed（失败是普通返回，同帧收敛判据）；SAVE_Load 内部唯一 "
-     "bl SAVE_LoadFile@0x12abc4，七变体同构",
-     nullptr,
-     0,
-     reinterpret_cast<void*>(&save_load_file_wrapper)},
+    // 临时诊断（diag build）：hook:SAVE_Load 与 hook:SAVE_LoadFile 暂不注册——验证
+    // C18Q pair=0 是否由这两个 load hook 造成（前两步已排除 SAVE_Save 与
+    // SAVE_LoadCharacterAll）。game 原生读档完全不被 core.save 改写；候选/失败标记
+    // 不再产生，读档确认由 600 帧看门狗收敛，属预期诊断态；正式修复后恢复本两项
+    // 并回退 kResourceCount。
     // 临时诊断（diag build）：hook:SAVE_LoadCharacterAll 暂不注册——验证 C18Q
     // pair=0 是否由本 hook/bypass 造成（上一步已排除 SAVE_Save）。候选与 bypass
     // scope 不再建立，读档确认由 load_failed 或看门狗收敛，属预期诊断态；正式

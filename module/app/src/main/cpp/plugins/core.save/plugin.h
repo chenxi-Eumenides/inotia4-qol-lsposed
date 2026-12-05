@@ -5,7 +5,7 @@
 
 namespace qol::features::core_save {
 
-inline constexpr uint32_t kResourceCount = 7;
+inline constexpr uint32_t kResourceCount = 5;
 const contracts::PluginDescriptor& plugin_descriptor();
 
 }  // namespace qol::features::core_save
