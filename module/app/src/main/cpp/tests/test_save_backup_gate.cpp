@@ -20,6 +20,7 @@
 #include "host/owner_identity.h"
 #include "infra/slot_operation_gate.h"
 #include "infra/store.h"
+#include "contracts/ui.h"
 #include "plugins/save_backup/api/commands.h"
 #include "plugins/save_backup/bundle.h"
 #include "plugins/save_backup/backup_files.h"
@@ -72,6 +73,23 @@ QolResult fake_warehouse_state(QolTargetFeatureState* out) {
     if (out == nullptr) return contracts::error(kQolErrInvalidArgument, "bad", 3);
     *out = static_cast<QolTargetFeatureState>(g_test_warehouse_state);
     return contracts::ok();
+}
+
+// ---- UI adapter：仅 screen_name 参与（导入门禁的原生存档选择页检查）----
+std::string g_test_screen_name;
+bool g_screen_name_fails = false;
+QolResult fake_screen_name(const char** out) {
+    if (g_screen_name_fails) return contracts::error(kQolErrNotReady, "not ready", 9);
+    if (out == nullptr) return contracts::error(kQolErrInvalidArgument, "bad", 3);
+    *out = g_test_screen_name.c_str();
+    return contracts::ok();
+}
+
+// 非 const 对象：用例内可动态置空/恢复 screen_name（sdk.ui 是 const 指针）。
+QolUiAdapter& fake_ui_adapter() {
+    static QolUiAdapter ui{};
+    ui.screen_name = &fake_screen_name;
+    return ui;
 }
 
 QolGameHost& fake_game_host() {
@@ -270,6 +288,7 @@ QolResult current_slot_fn(int32_t* out_slot) {
 
 QolHostSdk& fake_sdk() {
     static QolHostSdk sdk{};
+    sdk.ui = &fake_ui_adapter();
     static const contracts::QolSlotOperationApi operation_api{
         {sizeof(contracts::QolSlotOperationApi), 1, 1}, nullptr, &op_acquire,
         &op_set_referenced, &op_refresh, &op_release, &op_import, &op_delete,
@@ -814,6 +833,42 @@ int main() {
               std::string::npos);
         g_world_state_fails = false;
         g_current_slot = -1;
+        g_world_state = 4;
+    }
+
+    // ---- 导入门禁：主菜单内的原生存档选择页（main_menu_save_slot）禁止导入 ----
+    {
+        const std::string dat_before = read_file(dat_path);
+        // state=4 + 原生存档选择页 → 拒绝，dat 不变。
+        g_test_screen_name = "main_menu_save_slot";
+        g_world_state = 4;
+        g_current_slot = -1;
+        CHECK(save_backup_import_json("ffffffffffff", 0).find(
+                  "import requires leaving save slot screen") != std::string::npos);
+        CHECK(read_file(dat_path) == dat_before);
+        // 其他 screen 继续放行。
+        g_test_screen_name = "settings";
+        CHECK(save_backup_import_json("ffffffffffff", 0).find("backup not found") !=
+              std::string::npos);
+        g_test_screen_name = "main_menu";
+        CHECK(save_backup_import_json("ffffffffffff", 0).find("backup not found") !=
+              std::string::npos);
+        // state!=4 时仍按现有拒绝，screen 无关。
+        g_test_screen_name = "main_menu_save_slot";
+        g_world_state = 5;
+        CHECK(save_backup_import_json("ffffffffffff", 0).find("import requires main menu") !=
+              std::string::npos);
+        // screen 查询不可用（函数缺失/失败）→ 不误拒，继续现有行为。
+        g_world_state = 4;
+        g_screen_name_fails = true;
+        CHECK(save_backup_import_json("ffffffffffff", 0).find("backup not found") !=
+              std::string::npos);
+        fake_ui_adapter().screen_name = nullptr;
+        CHECK(save_backup_import_json("ffffffffffff", 0).find("backup not found") !=
+              std::string::npos);
+        fake_ui_adapter().screen_name = &fake_screen_name;
+        g_screen_name_fails = false;
+        g_test_screen_name.clear();
         g_world_state = 4;
     }
 

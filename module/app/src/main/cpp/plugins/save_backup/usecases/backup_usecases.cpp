@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "../feature.h"
+#include "contracts/ui.h"
 #include "../backup_files.h"
 #include "../bundle.h"
 #include "contracts/slot_operation.h"
@@ -138,7 +139,25 @@ bool import_allowed_now(std::string& err) {
         int32_t state = -1;
         const QolResult world = save_backup::state::snapshot().world_facts->state(&state);
         if (qol::contracts::succeeded(world)) {
-            if (state == 4) return true;
+            if (state == 4) {
+                // 主菜单内的原生存档选择页面（main_menu_save_slot）禁止 HTTP 导入：
+                // 原生存档操作进行中，导入会与槽文件读写冲突。screen 查询不可用时不误拒。
+                const auto* ui = save_backup::state::snapshot().sdk != nullptr
+                                     ? save_backup::state::snapshot().sdk->ui
+                                     : nullptr;
+                if (ui != nullptr && ui->screen_name != nullptr) {
+                    const char* screen = nullptr;
+                    if (qol::contracts::succeeded(ui->screen_name(&screen)) &&
+                        screen != nullptr &&
+                        std::strcmp(screen, "main_menu_save_slot") == 0) {
+                        SB_LOG_WARN("save backup import gate: native save slot screen "
+                                    "reason=save_slot_screen");
+                        err = "import requires leaving save slot screen";
+                        return false;
+                    }
+                }
+                return true;
+            }
             SB_LOG_WARN("save backup import gate: world state=%d (not main menu) reason=not_main_menu", state);
             err = "import requires main menu";
             return false;
