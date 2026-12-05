@@ -34,7 +34,7 @@
 |---|---|---|
 | L0 | `model/types.h`、`bundle.*`、`backup_files.*`、`rollback.h` | 结果/错误类型、bundle 纯逻辑、快照收集、回滚结果 |
 | L1 | `state/state.*` | 运行期上下文、map names 快照、槽元数据快照、职业名表 |
-| L2 | `persistence/persistence.*`、`port/save_port.*` | 文件原语/目录/bundle 枚举；游戏 load/encrypt/free/stale 端口 |
+| L2 | `persistence/persistence.*`、`port/save_port.*`、`port/i4save_port.*` | 文件原语/目录/bundle 枚举；游戏 load/encrypt/free/stale 端口；c18q i4save 原生包端口 |
 | L3 | `transaction/transactions.*` | 导入事务、删除事务、回滚、trash 恢复、槽操作门 |
 | L4 | `usecases/backup_usecases.*`、`usecases/meta_backfill.*` | 导出/列表/条目/导入/删除/自动备份/回填用例 |
 | L6 | `plugin.cpp`、`api/commands.h`、`api/json_codec.*`、`ui/*`、`feature.cpp/h`、`settings_contribution.*` | 生命周期、HTTP、typed command、JSON、面板、公共 API 适配 |
@@ -175,24 +175,24 @@ Kotlin postAndAwait
 
 ### 5.4 bundle 格式
 
-- 大端分段，magic `QSB1`，当前 v5；解析兼容 v1/v2/v3/v4。
-- v3：`header | origLen | origPlain | moduleLen | module | warehouseLen | warehouseBlob | metaLen | metaJson | crc32`。
+- 大端分段，magic `QSB1`，当前 v6；解析兼容 v1–v5。
+- v3：`header | origLen | origPlain | moduleLen | module | warehouseLen | warehouseBlob | metaLen | metaJson | crc32`。warehouse 段即 monster 个人仓库（wh4 格式；rampage 复用同格式）。
 - v4：在 v3 warehouse 段后增加 `c18Len | normalizedC18Image`，再接 `metaLen | metaJson | crc32`；无 C18 image 时 `c18Len=0`。
-- v5：在 C18 段后增加固定的 C18Q 伴生段：
+- v5：在 C18 段后增加固定的 C18Q 伴生段（历史遗留）：
   `u8 flags | u8[3] reserved | u32 i4sumLen | i4sum | u32 gemsLen | gems | u32 prefixCount | [u16 nameLen | name | u32 dataLen | data]...`
-  再接 `metaLen | metaJson | crc32`。flags bit0=i4sum、bit1=gems、bit2=prefix，managed 时三位全置；未托管时 flags=0、三段为空。
+  再接 `metaLen | metaJson | crc32`。c18q 改走 i4save 后导出恒写 canonical 空结构（flags=0、三段空）；旧 v5 备份的该段解析只消费字节供 checksum，**内容不再导入**（不做旧 v5 C18Q 兼容）。
+- v6：在 C18Q 段后追加 i4save 原生包段（c18q 专用，opaque 原始字节）：`u32 i4saveLen | i4saveBytes`；`i4saveLen=0` 表示无包。i4save 段不加加密标志，导入原样交给 `i4transfer_import`。
 - C18 normalized image 保存 source version label、source slot、96/192 source record_count、header `+0x10..+0x12` 保留字节和 opaque records；其他原生 header 字段在导入时按目标重建，不保存另一文件族副本。
-- C18Q 三段保存 `.i4sum`、`i4_gems`、`prefix` 文件族的原始字节，不解析格式。导入时按类处理：bundle 有该类数据则接管（snapshot 后原子写），缺失则跳过且不删除目标旧文件（auto_create，游戏保存时自建）；prefix 在 bundle 有文件时先删除目标多余 prefix 再写入。
-- v2：warehouse 段无 flags；v1：无 warehouse 段；v1–v4 的分段字节布局与 checksum 公式保持兼容。
-- `checksum`：v2 起 `sha256(origPlain ‖ module ‖ warehouseBlob)[0:12]`（v2 引入仓库段时即如此，v3 只改段内编码）；v1 无仓库段（空 blob，等价旧公式）；v4 再追加 `normalizedC18Image`；v5 再追加 C18Q 段原始字节。
-- `metaJson` 字段：`source_slot`、`export_time`、`map_id`、`hero_level`、`hero_index`、`save_version`、`save_time`、`original_sha256`、`module_sha256`、`checksum`、`class_idx`、`class_name`、`warehouse_count`、`warehouse_sha256`、`module_state`。主档解密失败降级导出时在末尾追加 `dat_cipher:1`（`origPlain` 为原始密文字节）；正常导出不含该字段。
+- v2：warehouse 段无 flags；v1：无 warehouse 段；v1–v5 的分段字节布局与 checksum 公式保持兼容。
+- `checksum`：v2 起 `sha256(origPlain ‖ module ‖ warehouseBlob)[0:12]`（v2 引入仓库段时即如此，v3 只改段内编码）；v1 无仓库段（空 blob，等价旧公式）；v4 再追加 `normalizedC18Image`；v5 再追加 C18Q 段原始字节；v6 再追加 i4save 段原始字节。
+- `metaJson` 字段：`source_slot`、`export_time`、`map_id`、`hero_level`、`hero_index`、`save_version`、`save_time`、`original_sha256`、`module_sha256`、`checksum`、`class_idx`、`class_name`、`warehouse_count`、`warehouse_sha256`、`module_state`。主档解密失败降级导出时追加 `dat_cipher:1`（`origPlain` 为原始密文字节）；携带 i4save 包时追加 `i4save_source_slot` 与 `i4save_orig_sha256`（同快照凭证）；正常无包导出不含这些字段。
 - 原版明文块 0/1/2：块表、Information、Player、CharacterInfo；主角等级/职业取 CharacterInfo 第 0 条记录。
 
 ## 6. 业务流程
 
 ### 6.1 导出
 
-1. 取槽明文（`save.facts.load_data`）、sidecar、wh4 伴生文件；C18 image 只看文件是否存在：per-slot `C18Lwh{N}.dat`/`C18Lbag{N}.dat` 存在即收集（`C18Lwh` 优先），都不存在时回退 shared `C18Lbag.dat`；不看游戏变体/版本标签，布局由文件头 record count 决定；source version 标签由 record count 合成（192→`v507`，96→`v521`）。C18Q 伴生 `save{N}.dat.i4sum`、`i4_gems_{N}.dat` 与 `prefix{N}.*` 同样只看文件是否存在，不按游戏变体过滤（文件存在就备份；三类全空时 managed=false，不生成 managed 段，见 §6.2.2）。主档解密读取失败时降级导出 `save{N}.dat` 原始密文字节并置 `dat_cipher:1`（WARN），不整次失败；原始字节也读不到才失败。
+1. 取槽明文（`save.facts.load_data`）、sidecar、monster（wh4 格式）伴生文件；C18 image 只看文件是否存在：per-slot `C18Lwh{N}.dat`/`C18Lbag{N}.dat` 存在即收集（`C18Lwh` 优先），都不存在时回退 shared `C18Lbag.dat`；不看游戏变体/版本标签，布局由文件头 record count 决定；source version 标签由 record count 合成（192→`v507`，96→`v521`）。c18q 变体不收集 C18Q 散文件（`.i4sum`/gems/prefix 已退出本模块管理）。主档解密读取失败时降级导出 `save{N}.dat` 原始密文字节并置 `dat_cipher:1`（WARN），不整次失败；原始字节也读不到才失败。
 2. 有外部 wh4 时尝试剥离 block3 内嵌 `WH96v002` 段。
 3. C18 文件严格校验 magic/version/count/slot/精确长度；记录体保持 opaque。C18 image 按原始文件字节读取，不调用会 `system()` 复制文件的游戏 selector，也不调用 `SAVE_Save` / C18 helper 改写当前槽；C18 文件无设备密钥加密证据，不做加解密。
 4. 计算 checksum、构造 meta/bundle、CRC32。
@@ -205,7 +205,7 @@ Kotlin postAndAwait
 1. 主菜单门禁（`world.facts.state==4`，失败回退 `current_slot`）。
 2. 按内部 checksum 定位 bundle；校验 payload checksum、`module_state`；meta `dat_cipher=1`（主档为密文的降级导出）时整包拒绝，不做任何写入/回滚。
 3. 读取当前 `game_identity` 判定目标 C18 文件族：目标是 C18 且布局已知时，带 C18 image 的备份按目标布局转换。目标不是 C18、身份不可读或 C18 版本布局未知时，跳过 C18 数据（无法确定 `C18Lbag/C18Lwh` 目标路径，WARN 后不写 C18 文件，目标已有 C18 文件保持原字节）并继续导入。bundle 没有 C18 image 时按缺失处理（auto_create 跳过，不再物化空背包镜像）。变体/版本差异本身不导致导入失败；C18 转换或写盘失败仍按事务回滚报错。
-4. 取目标槽 lease；预加密 dat；bundle 携带 wh4 时逐项预加密（补目标槽、重算 wh4 `+0x38`、往返自检），不再按目标 `warehouse_companion_file_state` gate；单项重加密失败或密文本机解不开时跳过该文件并 WARN（decrypt_failed），不整包失败。
+4. 取目标槽 lease；预加密 dat；bundle 携带 monster（wh4 格式）仓库段时逐项预加密（补目标槽、重算 wh4 `+0x38`、往返自检），以段内每项 flags 为准，不按目标 `warehouse_companion_file_state` gate；单项重加密失败或密文本机解不开时跳过该文件并 WARN（decrypt_failed），不整包失败。
 5. 目标槽现存 dat/sidecar/C18 活动文件复制或快照到 `.rollback/`。
 6. 原子写 dat → sidecar → wh4 → C18 活动文件；失败按逆序回滚，C18 回滚记录包含原文件存在状态与原字节。
 7. 成功后清理回滚副本；`save_backup::port::mark_stale()`；返回 `BackupMeta`。
@@ -218,27 +218,25 @@ Kotlin postAndAwait
 - 历史 v514/v520→v586 未发现 `bagN`→`whN` 游戏迁移；此备份行为是用户确认的单 image 规范化策略，不表示游戏本身会迁移。
 - `data_dir/C18Lbag.dat` 只作为 primary 缺失时的只读 shared fallback，fallback header 可为 96 或 192 条；导入时 materialize 到目标版本 per-slot primary。目标不是 C18 或布局未知时整段跳过，不写任何 C18 文件；目标已有文件保持原字节。导出时 primary 与 shared 都不存在时该槽不产生 C18 image（不报错）；文件存在但损坏（magic/count/长度不符或非普通文件）时导出失败。导入旧备份（bundle 无 image）时按缺失处理（auto_create 跳过，游戏保存时自建），不生成空背包文件。
 
-### 6.2.2 C18Q 伴生文件
+### 6.2.2 c18q i4save 原生包
 
-- 收集与接管只看文件是否存在，不按 `game_identity` 变体过滤：非 c18q 变体上存在的 `.i4sum`/gems/prefix 同样入包（目标变体不用时惰性保留，切回该变体时可用）。三类全空时 `managed=false`，bundle 编码为 canonical 空段，导入不接管不删除。
-- 文件：
-  - `save_dir/save{N}.dat.i4sum`：主档校验/摘要伴生文件，原始字节。
-  - `data_dir/i4_gems_{N}.dat`：独立宝石存档，原始字节。
-  - `data_dir/prefix{N}.dat`、`.a.dat`、`.b.dat`、`.{c}.dat`、`.a.bind`、`.b.bind`：前缀文件族，原始字节；按 `prefix{N}.` 边界收集，避免命中 `prefix10.*`。
-- 导出时 `managed` 按实际收集结果置位（任一类非空即 true）；导入时按类处理：bundle 有该类数据则 snapshot 后原子写（接管），缺失则跳过且不删除目标旧文件（auto_create，INFO 日志）；prefix 在 bundle 有文件时先删除目标多余 prefix 再写入，bundle 无 prefix 时不触碰目标 prefix。prefix 跨槽导入时把源名 `prefix{source_slot}.` 前缀改写为 `prefix{target_slot}.`（DEBUG 日志），stale 比较/快照/写盘/回滚全部用目标名；改写后名字不合法则整次导入失败回滚。
-- 导入/删槽与 dat/sidecar/wh4/C18 使用同一槽操作 lease 和 `.rollback/`/`.sb-trash-<id>` 事务；失败逆序恢复。
-- `.i4save` 导出/导入族（c18q `libi4ext` 的 `i4transfer_export/import`，`export_slot%u.i4save`/`import_slot%d.i4save`）当前不纳入 bundle：原生 API 依赖运行时槽状态（`i4xt_recover`/`i4snp_capture_at`），调用契约未确认；bundle 设计预留 opaque 原生包条目（name+flags+bytes），确认后按变体接入。
+- c18q 变体只走 i4save 原生路径：导出调 `libi4ext` 的 `i4transfer_export`（`export_slot{N+1}.i4save`）生成 opaque 原始包放入 v6 段；`.i4sum`/`i4_gems_N.dat`/`prefixN.*` 散文件不再导出/导入（已退出本模块管理）。其他变体忽略 i4save 段，散文件逻辑不变。
+- 导出时机（全部满足才生成 native package；否则 WARN 跳过、原版文件照常导出）：源变体 c18q、`libi4ext` 已加载且 ABI 可解析、主菜单 state==4、`current_slot==-1`、不在 `main_menu_save_slot` 页。
+- i4save 与 orig 同快照：导出前后各取一次 `save{N}.dat` 密文文件 hash，不一致则 i4save 作废（WARN `dat_changed`）；meta 记 `i4save_source_slot` 与 `i4save_orig_sha256`（orig_plain 摘要）作为同快照凭证。
+- 导入（仅 c18q 目标 + v6 i4save 段非空）：先由模块事务覆盖原版文件（dat/sidecar/monster/C18），再把 `import_slot{N+1}.i4save` 写入 `external_dir/qol/.i4save-tmp` 并调 `i4transfer_import`（key=`HubSave_GetKey()`，len=strnlen(key,64)；空/0/≥64 前置拒绝 `i4save key unavailable`）；最终主档以 i4save 为准。凭证校验（sha256(orig_plain)==`i4save_orig_sha256` 且 `i4save_source_slot`==bundle 头槽位）不匹配时跳过 i4save 并 WARN，只用 orig。native 失败时保留本次已写的原版文件作为回退，返回 `i4save import failed`；成功后清 `libi4ext` restart flag（`+0x279180`），清失败返回 `i4save flag clear failed`。
+- 旧备份（v1–v5，无 i4save 段）导入 c18q：只写原版文件，不写任何 C18Q 散文件（auto_create，游戏保存时自建）。
+- ABI（v1.45 ELF VMA，符号跨 c18q 版本导出，dlsym 按名解析优先，失败回退 dl_iterate_phdr+偏移）：`i4transfer_export`@`0xf154c`、`i4transfer_import`@`0xf1cc8`；restart flag `+0x279180`（.bss）。函数本体不做时机检查，调用方必须检查。
 
 ### 6.3 删除
 
 - 删备份：checksum 定位 → 重算 payload checksum → `unlink` 单文件。
-- 删槽：dat、sidecar、wh4、该槽 per-slot C18 文件与 C18Q 伴生文件分别移入同文件系统 `.sb-trash-<id>/`，写 `.trash-<id>.index`，全部成功后统一 unlink；失败移回；启动时 `save_backup_recover_deletes` 恢复。共享 `data_dir/C18Lbag.dat` 不属于单槽（游戏 selector 的全局 fallback），不删除。
-- 游戏内删档 hook：原函数返回后调用 `save_backup_slot_deleted_sync`，清理该槽 sidecar/wh4/per-slot C18/C18Q 文件并 `mark_stale`。面板/HTTP 删槽（`delete_slot_json`）同样处理 C18Q 伴生文件。
+- 删槽：dat、sidecar、wh4、该槽 per-slot C18 文件分别移入同文件系统 `.sb-trash-<id>/`，写 `.trash-<id>.index`，全部成功后统一 unlink；失败移回；启动时 `save_backup_recover_deletes` 恢复。共享 `data_dir/C18Lbag.dat` 不属于单槽（游戏 selector 的全局 fallback），不删除。C18Q 散文件不再由本模块管理，删槽不清理。
+- 游戏内删档 hook：原函数返回后调用 `save_backup_slot_deleted_sync`，清理该槽 sidecar/wh4/per-slot C18 文件并 `mark_stale`。
 
 ### 6.4 自动备份
 
 - `save.pre_save` 观察者在保存写盘前触发。
-- 以 dat/sidecar/wh4、C18 per-slot 文件及 C18Q 伴生文件（`.i4sum`/gems/prefix）的 size+mtime 指纹判断是否跳过；无 per-slot 文件时以 shared `C18Lbag.dat` 的 size+mtime 参与指纹。C18Q 文件不存在也记录存在位，避免 absent↔present 变化被漏判。
+- 以 dat/sidecar/wh4、C18 per-slot 文件的 size+mtime 指纹判断是否跳过；无 per-slot 文件时以 shared `C18Lbag.dat` 的 size+mtime 参与指纹。C18Q 散文件不参与指纹（已退出本模块管理）。
 - 每槽一份 `autosave_sN.qol.bak` 原子覆盖；失败只记 WARN，不阻断保存。
 - 自动备份不进入 `backups/` 顶层列表、去重、导入、删除扫描。
 
@@ -298,7 +296,11 @@ Kotlin postAndAwait
 | `warehouse read failed` / `warehouse file too large` / `warehouse limit exceeded` | wh4 收集/容量失败 |
 | `load failed` | 明文读取失败（降级读原始字节也失败时导出报此错误） |
 | `save data decrypt failed` | 导入 meta `dat_cipher=1` 的降级导出 bundle（主档为密文，整包拒绝） |
-| `invalid C18Q prefix name` | prefix 跨槽改写后的目标名不合法 |
+| `i4save key unavailable` | c18q 原生包导入时 Hub key 缺失/长度非法 |
+| `i4save temp dir unavailable` | external_dir/qol/.i4save-tmp 不可建 |
+| `i4save temp write failed` | import_slot{N}.i4save 落盘失败 |
+| `i4save import failed` | i4transfer_import 返回非 1（本次已写的原版文件保留作为回退） |
+| `i4save flag clear failed` | libi4ext restart flag 清零失败 |
 | `game identity unavailable` / `C18 game version unsupported` | 导入时目标身份不可读、非 C18 或布局未知导致 C18 段拒绝（导出侧不再产生这两个错误；导出按文件存在驱动） |
 | `C18 data directory unavailable` | 导入写 C18 活动文件时无法从 Native init 的动态 `data_dir` 定位 |
 | `C18 bag file unreadable or corrupt` | 导出收集到的 C18 文件非普通文件或 header/count/长度不符合证据（per-slot 与 shared 都不存在时不报错、不产生 image） |
@@ -306,7 +308,7 @@ Kotlin postAndAwait
 | `command unavailable` | typed command 未注册/post 失败 |
 | `ticket unavailable` / `ticket timeout` | Kotlin 票据回取失败/超时 |
 
-目标变体不支持的 C18 image、bundle 缺失的 C18/C18Q/wh4 类与解不开的 wh4 密文项属于跳过项，不是错误：导入仍成功返回 `BackupMeta`，只写日志说明跳过原因（缺失类记 `auto_create skip`，解密失败记 `decrypt_failed`）；目标槽已有对应文件保持原字节。
+目标变体不支持的 C18 image、bundle 缺失的 C18/wh4 类与解不开的 wh4 密文项属于跳过项，不是错误：导入仍成功返回 `BackupMeta`，只写日志说明跳过原因（缺失类记 `auto_create skip`，解密失败记 `decrypt_failed`）；目标槽已有对应文件保持原字节。i4save 快照凭证不匹配同样跳过（WARN `i4save_snapshot_mismatch`，只用 orig）。
 
 L4 用 `Outcome<T>`/`BackupError`；`api/json_codec` 负责映射到上述文案与 HTTP 形状。
 
@@ -314,9 +316,9 @@ L4 用 `Outcome<T>`/`BackupError`；`api/json_codec` 负责映射到上述文案
 
 当前基线（2026-12-05；备份文件策略阶段 A——文件存在即备份、逐级降级、缺失 auto_create）：
 
-- `save_backup_gate_tests`：**490 passed / 0 failed**（含 L6 typed command payload/票据 ACK 契约、跨版本变体数据跳过用例、非 c18q C18Q 收集、主档 raw 降级导出/导入拒绝、prefix 跨槽重命名、缺失类不删目标、wh4 写回与解密失败跳过）。
+- `save_backup_gate_tests`：**529 passed / 0 failed**（含 L6 typed command payload/票据 ACK 契约、跨版本变体数据跳过用例、主档 raw 降级导出/导入拒绝、wh4 写回与解密失败跳过、c18q i4save 原生包导出/导入/失败降级/同快照凭证）。
 - `host_tests`：**7640 passed / 0 failed**。
-- `save_warehouse_validate_tests`：**421 passed / 0 failed**；`save_backup_rollback_tests` 通过。
+- `save_warehouse_validate_tests`：**306 passed / 0 failed**；`save_backup_rollback_tests` 通过。
 - `check_arch`：layers/offsets/jni/resources/symbols/http_routes/log_policy 全绿。
 - Android Debug：`scripts/build-debug.sh` 成功（2026-12-05，APK `output/inotia4_qol_lsposed_debug_2612051804_84b6dbc9f8b9.apk`）。
 
@@ -339,7 +341,8 @@ L4 用 `Outcome<T>`/`BackupError`；`api/json_codec` 负责映射到上述文案
 | 公共 API facade（40 行）、测试 seam | `feature.cpp`、`feature.h` |
 | 结果/错误/请求响应类型 | `model/types.h` |
 | bundle 编解码、checksum、明文摘要、warehouse 编解码/重加密 | `bundle.*` |
-| 槽快照收集（dat/sidecar/wh4） | `backup_files.*` |
+| 槽快照收集（dat/sidecar/wh4/C18） | `backup_files.*` |
+| c18q i4save 原生包导出/导入时机与事务 | `usecases/backup_usecases.cpp`、`transaction/transactions.cpp` |
 | 上下文/快照/map names/槽元数据/职业名 | `state/state.*` |
 | 文件原语/目录定位/bundle 枚举/自动备份路径 | `persistence/persistence.*` |
 | 游戏 load/encrypt/free/stale/warehouse helpers | `port/save_port.*` |

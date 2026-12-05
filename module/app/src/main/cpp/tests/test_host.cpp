@@ -1917,9 +1917,9 @@ static void test_save_backup_bundle_roundtrip() {
                              "\"module_sha256\":\"cd34\",\"checksum\":\"89abcdef0123\"}";
     std::vector<uint8_t> bundle;
     sb::build_bundle(1, 1700000000000LL, plain, module, {}, meta, bundle);
-    // v5 在空 warehouseLen、空 C18 段长度之外还包含固定 16 字节的空 C18Q 伴生段。
+    // v6 在固定 16 字节空 C18Q 段之外还包含 canonical 无包 i4save 段（u32 0，4 字节）。
     CHECK_EQ(bundle.size(),
-             sb::kMinBundleBytes + 8 + 16 + plain.size() + module.size() + meta.size());
+             sb::kMinBundleBytes + 8 + 16 + 4 + plain.size() + module.size() + meta.size());
 
     sb::ParsedBundle parsed;
     CHECK(sb::parse_bundle(bundle.data(), bundle.size(), parsed));

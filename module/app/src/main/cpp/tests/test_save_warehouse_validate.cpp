@@ -227,8 +227,10 @@ std::vector<uint8_t> make_bundle(uint16_t version, const std::vector<uint8_t>& o
     b.insert(b.end(), wh_blob.begin(), wh_blob.end());
     if (version >= save_backup::kBundleVersionV4) put_be32(b, 0);  // 空 C18 段长度
     if (version >= save_backup::kBundleVersion) {
-        // v5 C18Q 伴生段固定空结构：flags=0 + reserved[3] + 三个空段长度。
+        // v5 C18Q 段固定空结构：flags=0 + reserved[3] + 三个空段长度。
         b.insert(b.end(), 16, 0);
+        // v6 i4save 段：canonical 无包（u32 0）。
+        put_be32(b, 0);
     }
     put_be16(b, static_cast<uint16_t>(meta.size()));
     b.insert(b.end(), meta.begin(), meta.end());
@@ -428,23 +430,20 @@ void test_parse_bundle_version_dispatch() {
     CHECK(parsed_v4.warehouse.size() == static_cast<size_t>(1));
     CHECK(parsed_v4.warehouse[0].flags == sb::kWarehouseFlagPlain);
     CHECK(parsed_v4.warehouse[0].data == f0.data);
-    CHECK(!parsed_v4.c18q_managed);
     CHECK(parsed_v4.c18q_blob.empty());
 
-    // v5 bundle（当前版本）：build_bundle 写出 canonical 空 C18Q 段。
-    std::vector<uint8_t> v5;
-    sb::build_bundle(1, 123, orig, {}, sb::encode_warehouse({f0}), meta, v5);
-    sb::ParsedBundle parsed_v5;
-    CHECK(sb::parse_bundle(v5.data(), v5.size(), parsed_v5));
-    CHECK(parsed_v5.bundle_version == sb::kBundleVersion);
-    CHECK(parsed_v5.has_warehouse);
-    CHECK(parsed_v5.warehouse.size() == static_cast<size_t>(1));
-    CHECK(parsed_v5.warehouse[0].flags == sb::kWarehouseFlagPlain);
-    CHECK(!parsed_v5.c18q_managed);
-    CHECK(!parsed_v5.has_c18q_i4sum && !parsed_v5.has_c18q_gems);
-    CHECK(parsed_v5.c18q_i4sum.empty() && parsed_v5.c18q_gems.empty());
-    CHECK(parsed_v5.c18q_prefix.empty());
-    CHECK(parsed_v5.c18q_blob.size() == static_cast<size_t>(16));
+    // 当前版本（v6）：build_bundle 写出 canonical 空 C18Q 段 + canonical 无包 i4save 段。
+    std::vector<uint8_t> v6;
+    sb::build_bundle(1, 123, orig, {}, sb::encode_warehouse({f0}), meta, v6);
+    sb::ParsedBundle parsed_v6;
+    CHECK(sb::parse_bundle(v6.data(), v6.size(), parsed_v6));
+    CHECK(parsed_v6.bundle_version == sb::kBundleVersion);
+    CHECK(parsed_v6.has_warehouse);
+    CHECK(parsed_v6.warehouse.size() == static_cast<size_t>(1));
+    CHECK(parsed_v6.warehouse[0].flags == sb::kWarehouseFlagPlain);
+    CHECK(parsed_v6.c18q_blob.size() == static_cast<size_t>(16));
+    CHECK(parsed_v6.i4save_package.empty());
+    CHECK(parsed_v6.i4save_blob.size() == static_cast<size_t>(4));
 
     // v3 历史段布局：有 warehouse，但没有 v4 的 C18 长度字段。
     const std::vector<uint8_t> v3 = make_bundle(
@@ -491,6 +490,11 @@ void test_parse_bundle_version_dispatch() {
 // ---------------- C18Q 伴生段（v5） ----------------
 
 // 构造 v5 bundle：C18 段为空，C18Q 段字节由调用方给定（可注入畸形数据）。
+
+// prefix 文件名白名单：后缀、字符、长度、".."/路径分隔符拒绝。
+// ---------------- C18Q 段（v5 遗留：canonical 空结构 + fail-closed 消费） ----------------
+
+// 构造 v5 bundle：C18 段为空，C18Q 段字节由调用方给定（可注入畸形数据）。
 std::vector<uint8_t> make_v5_bundle(const std::vector<uint8_t>& orig,
                                     const std::vector<uint8_t>& module,
                                     const std::vector<uint8_t>& wh_blob,
@@ -498,7 +502,7 @@ std::vector<uint8_t> make_v5_bundle(const std::vector<uint8_t>& orig,
                                     const std::string& meta) {
     std::vector<uint8_t> b;
     put_be32(b, save_backup::kBundleMagic);
-    put_be16(b, save_backup::kBundleVersion);
+    put_be16(b, save_backup::kBundleVersionV5);
     b.push_back(0);  // source_slot
     b.push_back(0);
     b.push_back(0);
@@ -518,232 +522,39 @@ std::vector<uint8_t> make_v5_bundle(const std::vector<uint8_t>& orig,
     return b;
 }
 
-// prefix 文件名白名单：后缀、字符、长度、".."/路径分隔符拒绝。
-void test_c18q_prefix_name_rules() {
+// canonical 空 C18Q 段的消费：长度/consumed 模式/结构 fail-closed。
+void test_c18q_segment_consume() {
     namespace sb = save_backup;
-    CHECK(sb::valid_c18q_prefix_name("prefix1.dat"));
-    CHECK(sb::valid_c18q_prefix_name(".a.dat"));
-    CHECK(sb::valid_c18q_prefix_name(".b.dat"));
-    CHECK(sb::valid_c18q_prefix_name(".c3.dat"));
-    CHECK(sb::valid_c18q_prefix_name(".a.bind"));
-    CHECK(sb::valid_c18q_prefix_name("a-b_c9.bind"));
-    std::string max_name(60, 'x');
-    max_name += ".dat";  // 恰好 64 字节（上限内）
-    CHECK(max_name.size() == sb::kMaxC18QPrefixNameBytes);
-    CHECK(sb::valid_c18q_prefix_name(max_name));
-    std::string too_long(61, 'x');
-    too_long += ".dat";
-    CHECK(too_long.size() == sb::kMaxC18QPrefixNameBytes + 1);
-    CHECK(!sb::valid_c18q_prefix_name(too_long));
-    CHECK(!sb::valid_c18q_prefix_name(""));
-    CHECK(!sb::valid_c18q_prefix_name("prefix1.txt"));     // 后缀不在白名单
-    CHECK(!sb::valid_c18q_prefix_name("prefix.DAT"));      // 后缀大小写敏感
-    CHECK(!sb::valid_c18q_prefix_name("a/b.dat"));         // 路径分隔符
-    CHECK(!sb::valid_c18q_prefix_name("..dat"));           // ".."
-    CHECK(!sb::valid_c18q_prefix_name("a..dat"));
-    CHECK(!sb::valid_c18q_prefix_name("prefix .dat"));     // 空格
-    CHECK(!sb::valid_c18q_prefix_name("dat"));             // 缺后缀
-    CHECK(!sb::valid_c18q_prefix_name(std::string("p.dat\x01", 7)));
-}
-
-// encode/decode 往返（含 managed=true 三段全空、consumed 模式）与导出前校验拒绝。
-void test_c18q_codec_roundtrip_and_limits() {
-    namespace sb = save_backup;
-    // managed=false：canonical 16 字节空段，全零。
-    const std::vector<uint8_t> empty_blob = sb::encode_c18q_companions(sb::C18QCompanions{});
+    const std::vector<uint8_t> empty_blob = sb::encode_c18q_segment();
     CHECK(empty_blob.size() == static_cast<size_t>(16));
-    for (uint8_t byte : empty_blob) CHECK(byte == 0);
-    sb::C18QCompanions empty_decoded;
-    size_t consumed = 0;
-    CHECK(sb::decode_c18q_companions(empty_blob.data(), empty_blob.size(), empty_decoded));
-    CHECK(!empty_decoded.managed);
-    CHECK(sb::decode_c18q_companions(empty_blob.data(), empty_blob.size(), empty_decoded,
-                                     &consumed));
-    CHECK(consumed == empty_blob.size());
-
-    // managed=true 三段非空（prefix 允许 0 字节 data）：往返一致，再编码逐字节一致。
-    sb::C18QCompanions cq;
-    cq.managed = true;
-    cq.has_i4sum = true;
-    cq.i4sum = {1, 2, 3, 0xFF};
-    cq.has_gems = true;
-    cq.gems = {9, 8};
-    sb::C18QCompanionFile f0;
-    f0.name = "prefix1.dat";
-    f0.data = {0xDE, 0xAD, 0xBE, 0xEF};
-    sb::C18QCompanionFile f1;
-    f1.name = ".a.bind";  // 0 字节 data
-    cq.prefix = {f0, f1};
-    const std::vector<uint8_t> blob = sb::encode_c18q_companions(cq);
-    CHECK(blob.size() >= static_cast<size_t>(16));
-    sb::C18QCompanions decoded;
-    CHECK(sb::decode_c18q_companions(blob.data(), blob.size(), decoded, &consumed));
-    CHECK(consumed == blob.size());
-    CHECK(decoded.managed);
-    CHECK(decoded.has_i4sum && decoded.i4sum == cq.i4sum);
-    CHECK(decoded.has_gems && decoded.gems == cq.gems);
-    CHECK(decoded.prefix.size() == static_cast<size_t>(2));
-    CHECK(decoded.prefix[0].name == f0.name && decoded.prefix[0].data == f0.data);
-    CHECK(decoded.prefix[1].name == f1.name && decoded.prefix[1].data.empty());
-    CHECK(sb::encode_c18q_companions(decoded) == blob);
-
-    // consumed 模式允许尾部多余字节且只消费段本身；无 consumed 模式拒绝尾随字节。
-    std::vector<uint8_t> with_tail = blob;
-    with_tail.push_back(0xAA);
-    sb::C18QCompanions tail_decoded;
-    CHECK(sb::decode_c18q_companions(with_tail.data(), with_tail.size(), tail_decoded,
-                                     &consumed));
-    CHECK(consumed == blob.size());
-    CHECK(!sb::decode_c18q_companions(with_tail.data(), with_tail.size(), tail_decoded));
-
-    // managed=true 但三段全空：仍能往返（接管语义不要求有文件）。
-    sb::C18QCompanions managed_empty;
-    managed_empty.managed = true;
-    const std::vector<uint8_t> managed_blob = sb::encode_c18q_companions(managed_empty);
-    CHECK(managed_blob.size() == static_cast<size_t>(16));
-    CHECK(managed_blob[0] == sb::kC18QFlagsManagedAll);
-    sb::C18QCompanions managed_decoded;
-    CHECK(sb::decode_c18q_companions(managed_blob.data(), managed_blob.size(), managed_decoded));
-    CHECK(managed_decoded.managed);
-    CHECK(!managed_decoded.has_i4sum && !managed_decoded.has_gems);
-    CHECK(managed_decoded.prefix.empty());
-
-    // 导出前校验拒绝（encode 返回空 vector）。
-    sb::C18QCompanions unmanaged_with_data;
-    unmanaged_with_data.i4sum = {1};
-    CHECK(sb::encode_c18q_companions(unmanaged_with_data).empty());
-    sb::C18QCompanions too_large_i4sum;
-    too_large_i4sum.managed = true;
-    too_large_i4sum.i4sum.assign(sb::kMaxC18QFileBytes + 1, 0);
-    CHECK(sb::encode_c18q_companions(too_large_i4sum).empty());
-    sb::C18QCompanions too_large_gems;
-    too_large_gems.managed = true;
-    too_large_gems.gems.assign(sb::kMaxC18QFileBytes + 1, 0);
-    CHECK(sb::encode_c18q_companions(too_large_gems).empty());
-    sb::C18QCompanions too_many_prefix;
-    too_many_prefix.managed = true;
-    for (size_t i = 0; i <= sb::kMaxC18QPrefixFiles; ++i) {
-        sb::C18QCompanionFile f;
-        f.name = "p" + std::to_string(i) + ".dat";
-        too_many_prefix.prefix.push_back(std::move(f));
-    }
-    CHECK(too_many_prefix.prefix.size() == sb::kMaxC18QPrefixFiles + 1);
-    CHECK(sb::encode_c18q_companions(too_many_prefix).empty());
-    too_many_prefix.prefix.pop_back();  // 16 个在限内（名称互不相同）
-    CHECK(sb::encode_c18q_companions(too_many_prefix).size() > static_cast<size_t>(16));
-    sb::C18QCompanionFile bad_name;
-    bad_name.name = "evil.txt";
-    bad_name.data = {1};
-    sb::C18QCompanions invalid_name;
-    invalid_name.managed = true;
-    invalid_name.prefix = {bad_name};
-    CHECK(sb::encode_c18q_companions(invalid_name).empty());
-    sb::C18QCompanionFile dup = f0;
-    dup.data = {2};
-    sb::C18QCompanions duplicates;
-    duplicates.managed = true;
-    duplicates.prefix = {f0, dup};
-    CHECK(sb::encode_c18q_companions(duplicates).empty());
-    // 单文件上限边界：恰好 4 MiB 可编码。
-    sb::C18QCompanions max_i4sum;
-    max_i4sum.managed = true;
-    max_i4sum.has_i4sum = true;
-    max_i4sum.i4sum.assign(sb::kMaxC18QFileBytes, 0xA5);
-    CHECK(sb::encode_c18q_companions(max_i4sum).size() ==
-          static_cast<size_t>(16) + sb::kMaxC18QFileBytes);
-}
-
-// decode fail-closed：截断、未知 flags 位、reserved 非 0、超限、非法/重复 name、
-// managed=false 却携带数据。
-void test_c18q_decode_fail_closed() {
-    namespace sb = save_backup;
-    sb::C18QCompanions cq;
-    cq.managed = true;
-    cq.has_i4sum = true;
-    cq.i4sum = {1, 2};
-    cq.has_gems = true;
-    cq.gems = {3};
-    sb::C18QCompanionFile f;
-    f.name = "p1.dat";
-    f.data = {4, 5};
-    cq.prefix = {f};
-    const std::vector<uint8_t> blob = sb::encode_c18q_companions(cq);
-    CHECK(!blob.empty());
-    sb::C18QCompanions out;
-
-    // 段布局：flags(1)+rsvd(3)+i4sumLen(4)+i4sum(2)+gemsLen(4)+gems(1)+
-    //         prefixCount(4)+nameLen(2)+name(6)+dataLen(4)+data(2) = 33 字节。
-    CHECK(blob.size() == static_cast<size_t>(33));
+    CHECK(sb::consume_c18q_segment(empty_blob.data(), empty_blob.size()) == 16);
+    // consumed 模式：允许段后跟 i4save 段/meta 内容。
+    std::vector<uint8_t> with_tail = empty_blob;
+    with_tail.insert(with_tail.end(), {'m', 'e'});
+    CHECK(sb::consume_c18q_segment(with_tail.data(), with_tail.size()) == 16);
     // 任意截断拒绝。
-    for (size_t cut = 0; cut < blob.size(); ++cut) {
-        CHECK(!sb::decode_c18q_companions(blob.data(), cut, out));
-    }
-    // 未知 flags 位（含单 bit）拒绝。
-    for (const uint8_t flags : {uint8_t(1), uint8_t(2), uint8_t(3), uint8_t(4), uint8_t(5),
-                                uint8_t(6), uint8_t(8), uint8_t(0xFF)}) {
-        std::vector<uint8_t> bad = blob;
-        bad[0] = flags;
-        CHECK(!sb::decode_c18q_companions(bad.data(), bad.size(), out));
+    for (size_t cut = 0; cut < empty_blob.size(); ++cut) {
+        CHECK(sb::consume_c18q_segment(empty_blob.data(), cut) < 0);
     }
     // reserved 非 0 拒绝。
     for (const size_t r : {size_t(1), size_t(2), size_t(3)}) {
-        std::vector<uint8_t> bad = blob;
+        std::vector<uint8_t> bad = empty_blob;
         bad[r] = 1;
-        CHECK(!sb::decode_c18q_companions(bad.data(), bad.size(), out));
+        CHECK(sb::consume_c18q_segment(bad.data(), bad.size()) < 0);
     }
-    // i4sumLen 超限。
+    // i4sumLen 超限拒绝（历史段内容 opaque，仅做上限边界校验）。
     {
-        std::vector<uint8_t> bad = blob;
+        std::vector<uint8_t> bad = empty_blob;
         bad[4] = 0xFF;
         bad[5] = 0xFF;
         bad[6] = 0xFF;
         bad[7] = 0xFF;
-        CHECK(!sb::decode_c18q_companions(bad.data(), bad.size(), out));
+        CHECK(sb::consume_c18q_segment(bad.data(), bad.size()) < 0);
     }
-    // managed=false 却携带数据（flags 清 0）。
-    {
-        std::vector<uint8_t> bad = blob;
-        bad[0] = 0;
-        CHECK(!sb::decode_c18q_companions(bad.data(), bad.size(), out));
-    }
-    // prefixCount 超限（字节 [15..18]，最低字节在 18）。
-    {
-        std::vector<uint8_t> bad = blob;
-        bad[18] = static_cast<uint8_t>(sb::kMaxC18QPrefixFiles + 1);
-        CHECK(!sb::decode_c18q_companions(bad.data(), bad.size(), out));
-    }
-    // nameLen = 0。
-    {
-        std::vector<uint8_t> bad = blob;
-        bad[19] = 0;
-        bad[20] = 0;
-        CHECK(!sb::decode_c18q_companions(bad.data(), bad.size(), out));
-    }
-    // nameLen > 64（字节 [19..20]，最低字节在 20）。
-    {
-        std::vector<uint8_t> bad = blob;
-        bad[20] = static_cast<uint8_t>(sb::kMaxC18QPrefixNameBytes + 1);
-        CHECK(!sb::decode_c18q_companions(bad.data(), bad.size(), out));
-    }
-    // name 含路径分隔符（'p' → '/'，name 起始字节 21）。
-    {
-        std::vector<uint8_t> bad = blob;
-        bad[21] = '/';
-        CHECK(!sb::decode_c18q_companions(bad.data(), bad.size(), out));
-    }
-    // dataLen = 4 MiB + 1（字节 [27..30]）。
-    {
-        std::vector<uint8_t> bad = blob;
-        bad[27] = 0x00;
-        bad[28] = 0x40;
-        bad[29] = 0x00;
-        bad[30] = 0x01;
-        CHECK(!sb::decode_c18q_companions(bad.data(), bad.size(), out));
-    }
-    // 重复 name（手写字节，encode 端已拒绝重复）：decode 同口径拒绝。
+    // 手工历史 managed 段（flags=7，三段带数据）：内容不解析，consume 按布局通过。
     {
         std::vector<uint8_t> raw;
-        raw.push_back(sb::kC18QFlagsManagedAll);
+        raw.push_back(7);
         raw.insert(raw.end(), 3, 0);
         auto put16 = [&raw](uint16_t v) {
             raw.push_back(static_cast<uint8_t>(v >> 8));
@@ -755,94 +566,60 @@ void test_c18q_decode_fail_closed() {
             raw.push_back(static_cast<uint8_t>(v >> 8));
             raw.push_back(static_cast<uint8_t>(v));
         };
-        put32(0);  // i4sum 空
-        put32(0);  // gems 空
-        put32(2);  // prefixCount=2
-        for (int i = 0; i < 2; ++i) {
-            put16(5);
-            raw.insert(raw.end(), {'a', '.', 'd', 'a', 't'});
-            put32(1);
-            raw.push_back(0x01);
-        }
-        CHECK(!sb::decode_c18q_companions(raw.data(), raw.size(), out));
+        put32(2);                    // i4sumLen
+        raw.insert(raw.end(), {1, 2});
+        put32(1);                    // gemsLen
+        raw.push_back(3);
+        put32(1);                    // prefixCount
+        put16(6);
+        raw.insert(raw.end(), {'p', '1', '.', 'd', 'a', 't'});
+        put32(2);
+        raw.insert(raw.end(), {4, 5});
+        CHECK(sb::consume_c18q_segment(raw.data(), raw.size()) ==
+              static_cast<long long>(raw.size()));
     }
 }
 
-// v5 bundle：带三段的 build→parse 往返、checksum 一致；managed=true 三段为空往返；
-// v1-v4 checksum 口径不受 c18q blob 参数影响。
+// v5/v6 bundle：canonical C18Q 段往返、checksum 一致；v1-v4 口径不受 c18q 参数影响；
+// v6 checksum 额外覆盖 i4save 段。
 void test_c18q_bundle_roundtrip_and_checksum() {
     namespace sb = save_backup;
     const std::vector<uint8_t> plain = {9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6};
     const std::vector<uint8_t> module = {0x4D, 0x53};
-    sb::C18QCompanions cq;
-    cq.managed = true;
-    cq.has_i4sum = true;
-    cq.i4sum = {0x11, 0x22, 0x33};
-    cq.has_gems = true;
-    cq.gems.assign(16, 0xAB);
-    sb::C18QCompanionFile f0;
-    f0.name = "prefix2.dat";
-    f0.data = {0x01, 0x02, 0x03};
-    sb::C18QCompanionFile f1;
-    f1.name = ".b.bind";
-    f1.data = {0xFF};
-    cq.prefix = {f0, f1};
+    const std::vector<uint8_t> c18q_blob = sb::encode_c18q_segment();
+    CHECK(c18q_blob.size() == static_cast<size_t>(16));
 
-    const std::vector<uint8_t> c18q_blob = sb::encode_c18q_companions(cq);
-    CHECK(!c18q_blob.empty());
-    const std::string checksum =
-        sb::compute_checksum(sb::kBundleVersion, plain, module, {}, {}, c18q_blob);
-    // v5 checksum 覆盖 C18Q 段：不含 c18q blob 的结果不同。
-    CHECK(checksum != sb::compute_checksum(sb::kBundleVersion, plain, module, {}, {}));
-
+    // v6 build→parse 往返：C18Q 段与 i4save 段字节保持一致，checksum 往返一致。
+    const std::vector<uint8_t> pkg = {'I', '4'};
+    const std::vector<uint8_t> i4save_blob = sb::encode_i4save_segment(pkg);
+    const std::string checksum = sb::compute_checksum(
+        sb::kBundleVersion, plain, module, {}, {}, c18q_blob, i4save_blob);
     const std::string meta = "{\"checksum\":\"" + checksum + "\"}";
     std::vector<uint8_t> bundle;
-    CHECK(sb::build_bundle(1, 123, plain, module, {}, meta, bundle, nullptr, &cq));
+    CHECK(sb::build_bundle(1, 123, plain, module, {}, meta, bundle, nullptr, &pkg));
     sb::ParsedBundle parsed;
     CHECK(sb::parse_bundle(bundle.data(), bundle.size(), parsed));
     CHECK(parsed.bundle_version == sb::kBundleVersion);
-    CHECK(parsed.c18q_managed);
-    CHECK(parsed.has_c18q_i4sum && parsed.c18q_i4sum == cq.i4sum);
-    CHECK(parsed.has_c18q_gems && parsed.c18q_gems == cq.gems);
-    CHECK(parsed.c18q_prefix.size() == static_cast<size_t>(2));
-    CHECK(parsed.c18q_prefix[0].name == f0.name && parsed.c18q_prefix[0].data == f0.data);
-    CHECK(parsed.c18q_prefix[1].name == f1.name && parsed.c18q_prefix[1].data == f1.data);
-    // parse 保存的原始段字节与导出编码一致 → checksum 往返一致。
+    CHECK(parsed.i4save_package == pkg);
+    CHECK(parsed.i4save_blob == i4save_blob);
     CHECK(parsed.c18q_blob == c18q_blob);
     std::string meta_checksum;
     CHECK(sb::json_find_string(parsed.meta_json, "checksum", meta_checksum));
     CHECK(meta_checksum ==
           sb::compute_checksum(parsed.bundle_version, parsed.orig_plain, parsed.module,
                                parsed.warehouse_blob, parsed.c18_native_bag_blob,
-                               parsed.c18q_blob));
+                               parsed.c18q_blob, parsed.i4save_blob));
+    // v6 checksum 覆盖 i4save 段：换空包段结果不同。
+    CHECK(checksum != sb::compute_checksum(sb::kBundleVersion, plain, module, {}, {},
+                                           c18q_blob, sb::encode_i4save_segment({})));
 
-    // 非法伴生数据：build_bundle 返回 false 且不产出。
-    sb::C18QCompanions invalid = cq;
-    invalid.prefix[0].name = "evil.exe";
-    std::vector<uint8_t> rejected;
-    CHECK(!sb::build_bundle(1, 123, plain, module, {}, meta, rejected, nullptr, &invalid));
-    CHECK(rejected.empty());
+    // v5 口径（无 i4save 段）checksum 不受 i4save 参数影响。
+    const std::string ck_v5 =
+        sb::compute_checksum(sb::kBundleVersionV5, plain, module, {}, {}, c18q_blob);
+    CHECK(ck_v5 == sb::compute_checksum(sb::kBundleVersionV5, plain, module, {}, {},
+                                        c18q_blob, i4save_blob));
 
-    // managed=true 但三段为空：仍能往返且 checksum 一致。
-    sb::C18QCompanions managed_empty;
-    managed_empty.managed = true;
-    const std::vector<uint8_t> empty_managed_blob =
-        sb::encode_c18q_companions(managed_empty);
-    CHECK(empty_managed_blob.size() == static_cast<size_t>(16));
-    const std::string ck2 =
-        sb::compute_checksum(sb::kBundleVersion, plain, module, {}, {}, empty_managed_blob);
-    std::vector<uint8_t> bundle2;
-    CHECK(sb::build_bundle(2, 5, plain, module, {}, "{\"checksum\":\"" + ck2 + "\"}", bundle2,
-                           nullptr, &managed_empty));
-    sb::ParsedBundle parsed2;
-    CHECK(sb::parse_bundle(bundle2.data(), bundle2.size(), parsed2));
-    CHECK(parsed2.c18q_managed);
-    CHECK(!parsed2.has_c18q_i4sum && !parsed2.has_c18q_gems && parsed2.c18q_prefix.empty());
-    CHECK(sb::compute_checksum(parsed2.bundle_version, parsed2.orig_plain, parsed2.module,
-                               parsed2.warehouse_blob, parsed2.c18_native_bag_blob,
-                               parsed2.c18q_blob) == ck2);
-
-    // 旧版本 checksum 口径不变：v4 只追加 C18 blob，c18q blob 参数被忽略。
+    // 旧版本 checksum 口径不变：v4 只追加 C18 blob，c18q/i4save blob 参数被忽略。
     const std::vector<uint8_t> c18_a{1, 2, 3};
     CHECK(sb::compute_checksum(sb::kBundleVersionV4, plain, module, {}, c18_a, c18q_blob) ==
           sb::compute_checksum(sb::kBundleVersionV4, plain, module, {}, c18_a));
@@ -858,24 +635,12 @@ void test_c18q_bundle_roundtrip_and_checksum() {
           sb::sha256_hex(plain, module).substr(0, 12));
 }
 
-// v5 bundle 中的畸形 C18Q 段（CRC 已修正）fail-closed：未知 flags、超限、非法 name、截断。
+// v5 bundle 中的畸形 C18Q 段（CRC 已修正）fail-closed：reserved/超限/截断/缺失。
 void test_c18q_bundle_rejects_malformed() {
     namespace sb = save_backup;
     const std::vector<uint8_t> orig = {9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6};
     const std::string meta = "{\"checksum\":\"001122334455\"}";
-    sb::C18QCompanions cq;
-    cq.managed = true;
-    cq.has_i4sum = true;
-    cq.i4sum = {1, 2};
-    sb::C18QCompanionFile f;
-    f.name = "p1.dat";
-    f.data = {4, 5};
-    cq.prefix = {f};
-    const std::vector<uint8_t> good = sb::encode_c18q_companions(cq);
-    CHECK(!good.empty());
-    // 段布局：flags(1)+rsvd(3)+i4sumLen(4)+i4sum(2)+gemsLen(4)+prefixCount(4)+
-    //         nameLen(2)+name(6)+dataLen(4)+data(2) = 32 字节。
-    CHECK(good.size() == static_cast<size_t>(32));
+    const std::vector<uint8_t> good = sb::encode_c18q_segment();
     const std::vector<uint8_t> bundle = make_v5_bundle(orig, {}, {}, good, meta);
     sb::ParsedBundle ok;
     CHECK(sb::parse_bundle(bundle.data(), bundle.size(), ok));
@@ -883,13 +648,12 @@ void test_c18q_bundle_rejects_malformed() {
     auto rebuild = [&](const std::vector<uint8_t>& c18q) {
         return make_v5_bundle(orig, {}, {}, c18q, meta);
     };
-    // 未知 flags 位。
+    // reserved 非 0。
     {
         std::vector<uint8_t> bad = good;
-        bad[0] = 3;
-        const std::vector<uint8_t> bytes = rebuild(bad);
-        sb::ParsedBundle parsed;
-        CHECK(!sb::parse_bundle(bytes.data(), bytes.size(), parsed));
+        bad[1] = 1;
+        CHECK(!sb::parse_bundle(rebuild(bad).data(), rebuild(bad).size(),
+                                *(new sb::ParsedBundle)));
     }
     // i4sumLen 巨大（越界）。
     {
@@ -899,15 +663,7 @@ void test_c18q_bundle_rejects_malformed() {
         sb::ParsedBundle parsed;
         CHECK(!sb::parse_bundle(bytes.data(), bytes.size(), parsed));
     }
-    // 非法 name（'/'，name 起始字节 20）。
-    {
-        std::vector<uint8_t> bad = good;
-        bad[20] = '/';
-        const std::vector<uint8_t> bytes = rebuild(bad);
-        sb::ParsedBundle parsed;
-        CHECK(!sb::parse_bundle(bytes.data(), bytes.size(), parsed));
-    }
-    // 截断 C18Q 段（去掉末字节 → dataLen 与实际不符）。
+    // 截断 C18Q 段。
     {
         const std::vector<uint8_t> cut(good.begin(), good.end() - 1);
         const std::vector<uint8_t> bytes = rebuild(cut);
@@ -1479,9 +1235,7 @@ int main() {
     test_warehouse_v3_roundtrip();
     test_warehouse_v2_legacy_encoding();
     test_parse_bundle_version_dispatch();
-    test_c18q_prefix_name_rules();
-    test_c18q_codec_roundtrip_and_limits();
-    test_c18q_decode_fail_closed();
+    test_c18q_segment_consume();
     test_c18q_bundle_roundtrip_and_checksum();
     test_c18q_bundle_rejects_malformed();
     test_c18_native_bag_file_and_conversion();

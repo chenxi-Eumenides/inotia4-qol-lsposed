@@ -22,6 +22,7 @@
 #include "infra/store.h"
 #include "contracts/ui.h"
 #include "plugins/save_backup/api/commands.h"
+#include "plugins/save_backup/port/i4save_port.h"
 #include "plugins/save_backup/bundle.h"
 #include "plugins/save_backup/backup_files.h"
 #include "plugins/save_backup/persistence/persistence.h"
@@ -90,6 +91,64 @@ QolUiAdapter& fake_ui_adapter() {
     static QolUiAdapter ui{};
     ui.screen_name = &fake_screen_name;
     return ui;
+}
+
+// ---- i4save port mock（c18q 原生包导出/导入；不依赖真机）----
+bool write_file(const std::string& path, const std::string& bytes);
+
+int g_i4_export_calls = 0;
+int g_i4_import_calls = 0;
+int g_i4_flag_clear_calls = 0;
+bool g_i4_available = true;
+bool g_i4_export_ok = true;
+bool g_i4_import_ok = true;
+bool g_i4_flag_clear_ok = true;
+std::string g_i4_last_dir;
+std::string g_i4_last_key;
+int g_i4_last_import_slot = -1;
+std::string g_i4_package_payload = "I4SAVE-PACKAGE-BYTES";
+
+bool i4_mock_available() { return g_i4_available; }
+
+bool g_i4_mutate_dat_during_export = false;
+std::string g_i4_dat_path_for_mutation;
+bool i4_mock_export(int slot, const std::string& dir, std::string&) {
+    ++g_i4_export_calls;
+    g_i4_last_dir = dir;
+    if (!g_i4_export_ok) return false;
+    // 同快照校验用例：导出期间改写槽文件 → 模块应作废 i4save 包。
+    if (g_i4_mutate_dat_during_export && !g_i4_dat_path_for_mutation.empty()) {
+        (void)write_file(g_i4_dat_path_for_mutation, "MUTATED-DURING-I4SAVE");
+    }
+    return write_file(dir + "/export_slot" + std::to_string(slot + 1) + ".i4save",
+                      g_i4_package_payload);
+}
+
+bool i4_mock_import(int slot, const std::string& dir, const char* key, std::string&) {
+    ++g_i4_import_calls;
+    g_i4_last_import_slot = slot;
+    g_i4_last_dir = dir;
+    g_i4_last_key = key != nullptr ? key : "";
+    return g_i4_import_ok;
+}
+
+bool i4_mock_clear_flag() {
+    ++g_i4_flag_clear_calls;
+    return g_i4_flag_clear_ok;
+}
+
+save_backup::port::i4save::Ops& i4_mock_ops() {
+    static save_backup::port::i4save::Ops ops{&i4_mock_available, &i4_mock_export,
+                                              &i4_mock_import, &i4_mock_clear_flag};
+    return ops;
+}
+
+// v6 canonical 无包段：build_bundle（i4save=nullptr）恒写入该 4 字节段（u32 0），v6
+// checksum 也必须覆盖同一字节（与 empty_c18q_blob 同口径）。
+const std::vector<uint8_t>& empty_i4save_blob() {
+    static const std::vector<uint8_t> blob =
+        save_backup::encode_i4save_segment({});
+    return blob;
 }
 
 QolGameHost& fake_game_host() {
@@ -226,12 +285,13 @@ QolResult encrypt_passthrough(void*, int32_t, int32_t mode, const char*, int32_t
 }
 QolResult fake_free_data(void*) { return contracts::ok(); }
 QolResult fake_mark_stale() { return contracts::ok(); }
-QolResult hub_key_fn(const char** out_key) {
-    *out_key = "1234567";
-    return contracts::ok();
-}
 uint8_t g_plain_variant = 0;
 bool g_load_data_fails = false;
+bool g_hub_key_null = false;
+QolResult hub_key_fn(const char** out_key) {
+    *out_key = g_hub_key_null ? nullptr : "1234567";
+    return contracts::ok();
+}
 QolResult load_data_fn(int32_t, void** out_data, int32_t* out_size) {
     if (g_load_data_fails) return contracts::error(kQolErrInternal, "internal", 8);
     // 最小可导出的明文头：块表 rel=4 → 块0 从 +12 开始，长度覆盖块0 的 33 字节字段。
@@ -452,11 +512,10 @@ bool write_c18_file(const std::string& path, uint32_t count, int slot, uint8_t f
     return write_file(path, std::string(bytes.begin(), bytes.end()));
 }
 
-// v5 bundle 的 canonical 空 C18Q 段：build_bundle（c18q=nullptr）恒写入该 16 字节段，
-// compute_checksum 自 v5 起也必须覆盖同一字节（导出侧 export 同口径）。
+// v5/v6 bundle 的 canonical 空 C18Q 段：build_bundle 恒写入该 16 字节段，
+// checksum 自 v5 起必须覆盖同一字节（导出侧 export 同口径）。
 const std::vector<uint8_t>& empty_c18q_blob() {
-    static const std::vector<uint8_t> blob =
-        save_backup::encode_c18q_companions(save_backup::C18QCompanions{});
+    static const std::vector<uint8_t> blob = save_backup::encode_c18q_segment();
     return blob;
 }
 
@@ -464,7 +523,7 @@ std::string write_v3_bundle(const std::string& root) {
     std::vector<uint8_t> plain(16, 0);
     plain[8] = 4;
     const std::string checksum = save_backup::compute_checksum(
-        save_backup::kBundleVersionV3, plain, {}, {});
+        save_backup::kBundleVersionV3, plain, {}, {}, empty_i4save_blob());
     const std::string meta = "{\"checksum\":\"" + checksum + "\",\"module_state\":0}";
     std::vector<uint8_t> bytes;
     append_be32(bytes, save_backup::kBundleMagic);
@@ -490,7 +549,7 @@ std::string write_c18_bundle(const std::string& root,
     plain[8] = 4;
     const std::vector<uint8_t> c18_blob = save_backup::encode_c18_native_bag_image(image);
     const std::string checksum = save_backup::compute_checksum(
-        save_backup::kBundleVersion, plain, {}, {}, c18_blob, empty_c18q_blob());
+        save_backup::kBundleVersion, plain, {}, {}, c18_blob, empty_c18q_blob(), empty_i4save_blob());
     const std::string meta = "{\"checksum\":\"" + checksum + "\",\"module_state\":0}";
     std::vector<uint8_t> bytes;
     if (!save_backup::build_bundle(0, 123, plain, {}, {}, meta, bytes, &image)) {
@@ -509,7 +568,7 @@ std::string make_bundle(const std::string& external_root, const std::string&,
     plain[12] = 0;  // slot 字节占位
     const std::string checksum =
         save_backup::compute_checksum(save_backup::kBundleVersion, plain, module, {},
-                                      empty_c18q_blob());
+                                      empty_c18q_blob(), empty_i4save_blob());
     const std::string meta =
         "{\"checksum\":\"" + checksum + "\",\"module_state\":" +
         (module.empty() ? "0" : "1") + "}";
@@ -627,7 +686,7 @@ int main() {
             save_backup::encode_warehouse(snapshot.warehouse.files);
         const std::string expected_checksum = save_backup::compute_checksum(
             save_backup::kBundleVersion, snapshot.dat.plain, snapshot.module.bytes, wh_blob, {},
-            empty_c18q_blob());
+            empty_c18q_blob(), empty_i4save_blob());
         const std::string snapshot_export = save_backup_export_json(0);
         std::string actual_checksum;
         CHECK(save_backup::json_find_string(snapshot_export, "checksum", actual_checksum));
@@ -660,35 +719,6 @@ int main() {
             (void)::chmod(unreadable.c_str(), 0644);
             CHECK(::unlink(unreadable.c_str()) == 0);
         }
-    }
-
-    // ---- C18Q：prefix 伴生文件列表（临时目录：`prefix{slot}.` 边界、升序、仅普通文件）----
-    {
-        const std::string c18q_dir = root + "/c18q-list";
-        CHECK(::mkdir(c18q_dir.c_str(), 0755) == 0 || errno == EEXIST);
-        CHECK(write_file(c18q_dir + "/prefix1.dat", "P1"));
-        CHECK(write_file(c18q_dir + "/prefix1.a.dat", "P1A"));
-        CHECK(write_file(c18q_dir + "/prefix1.b.bind", "P1B"));
-        CHECK(write_file(c18q_dir + "/prefix10.dat", "P10"));     // slot1 边界外
-        CHECK(write_file(c18q_dir + "/prefix2.dat", "P2"));       // 其他槽
-        CHECK(write_file(c18q_dir + "/prefix1.skip.txt", "NO"));  // 后缀不在白名单
-        CHECK(::mkdir((c18q_dir + "/prefix1.dir.dat").c_str(), 0755) == 0);  // 非普通文件
-        const std::vector<std::string> c18q_files =
-            qol::features::save_backup::list_c18q_prefix_files(c18q_dir, 1);
-        CHECK(c18q_files.size() == 3);
-        if (c18q_files.size() == 3) {
-            CHECK(c18q_files[0] == c18q_dir + "/prefix1.a.dat");
-            CHECK(c18q_files[1] == c18q_dir + "/prefix1.b.bind");
-            CHECK(c18q_files[2] == c18q_dir + "/prefix1.dat");
-        }
-        for (const std::string& f : c18q_files) {
-            // 绝对路径 = data_dir + "/" + name（不含目录外内容）。
-            CHECK(f.size() > c18q_dir.size() &&
-                  f.compare(0, c18q_dir.size() + 1, c18q_dir + "/") == 0);
-        }
-        CHECK(qol::features::save_backup::list_c18q_prefix_files(c18q_dir, 0).empty());
-        CHECK(qol::features::save_backup::list_c18q_prefix_files(c18q_dir + "/missing", 1).empty());
-        CHECK(qol::features::save_backup::list_c18q_prefix_files(c18q_dir, 5).empty());
     }
 
     // ---- SB-01：缓存未刷新时导出仍成功，hero 字段为 -1（不调用游戏槽读取）----
@@ -729,7 +759,7 @@ int main() {
         std::vector<uint8_t> plain_b = plain_a;
         plain_b[5] ^= 0xFF;
         const std::string tampered_ck =
-            save_backup::compute_checksum(save_backup::kBundleVersion, plain_a, {}, {});
+            save_backup::compute_checksum(save_backup::kBundleVersion, plain_a, {}, {}, empty_i4save_blob());
         std::vector<uint8_t> tampered;
         save_backup::build_bundle(0, 1, plain_b, {}, {},
                                   "{\"checksum\":\"" + tampered_ck + "\",\"module_state\":0}",
@@ -755,7 +785,7 @@ int main() {
         std::vector<uint8_t> plain_v2(16, 0);
         plain_v2[8] = 4;
         const std::string ck_v2 =
-            save_backup::compute_checksum(save_backup::kBundleVersionV2, plain_v2, {}, wh_blob);
+            save_backup::compute_checksum(save_backup::kBundleVersionV2, plain_v2, {}, wh_blob, empty_i4save_blob());
         std::vector<uint8_t> v2;
         const std::string meta_v2 = "{\"checksum\":\"" + ck_v2 + "\",\"module_state\":0}";
         append_be32(v2, save_backup::kBundleMagic);
@@ -986,7 +1016,7 @@ int main() {
               save_backup::compute_checksum(auto_parsed.bundle_version, auto_parsed.orig_plain,
                                             auto_parsed.module, auto_parsed.warehouse_blob,
                                             auto_parsed.c18_native_bag_blob,
-                                            auto_parsed.c18q_blob));
+                                            auto_parsed.c18q_blob, auto_parsed.i4save_blob));
         long long auto_map_id = -1;
         long long auto_hero_level = -999;
         long long auto_hero_index = -999;
@@ -1110,7 +1140,7 @@ int main() {
         CHECK(meta_ck == save_backup::compute_checksum(
                              parsed1.bundle_version, parsed1.orig_plain, parsed1.module,
                              parsed1.warehouse_blob, parsed1.c18_native_bag_blob,
-                             parsed1.c18q_blob));
+                             parsed1.c18q_blob, parsed1.i4save_blob));
         CHECK(parsed1.orig_plain.size() == 64 && parsed1.orig_plain[12] == 0xFF);
         CHECK(parsed1.orig_plain[6] == 3);
         const std::string fp1 = read_file(auto_fp);
@@ -1223,7 +1253,7 @@ int main() {
         plain_a[8] = 4;
         const std::string ck_a =
             save_backup::compute_checksum(save_backup::kBundleVersion, plain_a, {}, {},
-                                          empty_c18q_blob());
+                                          empty_c18q_blob(), empty_i4save_blob());
         const std::string meta_a = save_backup::build_meta_json(
             0, 1000, 37, 5, 0, 5, 10, std::string(64, 'a'), std::string(), ck_a, 2, "黑魔导");
         std::vector<uint8_t> bundle_a;
@@ -1236,7 +1266,7 @@ int main() {
         plain_b[8] = 4;
         const std::string ck_b =
             save_backup::compute_checksum(save_backup::kBundleVersion, plain_b, {}, {},
-                                          empty_c18q_blob());
+                                          empty_c18q_blob(), empty_i4save_blob());
         const std::string meta_b = save_backup::build_meta_json(
             0, 900, 30, 3, 1, 5, 9, std::string(64, 'b'), std::string(), ck_b);
         std::vector<uint8_t> bundle_b;
@@ -1307,7 +1337,7 @@ int main() {
         plain_bf[85] = 4;   // class
         const std::string ck_bf =
             save_backup::compute_checksum(save_backup::kBundleVersion, plain_bf, {}, {},
-                                          empty_c18q_blob());
+                                          empty_c18q_blob(), empty_i4save_blob());
         const std::string meta_bf = save_backup::build_meta_json(
             0, 2000, 20, -1, 0, 5, 11, std::string(64, 'c'), std::string(), ck_bf, -1,
             std::string());
@@ -1335,7 +1365,7 @@ int main() {
 
         // 篡改 checksum（内容与 meta 不一致）与损坏文件。
         const std::string wrong_checksum =
-            save_backup::compute_checksum(save_backup::kBundleVersion, plain_b, {}, {});
+            save_backup::compute_checksum(save_backup::kBundleVersion, plain_b, {}, {}, empty_i4save_blob());
         std::vector<uint8_t> tampered;
         save_backup::build_bundle(0, 1000, plain_a, {}, {},
                                   "{\"checksum\":\"" + wrong_checksum + "\"}", tampered);
@@ -1640,7 +1670,7 @@ int main() {
         std::vector<uint8_t> skip_plain(16, 0);
         skip_plain[8] = 4;
         const std::string skip_wh_ck = save_backup::compute_checksum(
-            save_backup::kBundleVersionV2, skip_plain, {}, skip_wh_blob);
+            save_backup::kBundleVersionV2, skip_plain, {}, skip_wh_blob, empty_i4save_blob());
         std::vector<uint8_t> skip_wh_bundle;
         const std::string skip_wh_meta =
             "{\"checksum\":\"" + skip_wh_ck + "\",\"module_state\":0}";
@@ -1714,7 +1744,7 @@ int main() {
         std::vector<uint8_t> plain(16, 0);
         plain[8] = 4;
         const std::string ck =
-            save_backup::compute_checksum(save_backup::kBundleVersionV2, plain, {}, blob);
+            save_backup::compute_checksum(save_backup::kBundleVersionV2, plain, {}, blob, empty_i4save_blob());
         std::vector<uint8_t> bytes;
         const std::string meta = "{\"checksum\":\"" + ck + "\",\"module_state\":0}";
         append_be32(bytes, save_backup::kBundleMagic);
@@ -1745,124 +1775,6 @@ int main() {
         CHECK(::access(target.c_str(), F_OK) != 0);  // 解不开的 wh4 未写入
     }
 
-    // ---- 阶段A：C18Q 收集不再按变体 gate；prefix 跨槽重命名；缺失类 auto_create ----
-    {
-        // 非 c18q 变体（series=original）上存在 C18Q 文件 → 仍收集，managed=true。
-        g_test_series = "original";
-        const std::string i4sum_path = save_dir + "/save0.dat.i4sum";
-        const std::string gems_path = data_dir + "/i4_gems_0.dat";
-        const std::string prefix_a = data_dir + "/prefix0.a.dat";
-        CHECK(write_file(i4sum_path, "I4SUM-DATA"));
-        CHECK(write_file(gems_path, "GEMS-DATA"));
-        CHECK(write_file(prefix_a, "PA"));
-        qol::features::save_backup::SlotSnapshot snapshot;
-        std::string snap_error;
-        CHECK(qol::features::save_backup::collect_slot_snapshot(0, snapshot, snap_error));
-        CHECK(snapshot.c18q.managed);
-        CHECK(snapshot.c18q.has_i4sum);
-        CHECK(snapshot.c18q.i4sum ==
-              std::vector<uint8_t>({'I', '4', 'S', 'U', 'M', '-', 'D', 'A', 'T', 'A'}));
-        CHECK(snapshot.c18q.has_gems);
-        CHECK(snapshot.c18q.prefix.size() == 1);
-        if (snapshot.c18q.prefix.size() == 1) {
-            CHECK(snapshot.c18q.prefix[0].name == "prefix0.a.dat");
-        }
-        CHECK(::unlink(i4sum_path.c_str()) == 0);
-        CHECK(::unlink(gems_path.c_str()) == 0);
-        CHECK(::unlink(prefix_a.c_str()) == 0);
-        // 全部不存在 → managed=false（不生成 managed 段，导入不删目标）。
-        qol::features::save_backup::SlotSnapshot empty_snapshot;
-        CHECK(qol::features::save_backup::collect_slot_snapshot(0, empty_snapshot, snap_error));
-        CHECK(!empty_snapshot.c18q.managed);
-        CHECK(!empty_snapshot.c18q.has_i4sum);
-        CHECK(!empty_snapshot.c18q.has_gems);
-        CHECK(empty_snapshot.c18q.prefix.empty());
-    }
-    {
-        // v5 bundle（source_slot=0）携带 prefix0.a.dat / prefix0.b.bind 导入 slot2：
-        // 目标名改写为 prefix2.*，源槽名不落盘；bundle 外目标 prefix 被清理。
-        save_backup::C18QCompanions companions;
-        companions.managed = true;
-        save_backup::C18QCompanionFile pa;
-        pa.name = "prefix0.a.dat";
-        pa.data = {'A'};
-        save_backup::C18QCompanionFile pb;
-        pb.name = "prefix0.b.bind";
-        pb.data = {'B'};
-        companions.prefix.push_back(pa);
-        companions.prefix.push_back(pb);
-        const std::vector<uint8_t> c18q_blob =
-            save_backup::encode_c18q_companions(companions);
-        std::vector<uint8_t> plain(16, 0);
-        plain[8] = 4;
-        const std::string ck = save_backup::compute_checksum(
-            save_backup::kBundleVersion, plain, {}, {}, {}, c18q_blob);
-        const std::string meta = "{\"checksum\":\"" + ck + "\",\"module_state\":0}";
-        std::vector<uint8_t> bundle;
-        CHECK(save_backup::build_bundle(0, 4321, plain, {}, {}, meta, bundle, nullptr,
-                                        &companions));
-        const std::string name = "c18q-prefix-remap-" + ck + ".qol.bak";
-        CHECK(write_file(root + "/backups/" + name,
-                         std::string(bundle.begin(), bundle.end())));
-
-        // 缺失 i4sum/gems：managed=true 但段为空 → 目标既有文件保留（auto_create）。
-        const std::string i4sum_target = save_dir + "/save2.dat.i4sum";
-        const std::string gems_target = data_dir + "/i4_gems_2.dat";
-        CHECK(write_file(i4sum_target, "I4SUM-KEEP"));
-        CHECK(write_file(gems_target, "GEMS-KEEP"));
-        const std::string stale_prefix = data_dir + "/prefix2.old.dat";
-        CHECK(write_file(stale_prefix, "STALE"));
-        const std::string slot2_dat = save_dir + "/save2.dat";
-        CHECK(write_file(slot2_dat, "slot2-before-c18q"));
-
-        // managed=false（canonical 空 C18Q 段，如旧备份）：导入不触碰目标三类文件。
-        const std::string unmanaged_ck = make_bundle(root, "dddddddddddd", {});
-        CHECK(body_ok(save_backup_import_json(unmanaged_ck.c_str(), 2)));
-        CHECK(read_file(i4sum_target) == "I4SUM-KEEP");
-        CHECK(read_file(gems_target) == "GEMS-KEEP");
-        CHECK(::access(stale_prefix.c_str(), F_OK) == 0);
-        CHECK(write_file(slot2_dat, "slot2-before-c18q"));
-
-        const std::string imported = save_backup_import_json(ck.c_str(), 2);
-        if (!body_ok(imported)) std::printf("c18q remap import: %s\n", imported.c_str());
-        CHECK(body_ok(imported));
-        CHECK(read_file(slot2_dat) != "slot2-before-c18q");  // dat 照常导入
-        CHECK(read_file(i4sum_target) == "I4SUM-KEEP");      // 缺失类不删除目标
-        CHECK(read_file(gems_target) == "GEMS-KEEP");
-        CHECK(::access(stale_prefix.c_str(), F_OK) != 0);    // bundle 外 prefix 清理
-        CHECK(read_file(data_dir + "/prefix2.a.dat") == "A");  // remap 落目标槽名
-        CHECK(read_file(data_dir + "/prefix2.b.bind") == "B");
-        CHECK(::access((data_dir + "/prefix0.a.dat").c_str(), F_OK) != 0);
-        CHECK(::access((data_dir + "/prefix0.b.bind").c_str(), F_OK) != 0);
-
-        // 接管语义：bundle 携带 i4sum/gems 数据时覆盖目标。
-        save_backup::C18QCompanions take_over;
-        take_over.managed = true;
-        take_over.i4sum = {'N', 'E', 'W'};
-        take_over.gems = {'G'};
-        const std::vector<uint8_t> take_blob =
-            save_backup::encode_c18q_companions(take_over);
-        const std::string take_ck = save_backup::compute_checksum(
-            save_backup::kBundleVersion, plain, {}, {}, {}, take_blob);
-        const std::string take_meta =
-            "{\"checksum\":\"" + take_ck + "\",\"module_state\":0}";
-        std::vector<uint8_t> take_bundle;
-        CHECK(save_backup::build_bundle(0, 4322, plain, {}, {}, take_meta, take_bundle,
-                                        nullptr, &take_over));
-        const std::string take_name = "c18q-takeover-" + take_ck + ".qol.bak";
-        CHECK(write_file(root + "/backups/" + take_name,
-                         std::string(take_bundle.begin(), take_bundle.end())));
-        CHECK(body_ok(save_backup_import_json(take_ck.c_str(), 2)));
-        CHECK(read_file(i4sum_target) == "NEW");
-        CHECK(read_file(gems_target) == "G");
-
-        // 清理，避免影响后续用例。
-        CHECK(::unlink(i4sum_target.c_str()) == 0);
-        CHECK(::unlink(gems_target.c_str()) == 0);
-        CHECK(::unlink((data_dir + "/prefix2.a.dat").c_str()) == 0);
-        CHECK(::unlink((data_dir + "/prefix2.b.bind").c_str()) == 0);
-    }
-
     // ---- 逐文件降级：单个 C18/C18Q 文件损坏不再拖垮整包导出 ----
     {
         // per-slot C18 bag +0x13 槽字节与文件名槽位不匹配（真机现象：共享 fallback 被
@@ -1880,21 +1792,330 @@ int main() {
         CHECK(!bad_snapshot.c18_native_bag.present);
         CHECK(::unlink(mismatched.c_str()) == 0);
 
-        // C18Q 单文件读失败（非 root 下权限 0000）：跳过该类并 WARN，收集成功。
-        if (::geteuid() != 0) {
-            const std::string bad_i4sum = save_dir + "/save2.dat.i4sum";
-            CHECK(write_file(bad_i4sum, "I4SUM-BAD"));
-            CHECK(::chmod(bad_i4sum.c_str(), 0000) == 0);
-            qol::features::save_backup::SlotSnapshot skip_snapshot;
-            std::string skip_error;
-            CHECK(qol::features::save_backup::collect_slot_snapshot(2, skip_snapshot,
-                                                                    skip_error));
-            CHECK(skip_error.empty());
-            CHECK(!skip_snapshot.c18q.has_i4sum);
-            CHECK(!skip_snapshot.c18q.managed);
-            (void)::chmod(bad_i4sum.c_str(), 0644);
-            CHECK(::unlink(bad_i4sum.c_str()) == 0);
-        }
+    }
+
+    // ---- c18q i4save 原生包：bundle v6 单元、导出、导入、失败降级 ----
+    {
+        // v6 段编解码与 checksum 覆盖；v5 legacy bundle 无 i4save 段时字段为空。
+        const std::vector<uint8_t> pkg = {'N', 'A', 'T'};
+        const std::vector<uint8_t> seg = save_backup::encode_i4save_segment(pkg);
+        CHECK(seg.size() == save_backup::kI4SaveLenBytes + pkg.size());
+        CHECK(empty_i4save_blob().size() == save_backup::kI4SaveLenBytes);
+        std::vector<uint8_t> plain(16, 0);
+        plain[8] = 4;
+        const std::string ck6 = save_backup::compute_checksum(
+            save_backup::kBundleVersion, plain, {}, {}, {}, empty_c18q_blob(), seg);
+        const std::string meta6 = "{\"checksum\":\"" + ck6 + "\",\"module_state\":0}";
+        std::vector<uint8_t> bundle6;
+        CHECK(save_backup::build_bundle(0, 7100, plain, {}, {}, meta6, bundle6, nullptr, &pkg));
+        save_backup::ParsedBundle p6;
+        CHECK(save_backup::parse_bundle(bundle6.data(), bundle6.size(), p6));
+        CHECK(p6.bundle_version == save_backup::kBundleVersionV6);
+        CHECK(p6.i4save_package == pkg);
+        CHECK(p6.i4save_blob == seg);
+        std::string inner6;
+        CHECK(save_backup::json_find_string(p6.meta_json, "checksum", inner6) && inner6 == ck6);
+        // checksum 覆盖 i4save 段：换空包段会改变摘要。
+        CHECK(ck6 != save_backup::compute_checksum(save_backup::kBundleVersion, plain, {}, {},
+                                                   {}, {}, empty_i4save_blob()));
+        // v5 legacy 手工 bundle：无 i4save 段 → 字段默认空，仍可解析。
+        const std::string ck5 = save_backup::compute_checksum(
+            save_backup::kBundleVersionV5, plain, {}, {}, {}, {});
+        const std::string meta5 = "{\"checksum\":\"" + ck5 + "\",\"module_state\":0}";
+        std::vector<uint8_t> bundle5;
+        append_be32(bundle5, save_backup::kBundleMagic);
+        append_be16(bundle5, save_backup::kBundleVersionV5);
+        bundle5.insert(bundle5.end(), {0, 0, 0, 0});
+        bundle5.insert(bundle5.end(), 8, 0);
+        append_be32(bundle5, static_cast<uint32_t>(plain.size()));
+        bundle5.insert(bundle5.end(), plain.begin(), plain.end());
+        append_be32(bundle5, 0);  // module
+        append_be32(bundle5, 0);  // warehouse
+        append_be32(bundle5, 0);  // c18
+        const std::vector<uint8_t> c18q5 = save_backup::encode_c18q_segment();
+        bundle5.insert(bundle5.end(), c18q5.begin(), c18q5.end());
+        append_be16(bundle5, static_cast<uint16_t>(meta5.size()));
+        bundle5.insert(bundle5.end(), meta5.begin(), meta5.end());
+        append_be32(bundle5, save_backup::crc32_ieee(bundle5.data(), bundle5.size()));
+        save_backup::ParsedBundle p5;
+        CHECK(save_backup::parse_bundle(bundle5.data(), bundle5.size(), p5));
+        CHECK(p5.bundle_version == save_backup::kBundleVersionV5);
+        CHECK(p5.i4save_package.empty());
+        CHECK(p5.i4save_blob.empty());
+    }
+    {
+        // c18q 源导出：注入 mock port → bundle 携带 i4save 包；loose C18Q 全空；dat 仍在。
+        save_backup::port::i4save::set_ops_for_test(&i4_mock_ops());
+        g_test_series = "c18q";
+        g_world_state = 4;
+        g_current_slot = -1;
+        g_test_screen_name = "main_menu";
+        g_i4_export_calls = 0;
+        g_plain_variant = 7;
+        const std::string c18q_export = save_backup_export_json(2);
+        CHECK(body_ok(c18q_export));
+        CHECK(g_i4_export_calls == 1);
+        std::string c18q_ck;
+        CHECK(save_backup::json_find_string(c18q_export, "checksum", c18q_ck));
+        const std::string c18q_path =
+            save_backup::persistence::find_by_checksum(root + "/backups", c18q_ck);
+        CHECK(!c18q_path.empty());
+        const std::vector<uint8_t> c18q_bytes = read_file_vector(c18q_path);
+        save_backup::ParsedBundle c18q_parsed;
+        CHECK(!c18q_bytes.empty());
+        CHECK(save_backup::parse_bundle(c18q_bytes.data(), c18q_bytes.size(), c18q_parsed));
+        CHECK(c18q_parsed.i4save_package ==
+              std::vector<uint8_t>(g_i4_package_payload.begin(), g_i4_package_payload.end()));
+        // c18q 源不收集 loose 伴生（散文件已退出本模块管理）。
+        CHECK(c18q_parsed.orig_plain.size() == 64);  // 原版 dat 照常导出
+        std::string inner_ck;
+        CHECK(save_backup::json_find_string(c18q_parsed.meta_json, "checksum", inner_ck));
+        CHECK(inner_ck == save_backup::compute_checksum(
+                              c18q_parsed.bundle_version, c18q_parsed.orig_plain,
+                              c18q_parsed.module, c18q_parsed.warehouse_blob,
+                              c18q_parsed.c18_native_bag_blob, c18q_parsed.c18q_blob,
+                              c18q_parsed.i4save_blob));
+
+        // 不安全时机（原生存档选择页）：native 留空，原版文件照常导出。
+        g_test_screen_name = "main_menu_save_slot";
+        g_plain_variant = 8;
+        const std::string skipped_export = save_backup_export_json(2);
+        CHECK(body_ok(skipped_export));
+        CHECK(g_i4_export_calls == 1);  // 未再调用 export
+        std::string skipped_ck;
+        CHECK(save_backup::json_find_string(skipped_export, "checksum", skipped_ck));
+        const std::string skipped_path =
+            save_backup::persistence::find_by_checksum(root + "/backups", skipped_ck);
+        CHECK(!skipped_path.empty());
+        const std::vector<uint8_t> skipped_bytes = read_file_vector(skipped_path);
+        save_backup::ParsedBundle skipped_parsed;
+        CHECK(save_backup::parse_bundle(skipped_bytes.data(), skipped_bytes.size(),
+                                        skipped_parsed));
+        CHECK(skipped_parsed.i4save_package.empty());
+
+        // 导出期间槽文件被改写：saveN.dat hash 前后不一致 → i4save 作废，导出仍成功。
+        g_test_screen_name = "main_menu";  // 恢复安全时机（上一段设为不安全 screen）
+        g_i4_dat_path_for_mutation = save_dir + "/save2.dat";
+        g_i4_mutate_dat_during_export = true;
+        g_plain_variant = 10;
+        const std::string mutated_export = save_backup_export_json(2);
+        g_i4_mutate_dat_during_export = false;
+        CHECK(body_ok(mutated_export));  // i4save 作废不影响原版文件导出
+        std::string mutated_ck;
+        CHECK(save_backup::json_find_string(mutated_export, "checksum", mutated_ck));
+        const std::string mutated_path =
+            save_backup::persistence::find_by_checksum(root + "/backups", mutated_ck);
+        CHECK(!mutated_path.empty());
+        const std::vector<uint8_t> mutated_bytes = read_file_vector(mutated_path);
+        save_backup::ParsedBundle mutated_parsed;
+        CHECK(save_backup::parse_bundle(mutated_bytes.data(), mutated_bytes.size(),
+                                        mutated_parsed));
+        CHECK(mutated_parsed.i4save_package.empty());  // 作废后无包
+        // meta 不带 i4save 凭证
+        CHECK(mutated_parsed.meta_json.find("i4save_orig_sha256") == std::string::npos);
+
+        // 正常导出（同快照成立）时 meta 带 i4save_source_slot / i4save_orig_sha256。
+        g_plain_variant = 11;
+        const std::string normal_export = save_backup_export_json(2);
+        CHECK(body_ok(normal_export));
+        std::string normal_ck;
+        CHECK(save_backup::json_find_string(normal_export, "checksum", normal_ck));
+        const std::string normal_path =
+            save_backup::persistence::find_by_checksum(root + "/backups", normal_ck);
+        const std::vector<uint8_t> normal_bytes = read_file_vector(normal_path);
+        save_backup::ParsedBundle normal_parsed;
+        CHECK(save_backup::parse_bundle(normal_bytes.data(), normal_bytes.size(),
+                                        normal_parsed));
+        CHECK(!normal_parsed.i4save_package.empty());
+        CHECK(normal_parsed.meta_json.find("\"i4save_source_slot\":2") != std::string::npos);
+        const std::string expect_sha =
+            save_backup::sha256_hex(normal_parsed.orig_plain, {});
+        CHECK(normal_parsed.meta_json.find("\"i4save_orig_sha256\":\"" + expect_sha + "\"") !=
+              std::string::npos);
+
+        // mock port 不可用：同样降级为无包导出。
+        g_i4_available = false;
+        g_test_screen_name = "main_menu";
+        g_plain_variant = 9;
+        CHECK(body_ok(save_backup_export_json(2)));
+        g_i4_available = true;
+        g_test_series = "original";
+        g_test_screen_name.clear();
+        save_backup::port::i4save::set_ops_for_test(nullptr);
+    }
+    {
+        // c18q 目标导入 v6 bundle：原版文件先写，i4save 后导入，restart flag 清零；
+        // 不写 loose 伴生（auto_create 跳过）。
+        save_backup::port::i4save::set_ops_for_test(&i4_mock_ops());
+        g_test_series = "c18q";
+        g_world_state = 4;
+        g_current_slot = -1;
+        g_test_screen_name = "main_menu";
+        const std::vector<uint8_t> pkg = {'I', '4', 'S', 'A', 'V', 'E'};
+        const std::vector<uint8_t> seg = save_backup::encode_i4save_segment(pkg);
+        std::vector<uint8_t> plain(16, 0);
+        plain[8] = 4;
+        plain[6] = 21;
+        const std::string ck = save_backup::compute_checksum(
+            save_backup::kBundleVersion, plain, {}, {}, {}, empty_c18q_blob(), seg);
+        // 同快照凭证：i4save_source_slot == bundle 头槽位，i4save_orig_sha256 == sha256(orig_plain)。
+        const std::string meta =
+            "{\"checksum\":\"" + ck + "\",\"module_state\":0,\"i4save_source_slot\":0,"
+            "\"i4save_orig_sha256\":\"" + save_backup::sha256_hex(plain, {}) + "\"}";
+        std::vector<uint8_t> bundle;
+        CHECK(save_backup::build_bundle(0, 8000, plain, {}, {}, meta, bundle, nullptr, &pkg));
+        const std::string bundle_name = "c18q-i4save-" + ck + ".qol.bak";
+        CHECK(write_file(root + "/backups/" + bundle_name,
+                         std::string(bundle.begin(), bundle.end())));
+
+        const std::string slot2_dat = save_dir + "/save2.dat";
+        CHECK(write_file(slot2_dat, "C18Q-I4SAVE-BEFORE"));
+        const std::string i4sum_target = save_dir + "/save2.dat.i4sum";
+        const std::string gems_target = data_dir + "/i4_gems_2.dat";
+        CHECK(::access(i4sum_target.c_str(), F_OK) != 0);
+        CHECK(::access(gems_target.c_str(), F_OK) != 0);
+
+        g_i4_import_calls = 0;
+        g_i4_flag_clear_calls = 0;
+        g_i4_last_key.clear();
+        const std::string imported = save_backup_import_json(ck.c_str(), 2);
+        CHECK(body_ok(imported));
+        CHECK(g_i4_import_calls == 1);
+        CHECK(g_i4_last_import_slot == 2);
+        CHECK(g_i4_last_key == "1234567");  // fake hub_key，len 7（<64）
+        CHECK(g_i4_flag_clear_calls == 1);
+        CHECK(read_file(slot2_dat) != "C18Q-I4SAVE-BEFORE");  // 原版 dat 已覆盖
+        CHECK(::access(i4sum_target.c_str(), F_OK) != 0);     // 不写 loose 伴生
+        CHECK(::access(gems_target.c_str(), F_OK) != 0);
+        // 临时包已清理
+        CHECK(!has_entry_affix(root + "/qol/.i4save-tmp", "import_slot", ".i4save"));
+
+        // native import 失败：保留本次已写的原版文件（回退），返回错误。
+        std::vector<uint8_t> plain_fail = plain;
+        plain_fail[6] = 22;
+        const std::string ck_fail = save_backup::compute_checksum(
+            save_backup::kBundleVersion, plain_fail, {}, {}, {}, empty_c18q_blob(), seg);
+        const std::string meta_fail =
+            "{\"checksum\":\"" + ck_fail + "\",\"module_state\":0,\"i4save_source_slot\":0,"
+            "\"i4save_orig_sha256\":\"" + save_backup::sha256_hex(plain_fail, {}) + "\"}";
+        std::vector<uint8_t> bundle_fail;
+        CHECK(save_backup::build_bundle(0, 8001, plain_fail, {}, {}, meta_fail, bundle_fail, nullptr, &pkg));
+        const std::string fail_name = "c18q-i4save-fail-" + ck_fail + ".qol.bak";
+        CHECK(write_file(root + "/backups/" + fail_name,
+                         std::string(bundle_fail.begin(), bundle_fail.end())));
+        // 失败导入前的 dat 基线（上次成功导入后翻转为旧值），验证本次已写原版文件保留。
+        CHECK(write_file(slot2_dat, "C18Q-I4SAVE-FAIL-BEFORE"));
+        g_i4_import_ok = false;
+        const std::string failed = save_backup_import_json(ck_fail.c_str(), 2);
+        g_i4_import_ok = true;
+        CHECK(failed.find("i4save import failed") != std::string::npos);
+        // native 失败：本次已写的原版文件保留作为回退（不回滚），dat 是 plain_fail 的
+        // fake 密文（plain + 3 零尾，块0 槽字节已改写为 2）。
+        std::vector<uint8_t> expect_dat = plain_fail;
+        expect_dat[12] = 2;
+        expect_dat.insert(expect_dat.end(), 3, 0);
+        CHECK(read_file_vector(slot2_dat) == expect_dat);
+
+        // restart flag 清失败：返回错误（native 已成功）。
+        std::vector<uint8_t> plain_flag = plain;
+        plain_flag[6] = 23;
+        const std::string ck_flag = save_backup::compute_checksum(
+            save_backup::kBundleVersion, plain_flag, {}, {}, {}, empty_c18q_blob(), seg);
+        const std::string meta_flag =
+            "{\"checksum\":\"" + ck_flag + "\",\"module_state\":0,\"i4save_source_slot\":0,"
+            "\"i4save_orig_sha256\":\"" + save_backup::sha256_hex(plain_flag, {}) + "\"}";
+        std::vector<uint8_t> bundle_flag;
+        CHECK(save_backup::build_bundle(0, 8002, plain_flag, {}, {}, meta_flag, bundle_flag, nullptr, &pkg));
+        const std::string flag_name = "c18q-i4save-flag-" + ck_flag + ".qol.bak";
+        CHECK(write_file(root + "/backups/" + flag_name,
+                         std::string(bundle_flag.begin(), bundle_flag.end())));
+        g_i4_flag_clear_ok = false;
+        const std::string flag_failed = save_backup_import_json(ck_flag.c_str(), 2);
+        g_i4_flag_clear_ok = true;
+        CHECK(flag_failed.find("i4save flag clear failed") != std::string::npos);
+
+        // key 不可用：写任何文件之前拒绝，import 不调用，dat 不变。
+        std::vector<uint8_t> plain_key = plain;
+        plain_key[6] = 24;
+        const std::string ck_key = save_backup::compute_checksum(
+            save_backup::kBundleVersion, plain_key, {}, {}, {}, empty_c18q_blob(), seg);
+        const std::string meta_key =
+            "{\"checksum\":\"" + ck_key + "\",\"module_state\":0,\"i4save_source_slot\":0,"
+            "\"i4save_orig_sha256\":\"" + save_backup::sha256_hex(plain_key, {}) + "\"}";
+        std::vector<uint8_t> bundle_key;
+        CHECK(save_backup::build_bundle(0, 8003, plain_key, {}, {}, meta_key, bundle_key, nullptr, &pkg));
+        const std::string key_name = "c18q-i4save-key-" + ck_key + ".qol.bak";
+        CHECK(write_file(root + "/backups/" + key_name,
+                         std::string(bundle_key.begin(), bundle_key.end())));
+        CHECK(write_file(slot2_dat, "C18Q-I4SAVE-BEFORE"));
+        const int import_calls_before = g_i4_import_calls;
+        g_hub_key_null = true;
+        const std::string key_failed = save_backup_import_json(ck_key.c_str(), 2);
+        g_hub_key_null = false;
+        CHECK(key_failed.find("i4save key unavailable") != std::string::npos);
+        CHECK(g_i4_import_calls == import_calls_before);
+        CHECK(read_file(slot2_dat) == "C18Q-I4SAVE-BEFORE");
+
+        // 同快照凭证不匹配（sha 与 orig_plain 不一致）：跳过 i4save 并 WARN，
+        // 只用 orig 导入（dat 照常覆盖，import 不调用）。
+        std::vector<uint8_t> plain_bad_sha = plain;
+        plain_bad_sha[6] = 25;
+        const std::string ck_bad = save_backup::compute_checksum(
+            save_backup::kBundleVersion, plain_bad_sha, {}, {}, {}, empty_c18q_blob(), seg);
+        const std::string meta_bad =
+            "{\"checksum\":\"" + ck_bad + "\",\"module_state\":0,\"i4save_source_slot\":0,"
+            "\"i4save_orig_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}";
+        std::vector<uint8_t> bundle_bad;
+        CHECK(save_backup::build_bundle(0, 8004, plain_bad_sha, {}, {}, meta_bad, bundle_bad,
+                                        nullptr, &pkg));
+        const std::string bad_name = "c18q-i4save-badsha-" + ck_bad + ".qol.bak";
+        CHECK(write_file(root + "/backups/" + bad_name,
+                         std::string(bundle_bad.begin(), bundle_bad.end())));
+        CHECK(write_file(slot2_dat, "C18Q-I4SAVE-BADSHA-BEFORE"));
+        g_i4_import_calls = 0;
+        const std::string bad_sha = save_backup_import_json(ck_bad.c_str(), 2);
+        CHECK(body_ok(bad_sha));  // 跳过 i4save 不失败
+        CHECK(g_i4_import_calls == 0);
+        CHECK(read_file(slot2_dat) != "C18Q-I4SAVE-BADSHA-BEFORE");  // orig 照常导入
+
+        // i4save_source_slot 与 bundle 头不一致：同样跳过。
+        std::vector<uint8_t> plain_bad_slot = plain;
+        plain_bad_slot[6] = 26;
+        const std::string ck_bad_slot = save_backup::compute_checksum(
+            save_backup::kBundleVersion, plain_bad_slot, {}, {}, {}, empty_c18q_blob(), seg);
+        const std::string meta_bad_slot =
+            "{\"checksum\":\"" + ck_bad_slot + "\",\"module_state\":0,\"i4save_source_slot\":1,"
+            "\"i4save_orig_sha256\":\"" + save_backup::sha256_hex(plain_bad_slot, {}) + "\"}";
+        std::vector<uint8_t> bundle_bad_slot;
+        CHECK(save_backup::build_bundle(0, 8005, plain_bad_slot, {}, {}, meta_bad_slot,
+                                        bundle_bad_slot, nullptr, &pkg));
+        const std::string bad_slot_name = "c18q-i4save-badslot-" + ck_bad_slot + ".qol.bak";
+        CHECK(write_file(root + "/backups/" + bad_slot_name,
+                         std::string(bundle_bad_slot.begin(), bundle_bad_slot.end())));
+        g_i4_import_calls = 0;
+        CHECK(body_ok(save_backup_import_json(ck_bad_slot.c_str(), 2)));
+        CHECK(g_i4_import_calls == 0);
+
+        // v5 legacy（无 i4save 段）导入 c18q 目标：只写原版文件，不调 native。
+        const std::string legacy_ck = make_bundle(root, "eeeeeeeeeeee", {});
+        g_i4_import_calls = 0;
+        const std::string legacy_import = save_backup_import_json(legacy_ck.c_str(), 2);
+        CHECK(body_ok(legacy_import));
+        CHECK(g_i4_import_calls == 0);
+        CHECK(::access(i4sum_target.c_str(), F_OK) != 0);
+
+        // 非 c18q 目标：忽略 i4save 段，按现有散文件逻辑导入。
+        g_test_series = "original";
+        g_i4_import_calls = 0;
+        const std::string other_variant = save_backup_import_json(ck.c_str(), 1);
+        CHECK(body_ok(other_variant));
+        CHECK(g_i4_import_calls == 0);
+        CHECK(::access((save_dir + "/save1.dat").c_str(), F_OK) == 0);
+
+        g_test_series = "original";
+        g_test_screen_name.clear();
+        save_backup::port::i4save::set_ops_for_test(nullptr);
+        CHECK(::unlink(i4sum_target.c_str()) == 0 || errno == ENOENT);
     }
 
     // ---- 阶段A：主档解密失败降级导出（meta dat_cipher=1）与导入整包拒绝 ----
@@ -1977,7 +2198,7 @@ int main() {
         wf.data = {1, 2, 3, 4, 5, 6};
         const std::vector<uint8_t> blob = save_backup::encode_warehouse_v2({wf});
         const std::string checksum_v2 = save_backup::compute_checksum(
-            save_backup::kBundleVersionV2, plain, {}, blob);
+            save_backup::kBundleVersionV2, plain, {}, blob, empty_i4save_blob());
         const std::string meta_v2 = "{\"checksum\":\"" + checksum_v2 + "\"}";
         std::vector<uint8_t> bundle;
         append_be32(bundle, save_backup::kBundleMagic);

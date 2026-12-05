@@ -211,6 +211,7 @@ add_executable(save_backup_gate_tests
     ${CPP_DIR}/plugins/save_backup/feature.cpp
     ${CPP_DIR}/plugins/save_backup/bundle.cpp
     ${CPP_DIR}/plugins/save_backup/persistence/persistence.cpp
+    ${CPP_DIR}/plugins/save_backup/port/i4save_port.cpp
     ${CPP_DIR}/plugins/save_backup/port/save_port.cpp
     ${CPP_DIR}/plugins/save_backup/state/state.cpp
     ${CPP_DIR}/plugins/save_backup/transaction/transactions.cpp

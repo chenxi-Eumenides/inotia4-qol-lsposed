@@ -24,6 +24,7 @@
 #include "contracts/ui.h"
 #include "../backup_files.h"
 #include "../bundle.h"
+#include "../port/i4save_port.h"
 #include "contracts/slot_operation.h"
 #include "../log.h"
 #include "../persistence/persistence.h"
@@ -91,10 +92,6 @@ int locate_save_directory_at(const std::string& data_dir, std::string& out) {
                : 1;
 }
 
-int locate_save_directory(std::string& out) {
-    return locate_save_directory_at(save_backup::state::snapshot().data_dir, out);
-}
-
 void read_hero_meta(int32_t slot, int& hero_level, int& hero_index, int& class_idx) {
     const save_backup::state::SlotMeta meta = save_backup::state::slotMeta(slot);
     hero_level = meta.valid ? meta.hero_level : -1;
@@ -116,12 +113,6 @@ const char* save_hub_key() { return save_backup::port::hub_key(); }
 int save_encrypt_process(void* data, int len, int mode, const char* key) {
     return save_backup::port::encrypt_process(data, len, mode, key);
 }
-void save_mark_stale() { save_backup::port::mark_stale(); }
-bool encrypt_plain_to_slot(int slot, const std::vector<uint8_t>& plain,
-                           std::vector<uint8_t>& cipher) {
-    return save_backup::port::encrypt_plain_to_slot(slot, plain, cipher);
-}
-
 
 std::string result_ok() {
     return save_backup::api::result_ok(save_backup::state::snapshot().sdk);
@@ -428,34 +419,6 @@ static std::string autobackup_fingerprint(int slot, const std::string& data_dir,
             }
         }
     }
-    // C18Q 伴生指纹：i4sum/gems 不存在也记录存在位（absent ↔ present 的翻转要触发自动备份）；
-    // prefix 按列表逐个记录，文件增删本身就会改变指纹内容。
-    text += "c18q\n";
-    if (!have_save_dir) {
-        text += "i4sum directory-unavailable\n";
-    } else {
-        const FileStamp i4sum =
-            file_stamp(save_dir + "/save" + std::to_string(slot) + ".dat.i4sum");
-        text += "i4sum " + std::to_string(i4sum.exists ? 1 : 0) + " " +
-                std::to_string(i4sum.size) + " " + std::to_string(i4sum.mtime_sec) + " " +
-                std::to_string(i4sum.mtime_nsec) + "\n";
-    }
-    if (data_dir.empty()) {
-        text += "gems directory-unavailable\n";
-    } else {
-        const FileStamp gems = file_stamp(data_dir + "/i4_gems_" + std::to_string(slot) + ".dat");
-        text += "gems " + std::to_string(gems.exists ? 1 : 0) + " " + std::to_string(gems.size) +
-                " " + std::to_string(gems.mtime_sec) + " " + std::to_string(gems.mtime_nsec) +
-                "\n";
-        const std::vector<std::string> c18q_paths =
-            qol::features::save_backup::list_c18q_prefix_files(data_dir, slot);
-        for (const std::string& path : c18q_paths) {
-            const FileStamp stamp = file_stamp(path);
-            text += path.substr(data_dir.size()) + " " + std::to_string(stamp.exists ? 1 : 0) +
-                    " " + std::to_string(stamp.size) + " " + std::to_string(stamp.mtime_sec) +
-                    " " + std::to_string(stamp.mtime_nsec) + "\n";
-        }
-    }
     return text;
 }
 
@@ -562,6 +525,19 @@ bool bridge_locate_save_directory(std::string& out) {
 bool bridge_get_data_directory(std::string& out) {
     out = save_backup::state::snapshot().data_dir;
     return !out.empty();
+}
+
+// c18q 变体判定：读 game_identity 的 series_name；不可用（无 game host、读取失败、
+// 名字为空）返回 false。c18q 源走 i4save 原生包（不收集 loose 伴生）。
+bool bridge_is_c18q() {
+    const auto* game = save_backup::state::snapshot().game;
+    if (game == nullptr || game->game_identity.read == nullptr) return false;
+    qol::contracts::QolGameIdentity identity{};
+    if (!qol::contracts::succeeded(game->game_identity.read(&identity)) ||
+        identity.series_name == nullptr) {
+        return false;
+    }
+    return std::strcmp(identity.series_name, "c18q") == 0;
 }
 
 bool bridge_read_file(const std::string& path, std::vector<uint8_t>& out) {
@@ -742,7 +718,7 @@ static Outcome<EntryResult> describe_backup_impl(const std::string& name, bool p
          meta_checksum != save_backup::compute_checksum(parsed.bundle_version, parsed.orig_plain,
                                                         parsed.module, parsed.warehouse_blob,
                                                         parsed.c18_native_bag_blob,
-                                                        parsed.c18q_blob)) {
+                                                        parsed.c18q_blob, parsed.i4save_blob)) {
         SAVE_BACKUP_LOG_ERROR("fail op=verify reason=checksum_mismatch");
         return Outcome<EntryResult>::failure(BackupError::kChecksumMismatch, "backup checksum mismatch");
     }
@@ -780,6 +756,8 @@ struct BuiltExport {
     // v5 C18Q 伴生段原始字节（未管理时为 canonical 空段）；checksum 与 bundle 内段共用，
     // 保证摘要与段字节逐字节一致。
     std::vector<uint8_t> c18q_blob;
+    // v6 i4save 段原始字节（含 len 字段；canonical 无包段也参与 checksum）。
+    std::vector<uint8_t> i4save_blob;
     std::string checksum;
     std::string original_sha256;
     std::string module_sha256;
@@ -793,6 +771,117 @@ struct BuiltExport {
     int save_version = 0;
     int warehouse_count = 0;
 };
+
+// c18q 源走 i4save 原生包：安全时机 = 主菜单 state==4、无活动槽 current_slot==-1、
+// 不在原生存档选择页（main_menu_save_slot）。任一检查不可用/不满足都视为不安全
+//（fail-closed：跳过 native package，不影响原版文件导出）。
+bool native_timing_safe() {
+    const auto ctx = save_backup::state::snapshot();
+    if (ctx.world_facts == nullptr || ctx.world_facts->state == nullptr) return false;
+    int32_t state = -1;
+    if (!qol::contracts::succeeded(ctx.world_facts->state(&state)) || state != 4) return false;
+    if (ctx.save_facts == nullptr || ctx.save_facts->current_slot == nullptr) return false;
+    int32_t current_slot = -1;
+    if (!qol::contracts::succeeded(ctx.save_facts->current_slot(&current_slot)) ||
+        current_slot != -1) {
+        return false;
+    }
+    if (ctx.sdk == nullptr || ctx.sdk->ui == nullptr || ctx.sdk->ui->screen_name == nullptr) {
+        return false;
+    }
+    const char* screen = nullptr;
+    if (!qol::contracts::succeeded(ctx.sdk->ui->screen_name(&screen)) || screen == nullptr) {
+        return false;
+    }
+    return std::strcmp(screen, "main_menu_save_slot") != 0;
+}
+
+// 清空目录内全部普通条目（i4save 临时目录复位）；目录不存在视为已清空。
+void clear_directory_files(const std::string& dir) {
+    DIR* d = ::opendir(dir.c_str());
+    if (d == nullptr) return;
+    while (dirent* ent = ::readdir(d)) {
+        const std::string name = ent->d_name;
+        if (name == "." || name == "..") continue;
+        (void)remove_file(dir + "/" + name);
+    }
+    ::closedir(d);
+}
+
+// c18q i4save 原生包导出：在 external_dir/qol/.i4save-tmp 调 i4transfer_export，
+// 读回 export_slot{slot+1}.i4save。i4save 与 orig 同快照：导出前后各取一次
+// save{slot}.dat 密文文件 hash，不一致则 i4save 作废（WARN），原版文件照常导出。
+// 失败/不可用/不安全时机返回空 vector（WARN 已记），snapshot_ok=false。
+std::vector<uint8_t> export_i4save_package(int slot, bool& snapshot_ok) {
+    snapshot_ok = false;
+    std::vector<uint8_t> package;
+    if (!save_backup::port::i4save::available()) {
+        SB_LOG_WARN("save backup export slot=%d: i4save export skipped reason=port_unavailable",
+                    slot);
+        return package;
+    }
+    if (!native_timing_safe()) {
+        SB_LOG_WARN("save backup export slot=%d: i4save export skipped reason=unsafe_timing",
+                    slot);
+        return package;
+    }
+    const std::string external_dir = save_backup::state::snapshot().external_dir;
+    if (external_dir.empty()) {
+        SB_LOG_WARN("save backup export slot=%d: i4save export skipped "
+                    "reason=external_dir_unavailable",
+                    slot);
+        return package;
+    }
+    std::string save_dir;
+    if (locate_save_directory_at(save_backup::state::snapshot().data_dir, save_dir) != 0) {
+        SB_LOG_WARN("save backup export slot=%d: i4save export skipped reason=save_dir_unavailable",
+                    slot);
+        return package;
+    }
+    const std::string dat_path = save_dir + "/save" + std::to_string(slot) + ".dat";
+    std::vector<uint8_t> dat_before;
+    if (!read_file_bytes(dat_path, dat_before)) {
+        SB_LOG_WARN("save backup export slot=%d: i4save export skipped reason=dat_read_failed",
+                    slot);
+        return package;
+    }
+    const std::string hash_before = save_backup::sha256_hex(dat_before, {});
+    const std::string qol_dir = external_dir + "/qol";
+    const std::string tmpdir = qol_dir + "/.i4save-tmp";
+    // ensure_dir 只建单层目录：先建 qol/ 再建 .i4save-tmp/。
+    if (!ensure_dir(qol_dir) || !ensure_dir(tmpdir)) {
+        SB_LOG_WARN("save backup export slot=%d: i4save export skipped reason=tmpdir_unavailable",
+                    slot);
+        return package;
+    }
+    clear_directory_files(tmpdir);
+    std::string i4_err;
+    const bool exported = save_backup::port::i4save::export_package(slot, tmpdir, i4_err);
+    if (exported) {
+        read_file_bytes(tmpdir + "/export_slot" + std::to_string(slot + 1) + ".i4save", package);
+    }
+    clear_directory_files(tmpdir);
+    (void)::rmdir(tmpdir.c_str());
+    if (!exported || package.empty()) {
+        SB_LOG_WARN("save backup export slot=%d: i4save export failed: %s "
+                    "reason=i4save_export_failed",
+                    slot, i4_err.c_str());
+        return package;
+    }
+    // 同快照校验：导出期间游戏改写槽文件则 i4save 与 orig 可能不同时刻，作废。
+    std::vector<uint8_t> dat_after;
+    const bool dat_after_ok = read_file_bytes(dat_path, dat_after);
+    if (!dat_after_ok || save_backup::sha256_hex(dat_after, {}) != hash_before) {
+        SB_LOG_WARN("save backup export slot=%d: i4save export discarded reason=dat_changed",
+                    slot);
+        package.clear();
+        return package;
+    }
+    snapshot_ok = true;
+    SAVE_BACKUP_LOG_DEBUG("save backup export slot=%d: i4save package collected (%zu bytes)",
+                          slot, package.size());
+    return package;
+}
 
 // 构包共享实现：snapshot → meta/checksum → bundle；不落盘、不去重。
 static bool build_export_bundle(int slot, BuiltExport& out, std::string& err) {
@@ -817,17 +906,17 @@ static bool build_export_bundle(int slot, BuiltExport& out, std::string& err) {
             return false;
         }
     }
-    // C18Q 伴生段：先编码一次，结果同时进 checksum 与 bundle（未管理时为 canonical 空段）。
-    ::save_backup::C18QCompanions companions;
-    companions.managed = snapshot.c18q.managed;
-    companions.has_i4sum = snapshot.c18q.has_i4sum;
-    companions.i4sum = snapshot.c18q.i4sum;
-    companions.has_gems = snapshot.c18q.has_gems;
-    companions.gems = snapshot.c18q.gems;
-    companions.prefix = snapshot.c18q.prefix;
-    out.c18q_blob = save_backup::encode_c18q_companions(companions);
-    if (out.c18q_blob.empty()) {
-        err = "C18Q companion invalid";
+    // v5 C18Q 段恒为 canonical 空结构（c18q 改走 i4save，历史段仅保持布局兼容）。
+    out.c18q_blob = save_backup::encode_c18q_segment();
+    // v6 i4save 段：c18q 源收集 i4save 原生包（失败/不安全时机留空，仅 WARN）。
+    std::vector<uint8_t> i4save_package;
+    bool i4save_snapshot_ok = false;
+    if (bridge_is_c18q()) {
+        i4save_package = export_i4save_package(slot, i4save_snapshot_ok);
+    }
+    out.i4save_blob = save_backup::encode_i4save_segment(i4save_package);
+    if (out.i4save_blob.empty()) {
+        err = "bundle encode failed";
         return false;
     }
     out.export_time_ms = now_ms();
@@ -837,7 +926,8 @@ static bool build_export_bundle(int slot, BuiltExport& out, std::string& err) {
                             : save_backup::sha256_hex(snapshot.module.bytes, {});
     out.checksum = save_backup::compute_checksum(save_backup::kBundleVersion, snapshot.dat.plain,
                                                  snapshot.module.bytes, warehouse_blob,
-                                                 out.c18_native_bag_blob, out.c18q_blob);
+                                                 out.c18_native_bag_blob, out.c18q_blob,
+                                                 out.i4save_blob);
     out.class_name = save_backup_class_name(snapshot.dat.class_idx);
     out.map_id = snapshot.dat.map_id;
     out.hero_level = snapshot.dat.hero_level;
@@ -859,13 +949,21 @@ static bool build_export_bundle(int slot, BuiltExport& out, std::string& err) {
     if (snapshot.dat.decrypt_failed) {
         meta_json_final.insert(meta_json_final.size() - 1, ",\"dat_cipher\":1");
     }
+    // i4save 与 orig 同快照凭证：orig_plain 摘要与导出源槽。导入侧校验两者一致才
+    // 使用 i4save，否则跳过（只用 orig）。无包导出 meta 保持逐字节不变。
+    if (!i4save_package.empty() && i4save_snapshot_ok) {
+        meta_json_final.insert(meta_json_final.size() - 1,
+                               ",\"i4save_source_slot\":" + std::to_string(slot) +
+                                   ",\"i4save_orig_sha256\":\"" + out.original_sha256 +
+                                   "\"");
+    }
     if (!save_backup::build_bundle(slot, out.export_time_ms, snapshot.dat.plain,
                                    snapshot.module.bytes, warehouse_blob, meta_json_final,
                                    out.bundle,
                                    snapshot.c18_native_bag.present
                                        ? &snapshot.c18_native_bag.image
                                        : nullptr,
-                                   companions.managed ? &companions : nullptr)) {
+                                   &i4save_package)) {
         err = "C18 bag image invalid";
         return false;
     }
@@ -899,7 +997,7 @@ static std::string export_json_with_lease(int slot) {
                 save_backup::compute_checksum(parsed.bundle_version, parsed.orig_plain,
                                               parsed.module, parsed.warehouse_blob,
                                               parsed.c18_native_bag_blob,
-                                              parsed.c18q_blob) == checksum;
+                                              parsed.c18q_blob, parsed.i4save_blob) == checksum;
             if (checksum_ok) {
                 save_backup::Entry entry;
                 save_backup::entry_from_bundle(file_name_of(existing), parsed, entry);

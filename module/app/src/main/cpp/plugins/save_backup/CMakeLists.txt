@@ -5,6 +5,7 @@ add_library(qol_plugin_save_backup STATIC
     feature.cpp
     plugin.cpp
     persistence/persistence.cpp
+    port/i4save_port.cpp
     port/save_port.cpp
     state/state.cpp
     transaction/transactions.cpp

@@ -151,7 +151,9 @@ auto_create(bool), default_factory, max_bytes
 2. **阶段 B**：wh4/C18 逐级解密与默认/跳过策略；i4 伴生 CRC/bind 校验；同设备跨槽 rebind。
 3. **阶段 C**：跨设备 i4 rebind/transfer；`i4sum` 布局与重建闭合；端到端双设备验证。
 
-**阶段 A 落地记录（2026-12-05）**：在 v5 格式内完成（未引入 v6）——收集去掉 C18Q 变体 gate（`managed` 由实际收集结果决定）；主档解密失败降级导出 raw + meta `dat_cipher:1`，导入整包拒绝；wh4 写回不再按目标能力 gate，单项解密失败跳过并 WARN；C18/C18Q/wh4 缺失按 auto_create 跳过（不再物化空背包、不再删除目标旧文件）；prefix 跨槽改名；bundle 仍为 v5，通用 opaque 条目表（name+flags+bytes）留给 v6 与原生包（c18q `.i4save`/c18 tar.gz）可行性结论后接入。原生能力证据：c18q `libi4ext.so` 导出 `i4transfer_export/import`（依赖运行时槽状态，调用契约未确认）；c18 libgame 内嵌 tar.gz shell（非导出 API）；其余变体仅 Hub `savedata/upload/download`。
+**阶段 A 落地记录（2026-12-05）**：在 v5 格式内完成（未引入 v6）——收集去掉 C18Q 变体 gate（`managed` 由实际收集结果决定）；主档解密失败降级导出 raw + meta `dat_cipher:1`，导入整包拒绝；wh4 写回不再按目标能力 gate，单项解密失败跳过并 WARN；C18/C18Q/wh4 缺失按 auto_create 跳过（不再物化空背包、不再删除目标旧文件）；prefix 跨槽改名。原生能力证据：c18q `libi4ext.so` 导出 `i4transfer_export/import`（v1.45 VMA `0xf154c`/`0xf1cc8`，restart flag `+0x279180`，符号跨版本导出）；c18 libgame 内嵌 tar.gz shell（非导出 API）；其余变体仅 Hub `savedata/upload/download`。
+
+**c18q i4save 原生路径落地（2026-12-05 追加，覆盖阶段 A 部分决策）**：bundle 升 v6（v5 C18Q 段后追加 `u32 i4saveLen | i4saveBytes`）；**C18Q 散文件收集/导入/删槽/指纹全部删除**（不做旧 v5 C18Q 兼容，v5 段只消费字节供 checksum）；c18q 只走 i4save 原生包——导出要求主菜单+无活动槽+非存档选择页，且 `save{N}.dat` 文件 hash 导出前后一致（与 orig 同快照，meta 记 `i4save_source_slot`/`i4save_orig_sha256`）；导入 c18q 先由模块事务覆盖原版文件，再放 `import_slot{N+1}.i4save` 调 `i4transfer_import`（key=HubSave_GetKey，len=strnlen(key,64)），成功清 restart flag；凭证不匹配跳过 i4save 只用 orig，native 失败保留已写原版文件作回退；非 c18q 目标永远忽略 i4save 段。warehouse 段文档统一称 monster 段（wh4 是 monster 格式，rampage 复用）。
 
 ### 9.5 待确认
 
