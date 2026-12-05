@@ -222,3 +222,29 @@ fcea920f7412b5da7be0cf42b8c93759/save2.dat
 1. 清除 flag + `i4transfer_slot_recover` + 重进槽后，钻石/gems/prefix 是否正确。
 2. 清除 flag 是否会被其他 i4 状态检查拒绝，或造成 save/load 不一致。
 3. 如果不清理 flag，是否有官方软重载入口（`i4transfer_init_post`/`i4transfer_slot_recover`）能清标记。
+
+## 12. 空槽 MAIN_ABSENT 导入（2026-12-05 追加）
+
+### 12.1 问题：先写 orig 再导入会 capture 到错误快照
+
+原实现（`feat/c18q-backup` → `410665f8`）导入顺序是「模块事务先写 orig `saveN.dat`/sidecar/wh4/C18，再调 `i4transfer_import`」：
+
+- `i4transfer_import` 内部 `i4snp_capture_at` 在 apply 前对目标槽现存 `saveN.dat` 做 capture；模块刚写入的 orig 密文（不含 i4 属性/xattr）被当作「旧快照」capture 进 rebind 流程。
+- i4 apply 成功后主档以 i4save 为准，模块再用 orig 覆盖 i4 写出 dat 的旧逻辑同样破坏 i4 输出；导入先写 orig 使 i4 绑定语义（xattr/属性）从一开始就不成立。
+
+### 12.2 方案：导入前把目标槽 i4 文件整体移走
+
+分支 `fix/c18q-i4save-empty-target` 落地（`transaction/transactions.cpp`）：
+
+- native_import（c18q 目标 + v6 i4save 段非空 + 凭证匹配）校验通过后、任何 dat 写入之前，用 `opendir/readdir` 按槽号精确拼接匹配目标槽全部 i4 文件：`save{N}.dat`、`save{N}.dat.i4sum`、`save{N}.dat.tmp-*`（避免 i4 recover 捡回）、`.i4gem-{N}-*`、`i4_gems_{N}.dat`、`prefix{N}.*`、`i4_store_purchase_{N}.wal`、`i4_hud_dmg_{N}.dat`、`i4_monster_{N}.dat`，逐个 `rename` 到同文件系统备份目录 `save_dir/.i4save-target-<tx_id>/`（rename 优先保 xattr；EXDEV 退化为 copy+unlink 并 WARN `exdev_copy`；备份名带全局序号前缀，`save_dir` 与 `data_dir` 的同名 i4 文件互不覆盖）（QoL sidecar、wh4 `save{N}.dat.wh4-*`、C18 bag 不在移动范围）。
+- `i4transfer_import` 随即最先执行（在 sidecar/wh4/C18 写入之前）：目标 `saveN.dat` 不存在，`i4snp_capture_at` 返回 `MAIN_ABSENT (1)`，跳过旧快照 capture 直接按空槽 apply。
+- apply 成功：备份文件 unlink、备份目录 rmdir，继续 sidecar/wh4/C18 写入；orig 明文 dat 全程不写（`kOriginalDat` 类别在 native_import 时跳过）。
+- apply 前失败（临时目录/包落盘）或 apply 失败：目标文件逆序移回原位，目标槽回到导入前状态，返回 `i4save import failed`；移动阶段失败返回 `i4save target backup failed`（不进入 i4 import）；移回失败保留备份目录与 `.rollback` 副本作为证据并 WARN。
+- sidecar/wh4/C18 失败回滚：`restore_from_rollback(..., restore_dat=false)` 跳过 dat 还原并视为已恢复，保留 i4 已写的主档，只回滚 sidecar/wh4/C18。
+- 日志：`diag i4save_target_moved slot=%d files=%zu backup=%s`、`diag i4save_target_restored slot=%d files=%zu`、`diag i4save_import_first slot=%d result=...`。
+
+### 12.3 待真机验证
+
+- 目标 dat 缺失时 `i4snp_capture_at` 是否确实走 `MAIN_ABSENT (1)` 分支且 `i4xt_apply` 接受空槽导入（静态证据支持，未上设备）。
+- 空槽 apply 后 gems/prefix/`.i4sum` 是否由包内成员完整重建。
+- 与 §11 软重载路径的组合行为。

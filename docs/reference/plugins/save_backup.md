@@ -223,7 +223,7 @@ Kotlin postAndAwait
 - c18q 变体只走 i4save 原生路径：导出调 `libi4ext` 的 `i4transfer_export`（`export_slot{N+1}.i4save`）生成 opaque 原始包放入 v6 段；`.i4sum`/`i4_gems_N.dat`/`prefixN.*` 散文件不再导出/导入（已退出本模块管理）。其他变体忽略 i4save 段，散文件逻辑不变。
 - 导出时机（全部满足才生成 native package；否则 WARN 跳过、原版文件照常导出）：源变体 c18q、`libi4ext` 已加载且 ABI 可解析、主菜单 state==4、不在 `main_menu_save_slot` 页。主菜单下 `current_slot` 可能保留上次槽号，不作为安全时机判据（与导入门禁的 world state 口径一致）。
 - i4save 与 orig 同快照：导出前后各取一次 `save{N}.dat` 密文文件 hash，不一致则 i4save 作废（WARN `dat_changed`）；meta 记 `i4save_source_slot` 与 `i4save_orig_sha256`（orig_plain 摘要）作为同快照凭证。
-- 导入（仅 c18q 目标 + v6 i4save 段非空）：先由模块事务覆盖原版文件（dat/sidecar/monster/C18），再把 `import_slot{N+1}.i4save` 写入 `external_dir/qol/.i4save-tmp` 并调 `i4transfer_import`（key=`HubSave_GetKey()`，len=strnlen(key,64)；空/0/≥64 前置拒绝 `i4save key unavailable`）；最终主档以 i4save 为准。凭证校验（sha256(orig_plain)==`i4save_orig_sha256` 且 `i4save_source_slot`==bundle 头槽位）不匹配时跳过 i4save 并 WARN，只用 orig。native 失败时保留本次已写的原版文件作为回退，返回 `i4save import failed`；成功后清 `libi4ext` restart flag（`+0x279180`），清失败返回 `i4save flag clear failed`。
+- 导入（仅 c18q 目标 + v6 i4save 段非空）按「空槽 MAIN_ABSENT」处理，i4save 导入最先执行（在 sidecar/monster/C18 写入之前）：任何 dat 写入之前，先把目标槽全部 i4 文件（`save{N}.dat`、`save{N}.dat.i4sum`、`save{N}.dat.tmp-*`、`.i4gem-{N}-*`、`i4_gems_{N}.dat`、`prefix{N}.*`、`i4_store_purchase_{N}.wal`、`i4_hud_dmg_{N}.dat`、`i4_monster_{N}.dat`）在同文件系统内 rename 到 `save_dir/.i4save-target-<tx_id>/`（rename 优先保 xattr；EXDEV 即 `data_dir` 与 `save_dir` 跨文件系统时退化为 copy+unlink 并 WARN `exdev_copy`，备份名带全局序号前缀，两目录同名 i4 文件互不覆盖），使 `i4transfer_import` 内 `i4snp_capture_at` 对目标 `saveN.dat` 返回 MAIN_ABSENT，跳过旧快照 capture 直接按空槽 apply。orig 明文 dat 不写、也不用 orig 覆盖 i4 写出的 dat（`kOriginalDat` 类别在 native_import 时跳过）；移动阶段失败返回 `i4save target backup failed`（不进入 i4 import，目标保持原状）。`import_slot{N+1}.i4save` 写入 `external_dir/qol/.i4save-tmp` 并调 `i4transfer_import`（key=`HubSave_GetKey()`，len=strnlen(key,64)；空/0/≥64 前置拒绝 `i4save key unavailable`）。apply 成功即删除备份目录，继续 sidecar/monster/C18 写入；apply 前失败（临时目录/包落盘）或 apply 失败把目标文件逆序移回、目标回到导入前状态，返回 `i4save import failed`；移回失败保留备份目录与回滚副本作为证据并 WARN。sidecar/monster/C18 失败回滚保留 i4 已写的 dat（`restore_from_rollback` 以 `restore_dat=false` 跳过 dat 还原并视为已恢复），只回滚 sidecar/monster/C18。成功后清 `libi4ext` restart flag（`+0x279180`），清失败返回 `i4save flag clear failed`。凭证校验（sha256(orig_plain)==`i4save_orig_sha256` 且 `i4save_source_slot`==bundle 头槽位）不匹配时跳过 i4save 并 WARN，只用 orig。
 - 旧备份（v1–v5，无 i4save 段）导入 c18q：只写原版文件，不写任何 C18Q 散文件（auto_create，游戏保存时自建）。
 - ABI（v1.45 ELF VMA，符号跨 c18q 版本导出，dlsym 按名解析优先，失败回退 dl_iterate_phdr+偏移）：`i4transfer_export`@`0xf154c`、`i4transfer_import`@`0xf1cc8`；restart flag `+0x279180`（.bss）。函数本体不做时机检查，调用方必须检查。
 
@@ -297,9 +297,10 @@ Kotlin postAndAwait
 | `load failed` | 明文读取失败（降级读原始字节也失败时导出报此错误） |
 | `save data decrypt failed` | 导入 meta `dat_cipher=1` 的降级导出 bundle（主档为密文，整包拒绝） |
 | `i4save key unavailable` | c18q 原生包导入时 Hub key 缺失/长度非法 |
+| `i4save target backup failed` | 目标槽 i4 文件移入备份目录失败（未进入 i4 import，目标保持原状） |
 | `i4save temp dir unavailable` | external_dir/qol/.i4save-tmp 不可建 |
 | `i4save temp write failed` | import_slot{N}.i4save 落盘失败 |
-| `i4save import failed` | i4transfer_import 返回非 1（本次已写的原版文件保留作为回退） |
+| `i4save import failed` | i4transfer_import 返回非 1（目标 i4 文件已移回导入前状态，orig 不写） |
 | `i4save flag clear failed` | libi4ext restart flag 清零失败 |
 | `game identity unavailable` / `C18 game version unsupported` | 导入时目标身份不可读、非 C18 或布局未知导致 C18 段拒绝（导出侧不再产生这两个错误；导出按文件存在驱动） |
 | `C18 data directory unavailable` | 导入写 C18 活动文件时无法从 Native init 的动态 `data_dir` 定位 |
@@ -316,7 +317,7 @@ L4 用 `Outcome<T>`/`BackupError`；`api/json_codec` 负责映射到上述文案
 
 当前基线（2026-12-05；备份文件策略阶段 A——文件存在即备份、逐级降级、缺失 auto_create）：
 
-- `save_backup_gate_tests`：**529 passed / 0 failed**（含 L6 typed command payload/票据 ACK 契约、跨版本变体数据跳过用例、主档 raw 降级导出/导入拒绝、wh4 写回与解密失败跳过、c18q i4save 原生包导出/导入/失败降级/同快照凭证）。
+- `save_backup_gate_tests`：**559 passed / 0 failed**（含 L6 typed command payload/票据 ACK 契约、跨版本变体数据跳过用例、主档 raw 降级导出/导入拒绝、wh4 写回与解密失败跳过、c18q i4save 原生包导出/空槽 MAIN_ABSENT 导入/失败移回/备份移动失败/同快照凭证）。
 - `host_tests`：**7640 passed / 0 failed**。
 - `save_warehouse_validate_tests`：**306 passed / 0 failed**；`save_backup_rollback_tests` 通过。
 - `check_arch`：layers/offsets/jni/resources/symbols/http_routes/log_policy 全绿。

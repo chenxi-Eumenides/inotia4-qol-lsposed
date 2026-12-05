@@ -352,3 +352,9 @@ SET-01/SET-02 为历史问题，已结项并移入文末已修复附录。当前
 | SM-11 | P3 | 已删除仅测试使用的 `max_hp_percent`；空 settings contribution 与 `kCharPoolSlots` 重复保留，后续维护清理，无行为影响。 |
 | SM-08 设备面 | P2 | Host 覆盖已补，真实 hook ABI/符号、drain 时序与游戏内行为 NOT_ACCEPTED。 |
 | DOC-10 | P3 | 已修（api-reference 示例）；登记于 §9。 |
+
+## 18. save_backup c18q i4save 导入（2026-12-05）
+
+| 编号 | 组件 | 问题 | 处置 |
+|---|---|---|---|
+| I4SAVE-01 | save_backup import | c18q + i4save 原生包导入原先先把 orig `saveN.dat` 写入目标槽再调 `i4transfer_import`：内部 `i4snp_capture_at` capture 到的是刚写的 orig（无 i4 属性/xattr），绑定语义丢失；apply 成功后 orig 再覆盖 i4 写出的 dat，同样破坏 i4 输出 | **已修复**（分支 `fix/c18q-i4save-empty-target`）：改为空槽 MAIN_ABSENT 导入——导入前把目标槽全部 i4 文件移入同 FS 备份目录 `save_dir/.i4save-target-<tx_id>/`，`i4transfer_import` 最先执行（MAIN_ABSENT 跳过旧快照 capture），成功删备份、失败逆序移回；orig dat 全程不写不覆盖；sidecar/wh4/C18 失败回滚保留 i4 主档（`restore_from_rollback` `restore_dat=false`）。文档见 `docs/refactor/save-backup/c18q-feasibility.md` §12。Host 用例覆盖空槽语义/失败移回/备份移动失败；真机 `MAIN_ABSENT` 分支是否被 i4 接受待设备验证（NOT_ACCEPTED） |

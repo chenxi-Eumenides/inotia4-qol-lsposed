@@ -107,6 +107,12 @@ std::string g_i4_last_dir;
 std::string g_i4_last_key;
 int g_i4_last_import_slot = -1;
 std::string g_i4_package_payload = "I4SAVE-PACKAGE-BYTES";
+// 空槽导入语义：mock import 时记录目标 dat 是否仍存在（应为 false，MAIN_ABSENT），
+// 并可模拟 i4 apply 成功后写出的主档内容（marker）。
+std::string g_i4_import_dat_path;
+bool g_i4_import_target_dat_present = false;
+bool g_i4_write_marker_dat = false;
+const std::string g_i4_marker_dat_bytes = "I4SAVE-APPLIED-SAVE-DAT";
 
 bool i4_mock_available() { return g_i4_available; }
 
@@ -129,6 +135,14 @@ bool i4_mock_import(int slot, const std::string& dir, const char* key, std::stri
     g_i4_last_import_slot = slot;
     g_i4_last_dir = dir;
     g_i4_last_key = key != nullptr ? key : "";
+    if (!g_i4_import_dat_path.empty()) {
+        g_i4_import_target_dat_present =
+            ::access(g_i4_import_dat_path.c_str(), F_OK) == 0;
+        if (g_i4_write_marker_dat && g_i4_import_ok) {
+            // 模拟 i4 apply 成功后由 i4 写出的主档；模块不得用 orig 覆盖该 marker。
+            (void)write_file(g_i4_import_dat_path, g_i4_marker_dat_bytes);
+        }
+    }
     return g_i4_import_ok;
 }
 
@@ -1945,8 +1959,8 @@ int main() {
         save_backup::port::i4save::set_ops_for_test(nullptr);
     }
     {
-        // c18q 目标导入 v6 bundle：原版文件先写，i4save 后导入，restart flag 清零；
-        // 不写 loose 伴生（auto_create 跳过）。
+        // c18q 目标导入 v6 bundle：空槽 MAIN_ABSENT 语义——目标 dat 在 mock import 调用时
+        // 已被移走（不存在），i4 输出保留（orig 不写、不覆盖），restart flag 清零。
         save_backup::port::i4save::set_ops_for_test(&i4_mock_ops());
         g_test_series = "c18q";
         g_world_state = 4;
@@ -1969,29 +1983,52 @@ int main() {
         CHECK(write_file(root + "/backups/" + bundle_name,
                          std::string(bundle.begin(), bundle.end())));
 
+        // 目标槽 i4 文件齐全：import 必须先整体移入备份目录（之后丢弃），wh4 不属于
+        // i4 目标，原样保留。save_dir 与 data_dir 各放一份同名 save2.dat，验证备份名
+        // 唯一化（序号前缀）后互不覆盖。
         const std::string slot2_dat = save_dir + "/save2.dat";
         CHECK(write_file(slot2_dat, "C18Q-I4SAVE-BEFORE"));
+        const std::string data_dir_dat = data_dir + "/save2.dat";
+        CHECK(write_file(data_dir_dat, "DATA-DIR-DAT-BEFORE"));
         const std::string i4sum_target = save_dir + "/save2.dat.i4sum";
         const std::string gems_target = data_dir + "/i4_gems_2.dat";
-        CHECK(::access(i4sum_target.c_str(), F_OK) != 0);
-        CHECK(::access(gems_target.c_str(), F_OK) != 0);
+        const std::string prefix_target = data_dir + "/prefix2.a.dat";
+        const std::string wh4_target = save_dir + "/save2.dat.wh4-movetest";
+        CHECK(write_file(i4sum_target, "I4SUM-BEFORE"));
+        CHECK(write_file(gems_target, "GEMS-BEFORE"));
+        CHECK(write_file(prefix_target, "PREFIX-BEFORE"));
+        CHECK(write_file(wh4_target, "WH4-KEEP"));
 
         g_i4_import_calls = 0;
         g_i4_flag_clear_calls = 0;
         g_i4_last_key.clear();
+        g_i4_import_dat_path = slot2_dat;
+        g_i4_import_target_dat_present = true;  // 若 mock 未被调用/未捕获，断言会暴露
+        g_i4_write_marker_dat = true;
         const std::string imported = save_backup_import_json(ck.c_str(), 2);
         CHECK(body_ok(imported));
         CHECK(g_i4_import_calls == 1);
         CHECK(g_i4_last_import_slot == 2);
         CHECK(g_i4_last_key == "1234567");  // fake hub_key，len 7（<64）
         CHECK(g_i4_flag_clear_calls == 1);
-        CHECK(read_file(slot2_dat) != "C18Q-I4SAVE-BEFORE");  // 原版 dat 已覆盖
-        CHECK(::access(i4sum_target.c_str(), F_OK) != 0);     // 不写 loose 伴生
+        // MAIN_ABSENT：mock import 执行时目标 save2.dat 已移走
+        CHECK(g_i4_import_target_dat_present == false);
+        // i4 apply 写出的 marker 保留；orig 明文未覆盖
+        CHECK(read_file(slot2_dat) == g_i4_marker_dat_bytes);
+        // 目标 i4 伴生已被移入备份目录且备份已丢弃（不还原、不重写）；data_dir 的同名
+        // save2.dat 同样移走并丢弃（备份名唯一化生效）
+        CHECK(::access(i4sum_target.c_str(), F_OK) != 0);
         CHECK(::access(gems_target.c_str(), F_OK) != 0);
+        CHECK(::access(prefix_target.c_str(), F_OK) != 0);
+        CHECK(::access(data_dir_dat.c_str(), F_OK) != 0);
+        CHECK(read_file(wh4_target) == "WH4-KEEP");  // wh4 不在移动范围
+        // 备份目录已随成功删除
+        CHECK(!has_entry_prefix(save_dir, ".i4save-target-"));
+        CHECK(!has_entry_prefix(data_dir, ".i4save-target-"));
         // 临时包已清理
         CHECK(!has_entry_affix(root + "/qol/.i4save-tmp", "import_slot", ".i4save"));
 
-        // native import 失败：保留本次已写的原版文件（回退），返回错误。
+        // native import 失败：目标 i4 文件移回原位（orig 不写），返回错误。
         std::vector<uint8_t> plain_fail = plain;
         plain_fail[6] = 22;
         const std::string ck_fail = save_backup::compute_checksum(
@@ -2004,20 +2041,29 @@ int main() {
         const std::string fail_name = "c18q-i4save-fail-" + ck_fail + ".qol.bak";
         CHECK(write_file(root + "/backups/" + fail_name,
                          std::string(bundle_fail.begin(), bundle_fail.end())));
-        // 失败导入前的 dat 基线（上次成功导入后翻转为旧值），验证本次已写原版文件保留。
         CHECK(write_file(slot2_dat, "C18Q-I4SAVE-FAIL-BEFORE"));
+        CHECK(write_file(data_dir_dat, "DATA-DIR-FAIL"));
+        CHECK(write_file(i4sum_target, "I4SUM-FAIL"));
+        g_i4_write_marker_dat = false;
+        g_i4_import_target_dat_present = true;
+        g_i4_import_calls = 0;
         g_i4_import_ok = false;
         const std::string failed = save_backup_import_json(ck_fail.c_str(), 2);
         g_i4_import_ok = true;
         CHECK(failed.find("i4save import failed") != std::string::npos);
-        // native 失败：本次已写的原版文件保留作为回退（不回滚），dat 是 plain_fail 的
-        // fake 密文（plain + 3 零尾，块0 槽字节已改写为 2）。
-        std::vector<uint8_t> expect_dat = plain_fail;
-        expect_dat[12] = 2;
-        expect_dat.insert(expect_dat.end(), 3, 0);
-        CHECK(read_file_vector(slot2_dat) == expect_dat);
+        CHECK(g_i4_import_calls == 1);
+        // MAIN_ABSENT：失败路径的 import 调用时目标 dat 同样已移走
+        CHECK(g_i4_import_target_dat_present == false);
+        // 目标文件移回导入前状态；orig 明文未写入。同名 save2.dat 两份各自回到
+        // 原目录且内容正确（备份名唯一化：裸名备份会让第二份覆盖第一份、回滚丢失）
+        CHECK(read_file(slot2_dat) == "C18Q-I4SAVE-FAIL-BEFORE");
+        CHECK(read_file(data_dir_dat) == "DATA-DIR-FAIL");
+        CHECK(read_file(i4sum_target) == "I4SUM-FAIL");
+        CHECK(!has_entry_prefix(save_dir, ".i4save-target-"));
+        CHECK(!has_entry_prefix(data_dir, ".i4save-target-"));
+        CHECK(::unlink(data_dir_dat.c_str()) == 0 || errno == ENOENT);
 
-        // restart flag 清失败：返回错误（native 已成功）。
+        // restart flag 清失败：返回错误（native 已成功，备份已丢弃、i4 输出保留）。
         std::vector<uint8_t> plain_flag = plain;
         plain_flag[6] = 23;
         const std::string ck_flag = save_backup::compute_checksum(
@@ -2030,10 +2076,44 @@ int main() {
         const std::string flag_name = "c18q-i4save-flag-" + ck_flag + ".qol.bak";
         CHECK(write_file(root + "/backups/" + flag_name,
                          std::string(bundle_flag.begin(), bundle_flag.end())));
+        CHECK(write_file(slot2_dat, "C18Q-I4SAVE-FLAG-BEFORE"));
+        g_i4_write_marker_dat = true;
         g_i4_flag_clear_ok = false;
         const std::string flag_failed = save_backup_import_json(ck_flag.c_str(), 2);
         g_i4_flag_clear_ok = true;
+        g_i4_write_marker_dat = false;
         CHECK(flag_failed.find("i4save flag clear failed") != std::string::npos);
+        // i4 apply 已成功：marker（i4 输出）保留，备份已丢弃，orig 未写
+        CHECK(read_file(slot2_dat) == g_i4_marker_dat_bytes);
+        CHECK(!has_entry_prefix(save_dir, ".i4save-target-"));
+
+        // 备份移动失败（save_dir 不可建备份目录）：不进入 i4 import，lease 释放，
+        // 目标保持原状。
+        std::vector<uint8_t> plain_mv = plain;
+        plain_mv[6] = 27;
+        const std::string ck_mv = save_backup::compute_checksum(
+            save_backup::kBundleVersion, plain_mv, {}, {}, {}, empty_c18q_blob(), seg);
+        const std::string meta_mv =
+            "{\"checksum\":\"" + ck_mv + "\",\"module_state\":0,\"i4save_source_slot\":0,"
+            "\"i4save_orig_sha256\":\"" + save_backup::sha256_hex(plain_mv, {}) + "\"}";
+        std::vector<uint8_t> bundle_mv;
+        CHECK(save_backup::build_bundle(0, 8006, plain_mv, {}, {}, meta_mv, bundle_mv, nullptr, &pkg));
+        const std::string mv_name = "c18q-i4save-mvfail-" + ck_mv + ".qol.bak";
+        CHECK(write_file(root + "/backups/" + mv_name,
+                         std::string(bundle_mv.begin(), bundle_mv.end())));
+        CHECK(write_file(slot2_dat, "C18Q-I4SAVE-MOVEFAIL-BEFORE"));
+        CHECK(write_file(i4sum_target, "I4SUM-MOVEFAIL"));
+        const int import_calls_before_mv = g_i4_import_calls;
+        CHECK(::chmod(save_dir.c_str(), 0555) == 0);
+        const std::string mv_failed = save_backup_import_json(ck_mv.c_str(), 2);
+        CHECK(::chmod(save_dir.c_str(), 0755) == 0);
+        CHECK(mv_failed.find("i4save target backup failed") != std::string::npos);
+        CHECK(g_i4_import_calls == import_calls_before_mv);  // 未进入 i4 import
+        CHECK(read_file(slot2_dat) == "C18Q-I4SAVE-MOVEFAIL-BEFORE");
+        CHECK(read_file(i4sum_target) == "I4SUM-MOVEFAIL");
+        CHECK(!has_entry_prefix(save_dir, ".i4save-target-"));
+        // lease 已释放：下一用例同槽 import 可正常 acquire（badsha 用例会成功）。
+        CHECK(::unlink(i4sum_target.c_str()) == 0 || errno == ENOENT);
 
         // key 不可用：写任何文件之前拒绝，import 不调用，dat 不变。
         std::vector<uint8_t> plain_key = plain;
@@ -2115,8 +2195,13 @@ int main() {
 
         g_test_series = "original";
         g_test_screen_name.clear();
+        g_i4_import_dat_path.clear();
+        g_i4_write_marker_dat = false;
         save_backup::port::i4save::set_ops_for_test(nullptr);
         CHECK(::unlink(i4sum_target.c_str()) == 0 || errno == ENOENT);
+        CHECK(::unlink(gems_target.c_str()) == 0 || errno == ENOENT);
+        CHECK(::unlink(prefix_target.c_str()) == 0 || errno == ENOENT);
+        CHECK(::unlink(wh4_target.c_str()) == 0 || errno == ENOENT);
     }
 
     // ---- 阶段A：主档解密失败降级导出（meta dat_cipher=1）与导入整包拒绝 ----
