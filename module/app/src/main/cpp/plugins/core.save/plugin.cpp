@@ -935,7 +935,9 @@ bool save_load_characters_candidate_impl() {
     return marked;
 }
 
-void save_load_character_all_wrapper() {
+// 临时诊断（diag build）：本 wrapper 暂不从 kResources 注册，仅保留编译（测试缝
+// save_load_character_all_for_test 直调）；正式修复恢复 hook 声明后重新生效。
+[[maybe_unused]] void save_load_character_all_wrapper() {
     CS_LOG_INFO(kCoreSaveLogDomain, "diag load_characters_enter caller=%p",
                 __builtin_return_address(0));
     if (g_backup_load_character_all == nullptr) return;
@@ -1515,20 +1517,10 @@ const contracts::ResourceClaim kResources[] = {
      nullptr,
      0,
      reinterpret_cast<void*>(&save_load_file_wrapper)},
-    {"hook:SAVE_LoadCharacterAll",
-     "elf-export:SAVE_LoadCharacterAll",
-     contracts::ResourceMechanism::kEntryHook,
-     contracts::ResourcePolicy::kPrivate,
-     contracts::ResourceRequirement::kRequired,
-     contracts::ResourceFailure::kFailClosed,
-     true,
-     "core.save",
-     "成功候选（原版挂接正常返回后才建立）+ loading bypass scope 收窄到本函数入口→返回"
-     "（只在 SAVE_LoadFile 成功后被直接调用；覆盖内部唯一 bl SAVE_Save）；scope 占用"
-     "（重入/嵌套）拒绝执行且不置位候选",
-     nullptr,
-     0,
-     reinterpret_cast<void*>(&save_load_character_all_wrapper)},
+    // 临时诊断（diag build）：hook:SAVE_LoadCharacterAll 暂不注册——验证 C18Q
+    // pair=0 是否由本 hook/bypass 造成（上一步已排除 SAVE_Save）。候选与 bypass
+    // scope 不再建立，读档确认由 load_failed 或看门狗收敛，属预期诊断态；正式
+    // 修复后恢复本项并回退 kResourceCount。
     {"hook:GAMESTATE_ProcessMapChange",
      "elf-export:GAMESTATE_ProcessMapChange",
      contracts::ResourceMechanism::kEntryHook,
