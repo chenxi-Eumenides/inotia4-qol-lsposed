@@ -198,3 +198,25 @@ fcea920f7412b5da7be0cf42b8c93759/save2.dat
 - 保留阶段 A 的逐文件逻辑作为通用底座。
 - 新增 v6 `native_artifact` 可选段：保存已存在的 `s_latest.tgz` / `.i4save` 原始字节和相对路径；导入写回原路径，由变体原生 UI/重启流程消费。
 - 若后续闭合 `i4transfer_export/import` ABI，再在主线程调用原生 export/import，并把“需要重启”反馈给 UI。
+
+## 11. i4save 导入的重启必要性
+
+静态证据（v1.45 `libi4ext.so`）：
+
+- `i4transfer_import` 在 `i4xt_apply` 返回 1 后调用 `i4transfer_require_restart`（0xf26d8）。
+- `i4transfer_require_restart`（0xf2774）只做一件事：把 `libi4ext` 基址 + `0x279180` 的字节置 1。
+- `i4transfer_load_gate`（0xf27e8）读取该字节；为 1 时把 `*out=1`、显示字符串 `0x197ea`（restart required）并返回 1，**阻止读档**。
+- 未找到清该字节的函数；`i4transfer_init_post` 也不清零它。按原版流程，该标记会一直保留到进程重启。
+
+结论：
+
+- **导出不需要重启**。
+- **原生导入按原版流程需要重启**，因为 load gate 会阻止后续读档；这不是纯提示，是硬门。
+- 可以不重启的唯一候选路径：主菜单导入成功后，由 QoL 清除 `libi4ext+0x279180`，再调用 `i4transfer_slot_recover(slot)`（或让下一次 load gate 走 flag=0 分支自动 recover），然后强制重新加载存档槽/重进目标槽。这是“软重载”，不是进程重启；但必须真机验证 i4 全局会话/钻石/宝石缓存是否随重载刷新。
+- 如果软重载后数据不一致，则 i4save 原生导入与“不重启”约束不兼容，只能退回逐文件导入（主档 + 伴生 + 槽重载）。
+
+待验证：
+
+1. 清除 flag + `i4transfer_slot_recover` + 重进槽后，钻石/gems/prefix 是否正确。
+2. 清除 flag 是否会被其他 i4 状态检查拒绝，或造成 save/load 不一致。
+3. 如果不清理 flag，是否有官方软重载入口（`i4transfer_init_post`/`i4transfer_slot_recover`）能清标记。
