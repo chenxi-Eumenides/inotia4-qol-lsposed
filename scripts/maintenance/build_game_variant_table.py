@@ -83,6 +83,8 @@ CURATION = {
 PREFERRED_DUPLICATE_SOURCE = {
     "4c332e9b508b35fe1e97f1f26e56f04d": "apk/game-apk/艾诺迪亚4_monster_v29.apk",
     "a95491dc78e0213d621136eb04aac36e": "apk/game-apk/艾诺迪亚4_C18L_v603.apk",
+    # 狂暴 v1.5.1 与 history v1.5 共用同一 libgame.so；保留既有 v1.5 运行时标签。
+    "7916f8bb89515b73a9acb2cc12a4d26b": "apk/game-apk/history/艾诺迪亚4_狂暴_v1.5.apk",
 }
 
 # Preserve established runtime labels after the source APKs were renamed.

@@ -172,11 +172,20 @@ static void test_lookup_c18_native_bag_layout_candidate() {
 }
 
 static void test_lookup_c18q_entries() {
-    // C18Q v1.3 / v1.0 的实算 md5；原版底包 + 隐藏 Lua MOD 段，无 WH4、无 C18 背包标记。
+    // C18Q v1.52 / v1.3 / v1.0 的实算 md5；原版底包 + 隐藏 Lua MOD 段，无 WH4、无 C18 背包标记。
+    const uint8_t v152[16] = {0x0f, 0x25, 0x24, 0x4f, 0xd5, 0x4b, 0xd7, 0x8a,
+                              0x00, 0x70, 0xa7, 0x15, 0xc3, 0x18, 0x3f, 0x74};
     const uint8_t v13[16] = {0x00, 0x8e, 0xe5, 0x71, 0xab, 0x9d, 0x96, 0x4d,
                              0xbb, 0x39, 0x2d, 0x16, 0x4f, 0x87, 0xee, 0x66};
     const uint8_t v10[16] = {0x2b, 0xbb, 0xcd, 0x99, 0xdf, 0xc3, 0x71, 0xc6,
                              0xce, 0x73, 0x94, 0x13, 0x34, 0x11, 0x58, 0x09};
+    const qol::GameVariant* latest = qol::game_variant_detail::lookup(v152);
+    CHECK(latest != nullptr);
+    if (latest != nullptr) {
+        CHECK(latest->series == qol::GameSeries::kC18Q);
+        CHECK(std::strcmp(latest->version_label, "v1.52") == 0);
+        CHECK(latest->capabilities == qol::kCapHiddenSegment);
+    }
     const qol::GameVariant* hit = qol::game_variant_detail::lookup(v13);
     CHECK(hit != nullptr);
     if (hit != nullptr) {
