@@ -35,9 +35,10 @@ bool g_active = false;
 bool g_action_dirty = false;
 contracts::SynthesisSession g_session = nullptr;
 char g_desc_text[512] = {};
-// 入口绑定记录：创建时的合成界面 type 与挂载根句柄。type 或挂载根变化说明入口
-// 已不属于当前界面，必须先销毁再按条件重建；不能只依赖 stale 检查（旧句柄可能
-// 仍存活，但语义上属于上一个界面的入口）。
+// 入口绑定记录：当前绑定的合成界面 type 与挂载根句柄。type 只作日志/绑定信息
+//（UIMix type 是菜单按钮点击后才写入的视图属性，不参与门控与销毁判定）；
+// 挂载根变化说明入口已不属于当前界面，必须先销毁再按条件重建；不能只依赖
+// stale 检查（旧句柄可能仍存活，但语义上属于上一个界面的入口）。
 int64_t g_entry_type = -1;
 contracts::QolUiHandle g_entry_root = nullptr;
 uint32_t g_entry_generation = 0;
@@ -126,11 +127,6 @@ bool point_in_entry(int64_t x, int64_t y) {
            y >= g_entry_rect.y && y < g_entry_rect.y + g_entry_rect.h;
 }
 
-// 入口只在 type1（宝石合成）与 type3（混沌合成；升阶借用其布局）菜单提供。
-// type0 药水、type2 装备继承、type4 传说装备与未知值必须完全隔离：不给变体自带
-// 合成界面注入 QoL 入口，也不让入口事件/绘制链被变体流程触发。
-bool entry_type_supported(int64_t type) { return type == 1 || type == 3; }
-
 bool entry_view_is_live() {
     // 入口可能挂在 kMixPanelRoot（面板局部坐标）或旧的 kUiRoot；两处都查，
     // 否则父级切换后会被误判为 stale，每帧重建且不绘制。
@@ -164,9 +160,6 @@ void destroy_entry(const char* reason) {
 }
 
 bool ensure_entry(int64_t ui_type) {
-    // 防御性复查：调用方（overlay_process_impl）已按 type/开关门控，这里兜底
-    // type0/2/4、未知值与功能关闭，防止新增调用路径绕过门控注入入口。
-    if (!entry_type_supported(ui_type)) return false;
     const auto* c = components();
     if (c == nullptr || c->view_create == nullptr || !enabled()) return false;
     // 入口锚定主面板右上角：蓝框为手绘观感，只需位于界面内且与面板和谐对称。
@@ -174,11 +167,14 @@ bool ensure_entry(int64_t ui_type) {
     contracts::QolUiHandle panel = find_root(contracts::QolUiRootKind::kMixPanelRoot);
     if (panel == nullptr) return false;
     if (g_entry_view != nullptr) {
-        if (g_entry_type != ui_type || g_entry_root != panel) {
-            // type 或挂载根变化：入口语义已不属于当前界面，先销毁；条件仍满足时
-            // 下一行 ensure 重建（create 路径在函数尾部）。
+        if (g_entry_root != panel) {
+            // 挂载根变化：入口语义已不属于当前界面，先销毁；条件仍满足时下一行
+            // ensure 重建（create 路径在函数尾部）。
             destroy_entry("binding_changed");
         } else if (entry_view_is_live()) {
+            // type 是菜单按钮点击后才写入的视图属性，只刷新绑定记录供日志；
+            // 单纯 type 变化不销毁/重建。
+            g_entry_type = ui_type;
             return true;
         } else {
             // 面板关闭/重建后旧控件可能已由游戏释放：只注销记录，绝不 delete。
@@ -526,8 +522,9 @@ void stop_overlay() {
 }
 
 void overlay_process_impl() {
-    // 入口 type 门控依据每帧读取一次：type0 药水、type2 装备继承、type4 传说装备、
-    // 未知值与功能关闭不注入入口并销毁既有入口，保证变体自带合成界面完全隔离。
+    // 入口只受「合成菜单 state=0 + 功能启用」控制：craft_ui_type() 是菜单按钮
+    // 点击后才写入的视图属性，菜单首次打开时为 0 或上次遗留值，不能作为菜单态
+    // 门控；变体原生合成视图靠 panel_state != 0 隔离（入口销毁 + 不注入）。
     const int64_t ui_type = craft_ui_type();
     if (craft_panel_state() == 0) {
         if (g_active) {
@@ -541,10 +538,6 @@ void overlay_process_impl() {
         }
         if (!enabled()) {
             destroy_entry("feature_disabled");
-            return;
-        }
-        if (!entry_type_supported(ui_type)) {
-            destroy_entry("type_unsupported");
             return;
         }
         (void)ensure_entry(ui_type);

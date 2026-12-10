@@ -1,10 +1,12 @@
-// custom_recipe UI 隔离 host 测试：入口 type 门控/生命周期与跨 type 标量写入。
+// custom_recipe UI 隔离 host 测试：入口显示条件/生命周期与跨 type 标量写入。
 //
 // 验收口径（c18q 合成菜单：type0 药水 / type1 宝石 / type2 装备继承 / type3 混沌合成
 // （升阶借用其布局）/ type4 传说装备）：
-//   · type 0/1/2/3/4 与未知值（读取失败、越界值）下入口存在性：只有 type1/type3 注入；
-//   · type1↔3 切换销毁/重建；挂载根变化销毁/重建（不依赖 stale 检查）；
-//   · 功能关闭不注入，且销毁已注入的入口；
+//   · 菜单态（state=0）+ 功能启用时入口对所有 type 显示（含越界值与读取失败的 -1）：
+//     UIMix type 是菜单按钮点击后才写入的视图属性，菜单态尚未写入，不参与门控；
+//     type 只用于日志/绑定信息；
+//   · 单纯 type 变化只刷新绑定记录，不销毁/重建；挂载根变化销毁/重建（不依赖 stale 检查）；
+//   · 功能关闭不注入，且销毁已注入的入口；进入原生合成视图（state!=0）入口销毁；
 //   · 覆盖页进入只在已实际切到 type1 时改写 type1 标量（先快照进入前值再写中性值）；
 //     type 未生效（enter_view 未落）时绝不写；退出按「当前值仍是覆盖页写入值」条件
 //     恢复；升阶页（type3）退出不跨 type 写 type1。
@@ -582,46 +584,34 @@ void frame_menu() {
 // 用例
 // ===========================================================================
 
-// type 0/1/2/3/4 与未知值下入口存在性。
-void test_entry_type_gate() {
+// 菜单态（state=0）对所有 type 都注入入口：type 只用于日志/绑定信息，不门控。
+void test_entry_visible_for_all_menu_types() {
     set_enabled(true);
-    const int unsupported[] = {0, 2, 4, 7};  // 7 = 越界未知值
-    for (int type : unsupported) {
-        overlay_clear();
-        reset_game_state();
-        reset_counters();
-        g_ui_type = type;
-        frame_menu();
-        assert(!overlay_entry_installed());
-        assert(overlay_entry_bound_type() == -1);
-        assert(g_view_create_calls == 0);
-        assert(g_view_destroy_calls == 0 && g_forget_native_calls == 0);
-    }
-    // 读取失败（craft_ui_type() == -1）同样不注入。
-    overlay_clear();
-    reset_game_state();
-    reset_counters();
-    g_ui_type_read_fails = true;
-    frame_menu();
-    assert(!overlay_entry_installed());
-    assert(g_view_create_calls == 0);
-    g_ui_type_read_fails = false;
-
-    // type1 / type3 注入。
-    for (int type : {1, 3}) {
+    for (int type : {0, 1, 2, 3, 4, 7}) {  // 7 = 越界未知值
         overlay_clear();
         reset_game_state();
         reset_counters();
         g_ui_type = type;
         frame_menu();
         assert(overlay_entry_installed());
-        assert(overlay_entry_bound_type() == type);
         assert(g_view_create_calls == 1);
+        assert(overlay_entry_bound_type() == type);
         assert(g_view_destroy_calls == 0 && g_forget_native_calls == 0);
     }
+    // 读取失败（craft_ui_type() == -1）同样注入，绑定为 -1。
+    overlay_clear();
+    reset_game_state();
+    reset_counters();
+    g_ui_type_read_fails = true;
+    frame_menu();
+    assert(overlay_entry_installed());
+    assert(g_view_create_calls == 1);
+    assert(overlay_entry_bound_type() == -1);
+    assert(g_view_destroy_calls == 0 && g_forget_native_calls == 0);
+    g_ui_type_read_fails = false;
 }
 
-// type1↔3 切换销毁/重建；挂载根变化销毁/重建；视图打开销毁。
+// 单纯 type 变化只刷新绑定记录；挂载根变化销毁/重建；视图打开销毁。
 void test_entry_type_switch_rebuild() {
     overlay_clear();
     reset_game_state();
@@ -631,29 +621,30 @@ void test_entry_type_switch_rebuild() {
     g_ui_type = 1;
     frame_menu();
     assert(overlay_entry_installed() && overlay_entry_bound_type() == 1);
+    assert(g_view_create_calls == 1);
     const uint32_t gen1 = overlay_entry_generation();
 
-    // type1 → type3：先销毁再重建。
+    // type1 → type3 → type0 → 读取失败：入口始终安装，不销毁/重建，只更新绑定 type。
     g_ui_type = 3;
     frame_menu();
     assert(overlay_entry_installed() && overlay_entry_bound_type() == 3);
-    assert(overlay_entry_generation() == gen1 + 1);
-    assert(g_view_destroy_calls == 1);  // 旧入口仍在假树里 → 正常销毁
-    assert(g_view_create_calls == 2);
+    assert(overlay_entry_generation() == gen1);
+    assert(g_view_destroy_calls == 0 && g_view_create_calls == 1);
 
-    // type3 → type0：销毁且不重建。
     g_ui_type = 0;
     frame_menu();
-    assert(!overlay_entry_installed());
-    assert(g_view_destroy_calls == 2 && g_view_create_calls == 2);
+    assert(overlay_entry_installed() && overlay_entry_bound_type() == 0);
+    assert(overlay_entry_generation() == gen1);
+    assert(g_view_destroy_calls == 0 && g_view_create_calls == 1);
 
-    // 未知值（读取失败）不注入。
     g_ui_type_read_fails = true;
     frame_menu();
-    assert(!overlay_entry_installed() && g_view_create_calls == 2);
+    assert(overlay_entry_installed() && overlay_entry_bound_type() == -1);
+    assert(overlay_entry_generation() == gen1);
+    assert(g_view_destroy_calls == 0 && g_view_create_calls == 1);
     g_ui_type_read_fails = false;
 
-    // type3 重建后挂载根变化：旧入口不在新根子链表 → stale 注销 + 重建。
+    // 挂载根变化：旧入口不在新根子链表 → stale 注销 + 重建。
     g_ui_type = 3;
     frame_menu();
     assert(overlay_entry_installed() && overlay_entry_bound_type() == 3);
@@ -663,12 +654,14 @@ void test_entry_type_switch_rebuild() {
     assert(overlay_entry_installed() && overlay_entry_bound_type() == 3);
     assert(overlay_entry_generation() == gen_before_root_change + 1);
     assert(g_forget_native_calls == 1);  // 旧根已换：只注销记录，不 delete
-    assert(g_view_destroy_calls == 2);   // 换根路径不得走 view_destroy
+    assert(g_view_destroy_calls == 0);   // 换根路径不得走 view_destroy
+    assert(g_view_create_calls == 2);
 
     // 视图打开（panel_state!=0）：入口销毁。
     g_panel_state = 1;
     overlay_process();
     assert(!overlay_entry_installed());
+    assert(g_view_destroy_calls == 1);
     set_ui_mode(qol::features::custom_recipe::UiMode::kNone);
 }
 
@@ -840,10 +833,10 @@ int main() {
 
     reset_game_state();
 
-    test_entry_type_gate();
-    std::puts("ui_isolation: entry type gate 0/1/2/3/4/unknown");
+    test_entry_visible_for_all_menu_types();
+    std::puts("ui_isolation: entry visible for all menu types 0/1/2/3/4/unknown");
     test_entry_type_switch_rebuild();
-    std::puts("ui_isolation: type1<->3 destroy/rebuild, root change, view open");
+    std::puts("ui_isolation: type change keeps entry, root change rebuild, view open destroy");
     test_entry_feature_gate();
     std::puts("ui_isolation: feature off -> no entry injection, existing entry destroyed");
     test_cross_type_scalar_writes();

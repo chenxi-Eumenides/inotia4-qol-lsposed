@@ -414,7 +414,7 @@ optional/fail-soft（失败只 degraded）。`UIMix_ResetStuffItemControl` 保�
 - 生命周期：`stop`/`overlay_terminate`/`overlay_clear` 先恢复原生 chrome（按钮点击指针/rect/show/active + 配方列表完整几何），再清列表就绪状态（原生 SetOff + 清激活，端口缺失无操作）；终端清理仍在原生 `Scene_Terminate` 之前。
 - 验证（2026-12-03）：`check_arch` 全通过；host `custom_recipe_tests`、`custom_recipe_handle_chain_tests`、`craft_facts_plugin_tests`、`craft_ui_guard_tests`、`craft_ui_handle_identity_tests`、`craft_delegate_start_mix_tests`、`module_text_tests`、`core_ui_panels_tests` 8/8 通过；`scripts/build-debug.sh` 与 C18Q 集成打包成功。真机 UI/触摸/扣料行为仍待验收。
 - 已知边界：列表行依赖当前原生 type 的配方数 ≥2；行序表与 RECIPEBASE 为 C18Q v1.41 的 `.bss`/表全局，其它变体若布局不同会 fail-soft（不写全局、列表不接管）。`tests/custom_recipe_owner_fixture_tests` 与 `tests/host_adapter_tests` 的失败为工作树既有基线（前者未进入 plugin_install，后者在 panels 注册断言处失败），不由此改动引入。
-- **入口 type 隔离**：仅原生 type 1/type 3 注入 QoL 入口；type 0/2/4、未知 type 或功能关闭时销毁入口。type 或 root 变化时销毁并按当前状态重建，不复用旧挂载身份。
+- **入口显示条件**：合成菜单 state=0 + 功能启用即注入 QoL 入口；原生 UIMix type 在菜单态尚未由菜单按钮写入（首次打开为 0 或上次遗留值），因此不参与门控，type 只用于日志/绑定信息。进入原生合成视图（state!=0）时入口销毁，变体自带界面仍隔离。root 变化时销毁重建；单纯 type 变化只刷新绑定记录，不重建。
 - **覆盖页状态写入**：进入/退出覆盖页仅对 type 1 标记的标量状态做快照与条件恢复；不跨 type 写入，不恢复材料对象或目标 item handle。原生子控件入口保留。
 - **Hook 门控**：`UIMix_ResetStuffItemControl` 与 `menu_execute` 的原版调用始终执行；补选首个空槽仅在 QoL 会话模式激活时附加，判据使用 `ui_mode`，不以 `g_active` 代替。
 - **验收边界**：未对材料/目标 handle 做快照恢复；真机上原生子控件与模块逻辑是否发生双重处理仍待验证，标记 **NOT_ACCEPTED**。
