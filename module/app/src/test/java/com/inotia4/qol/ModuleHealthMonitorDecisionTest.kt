@@ -160,6 +160,40 @@ object ModuleHealthMonitorDecisionTest {
         check(saveEntryPendingBeforeMenu.unavailableNames.isEmpty())
         check(!saveEntryPendingBeforeMenu.visible)
 
+        val variantFailureAlone = ModuleHealthDecision.decide(
+            snapshot = ModuleHealthSnapshot(
+                revision = 7L,
+                knownMask = ModuleHealthDecision.GAME_VARIANT_BIT,
+                failedMask = ModuleHealthDecision.GAME_VARIANT_BIT,
+                mainMenuSeen = false,
+            ),
+            nativeLibraryStateKnown = true,
+            nativeLibraryLoaded = true,
+            mainMenuSeenSticky = false,
+            activityVisible = true,
+        )
+        check(variantFailureAlone.unavailableNames == listOf("变体未纳入"))
+        check(variantFailureAlone.visible)
+
+        val variantFailureSuppressesCascade = ModuleHealthDecision.decide(
+            snapshot = ModuleHealthSnapshot(
+                revision = 8L,
+                knownMask = ModuleHealthDecision.GAME_VARIANT_BIT or
+                    ModuleHealthDecision.FRAME_SOURCE_BIT or
+                    ModuleHealthDecision.ASSEMBLY_BIT,
+                failedMask = ModuleHealthDecision.GAME_VARIANT_BIT or
+                    ModuleHealthDecision.FRAME_SOURCE_BIT or
+                    ModuleHealthDecision.ASSEMBLY_BIT,
+                mainMenuSeen = false,
+            ),
+            nativeLibraryStateKnown = true,
+            nativeLibraryLoaded = true,
+            mainMenuSeenSticky = true,
+            activityVisible = true,
+        )
+        check(variantFailureSuppressesCascade.unavailableNames == listOf("变体未纳入"))
+        check(variantFailureSuppressesCascade.visible)
+
         val hiddenActivity = ModuleHealthDecision.decide(
             snapshot = ModuleHealthSnapshot(
                 revision = 4L,

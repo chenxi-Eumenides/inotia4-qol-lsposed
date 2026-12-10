@@ -14,10 +14,15 @@ The capability forwards the Host SDK v1.25 `module_health` facts table. A snapsh
 | `failed_mask` | Known failed facts; always a subset of `known_mask` |
 | `main_menu_seen` | Sticky flag set after a logic-frame sample observes `main_menu*` |
 
-Mask bits are `Native` (bit 0), `Frame hooks` (bit 1), `Module initialization` (bit 2), and
-`Config storage` (bit 3). A clear `known_mask` bit means unknown, not healthy or failed. An absent
+Mask bits are `Native` (bit 0), `Frame hooks` (bit 1), `Module initialization` (bit 2),
+`Config storage` (bit 3), `Save entry patches` (bit 4), and `Game variant` (bit 5). A clear
+`known_mask` bit means unknown, not healthy or failed. An absent
 `module_health` provider is read through the resident Host SDK facts table by the trusted
 NativeBridge path; provider install failure alone does not set a failed bit.
+
+`Game variant` known+failed means the loaded `libgame.so` did not match the offline variant
+table. The Kotlin watermark projection treats it as the root cause: it shows only `变体未纳入`
+and suppresses the other (cascading) failure entries.
 
 Plugin failures, API availability, and OP permission are not module-health facts. Missing game
 libraries and other retryable preconditions remain unknown until a relevant Host operation can

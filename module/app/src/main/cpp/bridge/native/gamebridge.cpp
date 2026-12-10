@@ -1,5 +1,8 @@
 #include "gamebridge_internal.h"
+
 #include "game/clock.h"
+#include "game/variants/game_variant.h"
+
 #include "infra/log/qol_log.h"
 #if !QOL_KERNEL_ONLY
 #include "plugins/autosell/config.h"
@@ -241,6 +244,13 @@ Java_com_inotia4_qol_NativeBridge_nativeInit(JNIEnv*, jclass) {
     // 启动期常驻 patch 入口注入：必须在 bridge_init() 之前（bridge_init 内调用）。
     bridge_set_boot_patch_hook(&qol::host::core_patches_install);
     bool ok = bridge_init();
+    // libgame.so 缺失时 game_variant 尚未完成有意义的查表，保持未知；
+    // 其余情况（包括后续 boot patch 失败）变体表结果已确定，可上报。
+    if (g_dl_error != "libgame.so not loaded yet") {
+        const qol::GameVariant& variant = qol::game_variant();
+        qol::host::module_health_set_fact(
+            qol::contracts::QolModuleHealthBit::kGameVariant, true, !variant.known);
+    }
     if (ok) {
         qol::host::module_health_set_fact(qol::contracts::QolModuleHealthBit::kNative, true, false);
     } else if (g_dl_error == "libgame.so not loaded yet") {

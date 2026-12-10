@@ -172,6 +172,18 @@ void test_known_failed_recovery_and_sticky_menu() {
     snapshot = read_snapshot();
     assert((snapshot.known_mask & ~kQolModuleHealthAllMask) == 0);
     assert((snapshot.failed_mask & ~kQolModuleHealthAllMask) == 0);
+
+    // 变体位：置失败后 known/failed 均含该位；恢复后仅 failed 清除，known 保留。
+    const uint32_t variant_bit = static_cast<uint32_t>(QolModuleHealthBit::kGameVariant);
+    qol::host::module_health_set_fact(QolModuleHealthBit::kGameVariant, true, true);
+    snapshot = read_snapshot();
+    assert((snapshot.known_mask & variant_bit) != 0);
+    assert((snapshot.failed_mask & variant_bit) != 0);
+
+    qol::host::module_health_set_fact(QolModuleHealthBit::kGameVariant, true, false);
+    snapshot = read_snapshot();
+    assert((snapshot.known_mask & variant_bit) != 0);
+    assert((snapshot.failed_mask & variant_bit) == 0);
 }
 
 void test_save_entry_patch_fact_separate_from_initialization() {

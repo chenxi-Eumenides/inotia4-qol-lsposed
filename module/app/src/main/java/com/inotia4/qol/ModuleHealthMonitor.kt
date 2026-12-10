@@ -57,7 +57,7 @@ internal class ModuleHealthPresentationSequence {
     }
 }
 
-/** Pure policy for the four Host-owned module-health facts. */
+/** Pure policy for the Host-owned module-health facts. */
 internal object ModuleHealthDecision {
     const val NATIVE_BIT = 1L shl 0
     const val FRAME_SOURCE_BIT = 1L shl 1
@@ -65,6 +65,8 @@ internal object ModuleHealthDecision {
     const val CONFIG_STORE_BIT = 1L shl 3
     /** 存档 enter/exit 发起点 call patch：补装窗口耗尽仍失败时才上报。 */
     const val SAVE_ENTRY_BIT = 1L shl 4
+    /** 变体未命中离线变体表：为根因项，水印优先且单独显示。 */
+    const val GAME_VARIANT_BIT = 1L shl 5
 
     fun decide(
         snapshot: ModuleHealthSnapshot?,
@@ -77,15 +79,20 @@ internal object ModuleHealthDecision {
         val failedMask = snapshot?.failedMask ?: 0L
         fun failed(bit: Long): Boolean = knownMask and bit != 0L && failedMask and bit != 0L
 
+        val variantFailed = failed(GAME_VARIANT_BIT)
         val nativeFailed = (nativeLibraryStateKnown && !nativeLibraryLoaded) || failed(NATIVE_BIT)
         val frameFailed = failed(FRAME_SOURCE_BIT)
         val mainMenuSeen = mainMenuSeenSticky || snapshot?.mainMenuSeen == true
         val unavailable = ArrayList<String>(4)
-        if (nativeFailed) unavailable += "Native"
-        if (frameFailed) unavailable += "帧钩子"
-        if (mainMenuSeen && failed(ASSEMBLY_BIT)) unavailable += "模块初始化"
-        if (mainMenuSeen && failed(CONFIG_STORE_BIT)) unavailable += "配置存储"
-        if (mainMenuSeen && failed(SAVE_ENTRY_BIT)) unavailable += "存档入口"
+        if (variantFailed) {
+            unavailable += "变体未纳入"
+        } else {
+            if (nativeFailed) unavailable += "Native"
+            if (frameFailed) unavailable += "帧钩子"
+            if (mainMenuSeen && failed(ASSEMBLY_BIT)) unavailable += "模块初始化"
+            if (mainMenuSeen && failed(CONFIG_STORE_BIT)) unavailable += "配置存储"
+            if (mainMenuSeen && failed(SAVE_ENTRY_BIT)) unavailable += "存档入口"
+        }
 
         return ModuleHealthPresentation(
             unavailableNames = unavailable.toList(),
