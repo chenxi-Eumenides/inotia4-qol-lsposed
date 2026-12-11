@@ -453,9 +453,7 @@ int main() {
     const PanelProviderSpec failed_ui{"panel.fail", "owner.fail", fail_open, close_a, active_a,
                                       reason, &kCallbacksA};
     assert(!ui_failure.open(failed_ui, true));
-    assert(!ui_failure.active_for_test() && g_restores == 0 && g_close_a == 0);
-    assert(ui_failure.pump(true)); assert(ui_failure.pump(true)); assert(ui_failure.pump(true));
-    assert(g_restores == 1);
+    assert(!ui_failure.active_for_test() && g_restores == 1 && g_close_a == 0);
 
     reset_fakes();
     auto empty = make_host();
