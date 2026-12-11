@@ -48,11 +48,9 @@ bool c18_gem_table_available();
 // 狂暴复用原版「净化之宝石」（ITEMDATABASE 下标 944，0x3b0）执行拆卸：
 // 解包数据 ITEMSYSTEM_IsRestoreChaos 对该下标返回真，UIEquip 的
 // IsApplyStuff/ApplyStuff 由该判定进入拆卸分支。
-inline bool is_gem_remover_category(GameSeries series, int category) {
-    if (series == GameSeries::kMonster) return category == 1018;
-    if (series == GameSeries::kRampage) return category == 944;
-    return false;
-}
+// 变体物品规则表提供（见 game/variants/item_rules.h）。保留该入口给旧调用方，
+// 数据不再写在本头文件。
+bool is_gem_remover_category(GameSeries series, int category);
 
 // "unknown" / "original" / "overhaul" / "monster" / "c18" / "fantasy" / "rampage" / "c18q"
 const char* game_series_name(GameSeries s);

@@ -1,11 +1,31 @@
 #include "plugins/item_editor/model/draft.h"
 #include "plugins/item_editor/ui/actions.h"
+#include "game/variants/item_rules.h"
 
 #include <cstdio>
 
 using namespace qol::contracts;
 using namespace qol::features::item_editor;
 using namespace qol::features::item_editor::panel_internal;
+
+static QolItemVariantView c18_variant() {
+    QolItemVariantView view = item_variant_view_default();
+    view.category = item_category_codec_12bit();
+    view.enchant_id_bits = 4;
+    view.enchant_level_bits = 6;
+    view.enchant_map_kind = 1;
+    view.option_map_kind = 1;
+    view.prefix_table_kind = 1;
+    view.option_value_scaled = 1;
+    return view;
+}
+
+static QolItemVariantView c18q_variant() {
+    QolItemVariantView view = item_variant_view_default();
+    view.category = item_category_codec_12bit();
+    view.jewel_value_level_arg = 1;
+    return view;
+}
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -182,27 +202,27 @@ int main() {
 
     // ---- 强化强度 → 附魔 ID 映射（非 C18 5 位 ID；混沌没有附魔行） ----
     // row = 武器 tier*3+group，防具 16+tier*3+(group-3)；非 C18 ID = row+1。
-    CHECK(enchant_id_for_strength(EnchantStrength::kLow, 0, 0) == 1);      // 短剑
-    CHECK(enchant_id_for_strength(EnchantStrength::kLow, 1, 0) == 2);      // 长剑组
-    CHECK(enchant_id_for_strength(EnchantStrength::kLow, 8, 0) == 3);      // 双手组
-    CHECK(enchant_id_for_strength(EnchantStrength::kSpecial, 0, 0) == 13);
-    CHECK(enchant_id_for_strength(EnchantStrength::kLow, 12, 0) == 17);    // 帽子
-    CHECK(enchant_id_for_strength(EnchantStrength::kSpecial, 15, 0) == 29); // 鞋
-    CHECK(enchant_id_for_strength(EnchantStrength::kMid, 10, 0) == 21);    // 皮甲
-    CHECK(enchant_id_for_strength(EnchantStrength::kSpecial, 11, 0) == 31); // 板甲
+    CHECK(enchant_id_for_strength(EnchantStrength::kLow, 0, item_variant_view_default()) == 1);      // 短剑
+    CHECK(enchant_id_for_strength(EnchantStrength::kLow, 1, item_variant_view_default()) == 2);      // 长剑组
+    CHECK(enchant_id_for_strength(EnchantStrength::kLow, 8, item_variant_view_default()) == 3);      // 双手组
+    CHECK(enchant_id_for_strength(EnchantStrength::kSpecial, 0, item_variant_view_default()) == 13);
+    CHECK(enchant_id_for_strength(EnchantStrength::kLow, 12, item_variant_view_default()) == 17);    // 帽子
+    CHECK(enchant_id_for_strength(EnchantStrength::kSpecial, 15, item_variant_view_default()) == 29); // 鞋
+    CHECK(enchant_id_for_strength(EnchantStrength::kMid, 10, item_variant_view_default()) == 21);    // 皮甲
+    CHECK(enchant_id_for_strength(EnchantStrength::kSpecial, 11, item_variant_view_default()) == 31); // 板甲
     // 混沌卷轴不是附魔行：任何变体/类别都返回 0，避免 5 位字段截断后静默落到别的行。
-    CHECK(enchant_id_for_strength(EnchantStrength::kChaos, 0, 0) == 0);
-    CHECK(enchant_id_for_strength(EnchantStrength::kChaos, 12, 0) == 0);
-    CHECK(enchant_id_for_strength(EnchantStrength::kChaos, 11, 0) == 0);
-    CHECK(enchant_id_for_strength(EnchantStrength::kChaos, 12, 4) == 0);
+    CHECK(enchant_id_for_strength(EnchantStrength::kChaos, 0, item_variant_view_default()) == 0);
+    CHECK(enchant_id_for_strength(EnchantStrength::kChaos, 12, item_variant_view_default()) == 0);
+    CHECK(enchant_id_for_strength(EnchantStrength::kChaos, 11, item_variant_view_default()) == 0);
+    CHECK(enchant_id_for_strength(EnchantStrength::kChaos, 12, c18_variant()) == 0);
     // C18 把 32 行压进 4 位 ID（行 0..14 → 1..15，行 16..30 → 1..15）。
-    CHECK(enchant_id_for_strength(EnchantStrength::kLow, 0, 4) == 1);
-    CHECK(enchant_id_for_strength(EnchantStrength::kLow, 12, 4) == 1);
-    CHECK(enchant_id_for_strength(EnchantStrength::kSpecial, 15, 4) == 13);
+    CHECK(enchant_id_for_strength(EnchantStrength::kLow, 0, c18_variant()) == 1);
+    CHECK(enchant_id_for_strength(EnchantStrength::kLow, 12, c18_variant()) == 1);
+    CHECK(enchant_id_for_strength(EnchantStrength::kSpecial, 15, c18_variant()) == 13);
     // 反查：0 和无对应行都回到“无”，混沌 ID 不再被识别为强度。
-    CHECK(enchant_strength_for_id(0, 12, 0) == EnchantStrength::kNone);
-    CHECK(enchant_strength_for_id(17, 12, 0) == EnchantStrength::kLow);
-    CHECK(enchant_strength_for_id(32, 12, 0) == EnchantStrength::kNone);
+    CHECK(enchant_strength_for_id(0, 12, item_variant_view_default()) == EnchantStrength::kNone);
+    CHECK(enchant_strength_for_id(17, 12, item_variant_view_default()) == EnchantStrength::kLow);
+    CHECK(enchant_strength_for_id(32, 12, item_variant_view_default()) == EnchantStrength::kNone);
 
     // ---- 动作按钮 payload 推导（ui/actions.h 纯函数） ----
     // 启用条件：具体 item_id 且 class 有效。
@@ -217,7 +237,8 @@ int main() {
 
     // 装备：type_flags = (item_id&0x3ff)<<6 | (raw_rarity&0xf)<<2；
     // count_field = 100<<25 | chaos_level(7b) | chaos_rate<<8（仅 chaos_flags&3）。
-    const QolItemPayloadHeader equip_header = action_payload_header(draft);
+    QolItemPayloadHeader equip_header{};
+    CHECK(action_payload_header(draft, &equip_header));
     CHECK(equip_header.uid == 0);
     CHECK(equip_header.type_flags == (((123 & 0x3ff) << 6) | ((12 & 0xf) << 2)));
     CHECK(equip_header.count_field ==
@@ -229,7 +250,9 @@ int main() {
 
     // 混沌位关闭时不写 chaos 位域。
     draft.chaos_flags = 0;
-    CHECK(action_payload_header(draft).count_field == (100u << 25));
+    QolItemPayloadHeader chaos_off{};
+    CHECK(action_payload_header(draft, &chaos_off));
+    CHECK(chaos_off.count_field == (100u << 25));
     draft.chaos_flags = 3;
 
     // 词条合并 native→jewel→enchant：code = (type<<13) | (id&0x1fff)，value 为 s16。
@@ -255,7 +278,8 @@ int main() {
     QolItemInventoryView gem_payload = gem;
     gem_payload.raw_rarity = 5;
     draft_load(&draft, source, gem_payload, kItemClassGem, QolItemType::kJewel);
-    const QolItemPayloadHeader gem_header = action_payload_header(draft);
+    QolItemPayloadHeader gem_header{};
+    CHECK(action_payload_header(draft, &gem_header));
     CHECK(gem_header.type_flags == (((30 & 0x3ff) << 6) | ((5 & 0xf) << 2)));
     CHECK(gem_header.count_field == (((3 & 0x3f) << 18) | (60 & 0x7ff)));
     CHECK(gem_header.socket == 0);
@@ -266,7 +290,8 @@ int main() {
     stack.raw_rarity = 0;
     stack.effective_count = 7;
     draft_load(&draft, source, stack, 22, QolItemType::kPotion);
-    const QolItemPayloadHeader stack_header = action_payload_header(draft);
+    QolItemPayloadHeader stack_header{};
+    CHECK(action_payload_header(draft, &stack_header));
     CHECK(stack_header.count_field == ((7u & 0xff) << 25));
     CHECK(stack_header.type_flags == ((5 & 0x3ff) << 6));
     CHECK(stack_header.magic_rate == 0);
@@ -283,6 +308,45 @@ int main() {
     for (const auto& entry : small)
         if (entry.code != 3 || entry.value != 1) small_written = false;
     CHECK(small_written);
+
+    // ---- C18Q：12-bit 类别与非连续规则 ----
+    {
+        const auto series = qol::GameSeries::kC18Q;
+        draft_load(&draft, source, gem_payload, kItemClassGem, QolItemType::kJewel);
+        draft.variant = qol::game::item_variant_view_for(series);
+        draft.item_id = 1036;
+        CHECK(qol::contracts::succeeded(
+            qol::game::resolve_item_rule_for(series, 1036, &draft.rule)));
+        CHECK(draft_item_is_jewel(draft));
+        CHECK(!draft_jewel_editable(draft));
+        CHECK(draft_placement_flags(draft) == 0);
+        QolItemPayloadHeader rune_header{};
+        CHECK(action_payload_header(draft, &rune_header));
+        CHECK(item_category_decode_with(draft.variant.category, rune_header.type_flags) == 1036);
+        CHECK(((rune_header.count_field >> 18) & 0x3F) == 0);
+        CHECK((rune_header.count_field & 0x7FF) == 0);
+
+        draft.item_id = 1035;
+        CHECK(qol::contracts::succeeded(
+            qol::game::resolve_item_rule_for(series, 1035, &draft.rule)));
+        CHECK(draft_item_is_jewel(draft));
+        CHECK(draft_jewel_editable(draft));
+        QolItemPayloadHeader ultimate{};
+        CHECK(action_payload_header(draft, &ultimate));
+        CHECK(item_category_decode_with(draft.variant.category, ultimate.type_flags) == 1035);
+
+        draft.item_id = 1024;
+        CHECK(qol::contracts::succeeded(
+            qol::game::resolve_item_rule_for(series, 1024, &draft.rule)));
+        CHECK(draft_effective_item_type(draft) == QolItemType::kApplyMaterial);
+        QolItemPayloadHeader boundary{};
+        CHECK(action_payload_header(draft, &boundary));
+        CHECK(item_category_decode_with(draft.variant.category, boundary.type_flags) == 1024);
+
+        draft.item_id = 4096;
+        QolItemPayloadHeader invalid{};
+        CHECK(!action_payload_header(draft, &invalid));
+    }
 
     std::printf("item_editor_draft_tests pass=%d fail=%d\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

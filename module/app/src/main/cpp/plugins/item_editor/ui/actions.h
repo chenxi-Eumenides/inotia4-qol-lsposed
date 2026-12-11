@@ -17,19 +17,37 @@ inline bool action_draft_ready(const ItemEditorDraft& draft) {
     return draft_has_item(draft) && item_class_valid(draft.class_index);
 }
 
-// 按 codec 口径从 draft 推导 payload 头字段；uid 固定 0（create 路径由
-// kQolItemCreateFlagAllocateUid 分配新 UID）。数值按各字段宽度截断。
-inline contracts::QolItemPayloadHeader action_payload_header(const ItemEditorDraft& draft) {
+// 按变体 codec 与规则能力从 draft 推导 payload 头字段；uid 固定 0（create 路径由
+// kQolItemCreateFlagAllocateUid 分配新 UID）。类别超范围返回 false，不静默截断。
+inline bool action_payload_header(const ItemEditorDraft& draft,
+                                  contracts::QolItemPayloadHeader* out_header) {
+    if (out_header == nullptr) return false;
     contracts::QolItemPayloadHeader header{};
     header.uid = 0;
-    header.type_flags = static_cast<uint16_t>(
-        ((static_cast<uint32_t>(draft.item_id) & 0x3ffu) << 6) |
-        ((static_cast<uint32_t>(draft.raw_rarity) & 0xfu) << 2));
-    if (draft.class_index == kItemClassGem) {
+    // 非类别位只有品质 bits2-5；类别高位/低位由 profile codec 写入。
+    const uint16_t preserved =
+        static_cast<uint16_t>((static_cast<uint32_t>(draft.raw_rarity) & 0xfu) << 2);
+    if (!contracts::item_category_encode_with(draft.variant.category, preserved,
+                                              static_cast<uint16_t>(draft.item_id),
+                                              &header.type_flags)) {
+        return false;
+    }
+    if (draft_item_is_jewel(draft)) {
         // 宝石本体：属性类型/值占用 count_field，不带数量。
+        int32_t jewel_type = draft.jewel_attribute_type;
+        int32_t jewel_value = draft.jewel_value;
+        if ((draft.rule.fields & contracts::kItemRuleHasSemantics) != 0 &&
+            (draft.rule.semantics & contracts::kItemSemanticJewelRune) != 0) {
+            // 符文效果由类别决定，不写 I_COUNT 属性位。
+            jewel_type = 0;
+            jewel_value = 0;
+        } else {
+            if (jewel_type < 0) jewel_type = draft_jewel_default_type(draft, jewel_type);
+            jewel_value = draft_jewel_default_value(draft, jewel_value);
+        }
         header.count_field =
-            ((static_cast<uint32_t>(draft.jewel_attribute_type) & 0x3fu) << 18) |
-            (static_cast<uint32_t>(draft.jewel_value) & 0x7ffu);
+            ((static_cast<uint32_t>(jewel_type) & 0x3fu) << 18) |
+            (static_cast<uint32_t>(jewel_value) & 0x7ffu);
     } else if (item_class_is_equipment(draft.class_index)) {
         header.count_field = 100u << 25;
         // 混沌位域与 100<<25 同字段：仅 chaos_flags 命中时写入。
@@ -44,18 +62,18 @@ inline contracts::QolItemPayloadHeader action_payload_header(const ItemEditorDra
     header.magic_rate = static_cast<uint8_t>(draft.magic_rate & 0xff);
     header.socket = static_cast<uint8_t>(((draft.socket_total & 0xf) << 4) |
                                          (draft.socket_filled & 0xf));
-    // C18 把 I_ENCHANT bits6-11 当作 6 位强化等级，bits12-15 当作 4 位 ID；
-    // 其他变体仍是 bits6-10 等级、bits11-15 ID。
-    if (draft.variant_series == 4) {
-        header.enchant = static_cast<uint16_t>(
-            ((draft.enchant_id & 0x0f) << 12) | ((draft.enchant_level & 0x3f) << 6) |
-            ((draft.enchant_remaining & 0xf) << 2) | (draft.chaos_flags & 3));
-    } else {
-        header.enchant = static_cast<uint16_t>(
-            ((draft.enchant_id & 0x1f) << 11) | ((draft.enchant_level & 0x1f) << 6) |
-            ((draft.enchant_remaining & 0xf) << 2) | (draft.chaos_flags & 3));
-    }
-    return header;
+    // 强化位宽由变体 profile 提供：C18 为 6 位等级 / 4 位 ID，其余为 5/5。
+    const uint32_t level_bits = draft.variant.enchant_level_bits;
+    const uint32_t id_bits = draft.variant.enchant_id_bits;
+    const uint32_t level_mask = (1u << level_bits) - 1u;
+    const uint32_t id_mask = (1u << id_bits) - 1u;
+    header.enchant = static_cast<uint16_t>(
+        ((static_cast<uint32_t>(draft.enchant_id) & id_mask) << (6u + level_bits)) |
+        ((static_cast<uint32_t>(draft.enchant_level) & level_mask) << 6) |
+        ((static_cast<uint32_t>(draft.enchant_remaining) & 0xfu) << 2) |
+        (static_cast<uint32_t>(draft.chaos_flags) & 3u));
+    *out_header = header;
+    return true;
 }
 
 // native → jewel → enchant 合并词条为 payload options；跳过 id < 0 的空词条，

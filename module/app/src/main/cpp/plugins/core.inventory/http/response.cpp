@@ -201,7 +201,7 @@ std::string enrich_item(const JsonValue& item, const contracts::QolItemPort* por
             const char* class_text = static_text(port, QolItemStaticTextKind::kItemPrefixClass,
                                                  static_cast<int32_t>(category));
             const int class_bits = class_text == nullptr ? 0 : std::atoi(class_text);
-            prefix = contracts::item_rarity_prefix(static_cast<int>(name_variant), class_bits,
+            prefix = contracts::item_rarity_prefix(contracts::item_prefix_table_for_series(static_cast<int>(name_variant)), class_bits,
                                                    static_cast<int>(name_raw_rarity));
         }
         const std::string name = std::string(prefix) + base_name;
@@ -254,7 +254,7 @@ std::string enrich_item(const JsonValue& item, const contracts::QolItemPort* por
     long long variant = 0;
     (void)member_int(item, "variant", &variant);
     out.text("prefix_tier", has_raw_rarity
-                            ? contracts::item_rarity_prefix(static_cast<int>(variant), class_bits,
+                            ? contracts::item_rarity_prefix(contracts::item_prefix_table_for_series(static_cast<int>(variant)), class_bits,
                                                             static_cast<int>(raw_rarity))
                             : "");
 

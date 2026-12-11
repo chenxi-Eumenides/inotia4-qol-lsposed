@@ -9,6 +9,7 @@
 #include "game/adapter_ports/item_count_facade.h"
 #include "game/read/item_class.h"
 #include "game/state/game_state.h"
+#include "game/variants/item_rules.h"
 
 #if !QOL_KERNEL_ONLY
 
@@ -103,7 +104,7 @@ std::string build_inventory_json() {
                 s += ",\"type_flags\":" + std::to_string(flags);
                 s += ",\"raw_rarity\":" + std::to_string((flags >> 2) & 0x0F);
                 if (fn_get_bit != nullptr) {
-                    s += ",\"category\":" + std::to_string(fn_get_bit(flags, 15, 6));
+                    s += ",\"category\":" + std::to_string(qol::game::item_category_decode_current(flags));
                 }
                 const qol::contracts::QolItemCountApi* count_api =
                     qol::game::item_count_api_if_resident();

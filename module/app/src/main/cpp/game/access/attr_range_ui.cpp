@@ -6,6 +6,7 @@
 #include "game/symbols/game_symbols.h"
 #include "game/access/game_access.h"
 #include "game/variants/game_variant.h"
+#include "game/variants/item_rules.h"
 
 namespace qol::game {
 namespace {
@@ -32,7 +33,7 @@ int attr_item_category(const void* item) {
     if (item == nullptr) return -1;
     const uint16_t flags =
         *reinterpret_cast<const uint16_t*>(static_cast<const uint8_t*>(item) + I_TYPE);
-    return static_cast<int>((flags >> 6) & 0x3FF);
+    return static_cast<int>(item_category_decode_current(flags));
 }
 
 QolResult attr_item_uses_fixed_option_table(int32_t category, int32_t* out_uses) {
@@ -142,7 +143,7 @@ bool attr_call_jewel_value(int type, void* item, int* out_value) {
     // 不是物品指针。C18Q 没有表驱动数值，attribute.quality 靠该函数采样区间；传指针会把
     // CAL 输入变成指针低位，区间巨大并导致升阶值被 11 位值域截断。等级存于宝石 word
     // bits11-17（I_JEWEL_VALUE_WORD）。其他变体保持原有传参，避免改变既有行为。
-    if (game_variant().series == GameSeries::kC18Q) {
+    if (current_item_variant_view().jewel_value_level_arg != 0) {
         uint32_t word = 0;
         std::memcpy(&word, static_cast<const uint8_t*>(item) + I_JEWEL_VALUE_WORD,
                     sizeof(word));
@@ -161,11 +162,9 @@ QolResult attr_c18_jewel_generation_range(const void* item, int32_t option_id,
         return invalid_argument_error();
     }
     if (g_base == 0) return not_ready_error();
-    // C18 的类别是 12 位：bits6-15 为低 10 位，bits0-1 为高 2 位（MakeJewel 的取值分派同款解包）。
     const uint16_t type_word =
         *reinterpret_cast<const uint16_t*>(static_cast<const uint8_t*>(item) + I_TYPE);
-    const int category = static_cast<int>(((type_word >> 6) & 0x3FFu) |
-                                          ((type_word & 0x3u) << 10));
+    const int category = static_cast<int>(item_category_decode_current(type_word));
     if (category < 28 || category > 32) {
         return unsupported_error();
     }

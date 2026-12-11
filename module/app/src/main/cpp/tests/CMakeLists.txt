@@ -21,6 +21,20 @@ find_package(JNI REQUIRED)
 
 set(CPP_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
+add_executable(item_rules_tests
+    test_item_rules.cpp
+    ${CPP_DIR}/game/variants/game_variant.cpp
+    ${CPP_DIR}/game/variants/item_rules.cpp
+    ${CPP_DIR}/infra/log/qol_log.cpp
+)
+target_include_directories(item_rules_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+    ${CPP_DIR}
+)
+target_compile_features(item_rules_tests PRIVATE cxx_std_17)
+set_target_properties(item_rules_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+add_test(NAME item_rules_tests COMMAND item_rules_tests)
+
 add_executable(item_display_name_tests test_item_display_name.cpp)
 target_include_directories(item_display_name_tests PRIVATE ${CPP_DIR})
 target_compile_features(item_display_name_tests PRIVATE cxx_std_17)
@@ -266,8 +280,12 @@ add_test(NAME host_tests COMMAND host_tests)
 add_executable(stage4_hook_tests
     test_inventory_hook_stage4.cpp
     ${CPP_DIR}/plugins/core.item/usecases/consume_item.cpp
+    ${CPP_DIR}/game/variants/game_variant.cpp
+    ${CPP_DIR}/game/variants/item_rules.cpp
+    ${CPP_DIR}/infra/log/qol_log.cpp
 )
 target_include_directories(stage4_hook_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs
     ${CPP_DIR}
 )
 target_compile_features(stage4_hook_tests PRIVATE cxx_std_17)
@@ -518,6 +536,7 @@ add_test(NAME qol_log_tests COMMAND qol_log_tests)
 # 故不再单独编译该 .cpp；qol_log.cpp 提供日志符号，Android 头由 stubs/ 覆盖。
 add_executable(game_variant_tests
     test_game_variant.cpp
+    ${CPP_DIR}/game/variants/item_rules.cpp
     ${CPP_DIR}/infra/log/qol_log.cpp
 )
 target_include_directories(game_variant_tests PRIVATE
@@ -1521,6 +1540,7 @@ add_executable(host_adapter_tests
     ${CPP_DIR}/game/adapter_ports/item_extras_port.cpp
     ${CPP_DIR}/game/adapter_ports/item_count_facade.cpp
     ${CPP_DIR}/game/access/patches.cpp
+    ${CPP_DIR}/game/variants/item_rules.cpp
     ${CPP_DIR}/game/adapter_ports/save_port.cpp
     ${CPP_DIR}/game/adapter_ports/save_call_port.cpp
     ${CPP_DIR}/game/adapter_ports/craft_port.cpp
@@ -2026,6 +2046,8 @@ add_executable(item_facts_dispatch_tests
     ${CPP_DIR}/game/ops/game_ops_common.cpp
     # T2h-B3#2：debug raw 整函数搬迁后的新落点
     ${CPP_DIR}/game/read/item_class.cpp
+    ${CPP_DIR}/game/variants/game_variant.cpp
+    ${CPP_DIR}/game/variants/item_rules.cpp
 )
 target_compile_definitions(item_facts_dispatch_tests PRIVATE QOL_HTTP_DISPATCH_TEST_SEAMS=1)
 target_include_directories(item_facts_dispatch_tests PRIVATE
@@ -2504,8 +2526,13 @@ set(QOL_LOG_STUB_SOURCES
 add_executable(item_editor_draft_tests
     test_item_editor_draft.cpp
     ${CPP_DIR}/plugins/item_editor/model/draft.cpp
+    ${CPP_DIR}/game/variants/game_variant.cpp
+    ${CPP_DIR}/game/variants/item_rules.cpp
+    ${CPP_DIR}/infra/log/qol_log.cpp
 )
-target_include_directories(item_editor_draft_tests PRIVATE ${CPP_DIR})
+target_include_directories(item_editor_draft_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+    ${CPP_DIR})
 target_compile_features(item_editor_draft_tests PRIVATE cxx_std_17)
 set_target_properties(item_editor_draft_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 add_test(NAME item_editor_draft_tests COMMAND item_editor_draft_tests)

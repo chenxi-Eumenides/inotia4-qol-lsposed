@@ -680,3 +680,16 @@ Oracle 已完成本范围最终静态复核：R01/R02 修复确认、无新增�
 | 构建 | **PASS**：`scripts/build-debug.sh` 成功，`output/inotia4_qol_lsposed_debug_2611200033_f41fabd84ab2.apk`（SHA-256 `f41fabd84ab2…`）。 | 构建成功不替代设备验收。 |
 | 真机 | **NOT_ACCEPTED（待真机）**。 | ①已装备武器 → 编辑器改成别的类别 → 替换：弹「已装备物品需同一物品」，物品与属性不变，无崩溃；②已装备武器 → 只改品质/词条/强化 → 替换：成功、属性立即刷新；③袋子内物品跨类别替换仍成功（不受此约束）；④装备后连续打怪（含掉落结算）10 分钟无同类 SIGSEGV。 |
 | 既存问题（非本次） | `test_settings_catalog_abi.cpp:237` 的 `static_assert(sizeof(PluginDescriptor) == 232)` 失败：`873556ae` 追加 `panel_providers/panel_provider_count` 后布局变大而未同步该断言。 | 与本次改动无关，需单独修复。 |
+
+### 5.45 多变体物品规则与 item_editor 扩展物品（2026-12-12；Host/构建通过，真机 NOT_ACCEPTED）
+
+| 验证项 | 当前结果 | 范围与未完成项 |
+|---|---|---|
+| 设计/契约 | **完成**：新增 `contracts/item_rules.h`（类别 codec、presence bits、语义能力、显式 `ItemIdSet`）与 `game/variants/item_rules.cpp`（C18Q 显式 ID 规则、C18 布局、Monster/Rampage 拆卸器规则、默认 profile）。`QOL_PORT_ITEM` 升至 5.8，尾部追加 `rules` API。 | `docs/refactor/variant-item-rules.md`。 |
+| 全路径迁移 | **完成（源码扫描）**：物品业务路径不再出现 10-bit `15,6`/`0x3FF` 类别读取；item_editor 不再按 `variant_series` 选择物品语义；C18Q 白名单、Monster/Rampage 拆卸器特判、C18 附魔/前缀/词条映射均迁入 profile。 | 仍保留的 `0x3FF` 仅为 `game_symbols.h` 的历史常量/注释与 C18 文档说明。 |
+| 静态数据过滤 | **完成**：`StaticData` 跳过 `ITEMDATABASE` 名称文本 id=0 的填充行；C18Q v1.52 解析验证：总计 4096，跳过 2994，class 0=37、class 24=40、class 25=65。 | Kotlin 源码级验证；未单独跑 JVM 单测。 |
+| Host 定向测试 | **PASS**：`item_rules_tests`（159）、`item_editor_draft_tests`（159）、`item_display_name_tests`、`game_variant_tests`、`stage4_hook_tests`、`item_facts_dispatch_tests`、`item_facts_plugin_tests`、`inventory_action_lifecycle_tests`、`core_inventory_store_tests`、`item_payload_codec_tests` 共 10/10 通过。 | `item_rules_tests` 覆盖 10/12/13-bit codec、C18Q 非连续 ID、1099/1105 不命中、Monster/Rampage 规则、1036 vs 12 同类替换 guard。 |
+| 静态检查 | **PASS**：`uv run python scripts/maintenance/check_arch.py` 全部通过（8 项、0 error、R5 软告警 31 条既有）。 | |
+| Debug 构建 | **PASS**：`scripts/build-debug.sh` 成功，`output/inotia4_qol_lsposed_debug_2612120112_439777ab8d9d.apk`（SHA-256 `439777ab8d9d…`）。 | 构建成功不替代设备验收。 |
+| 全量 Host CTest | **部分失败（既有/待单独收敛）**：173 项中 9 项失败，均为未改动域（`host_adapter_tests` panels 注册断言、`attribute_quality_provider_tests` item.facts 版本断言、`core_settings_*`、`inventory_placement_tests` c18 v603、`debug_two_column`/`core_ui_components`/`native_scroll_list`/`help_page` 等）。本次改动相关 10 项目标全部通过。 | 不把既有失败记入本卡 PASS。 |
+| 真机 | **NOT_ACCEPTED（待真机）**。 | C18Q v1.52：短剑 37/卷轴 40/宝石 65；生成 1018、1024、1035、1036、1104 名称/类型/语义正确；1036 符文被 `i4mod_rune_query` 识别并读档；1096 不与低 10 位同类别物品错误合并；已装备替换为 1036 被拒绝且不崩溃；原版/Monster 冒烟与改动前一致。 |

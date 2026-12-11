@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../../contracts/game_ports/item_port.h"
+#include "../../../contracts/item_rules.h"
 #include "../../../contracts/item_type.h"
 
 #include <cstdint>
@@ -39,9 +40,9 @@ enum class EnchantStrength : int32_t {
 const char* enchant_strength_name(EnchantStrength strength);
 EnchantStrength enchant_strength_default(int32_t need_level);
 int32_t enchant_id_for_strength(EnchantStrength strength, int32_t class_index,
-                                int32_t variant_series);
+                                const contracts::QolItemVariantView& variant);
 EnchantStrength enchant_strength_for_id(int32_t enchant_id, int32_t class_index,
-                                        int32_t variant_series);
+                                        const contracts::QolItemVariantView& variant);
 
 struct ItemEditorDraft {
     contracts::QolItemHandle source{};
@@ -51,7 +52,9 @@ struct ItemEditorDraft {
     int32_t class_index = -1;  // ITEMCLASSBASE 0..35，-1 未选
     int32_t item_id = -1;      // ITEMDATABASE 下标，-1 已丢弃/未选
     contracts::QolItemType item_type = contracts::QolItemType::kUnknown;
-    int32_t variant_series = 0;
+    int32_t variant_series = 0;  // 仅诊断；业务语义读 variant/rule
+    contracts::QolItemVariantView variant = contracts::item_variant_view_default();
+    contracts::QolItemRuleView rule{};
     int32_t prefix_class_bits = 0;
 
     int32_t count = 1;
@@ -101,5 +104,13 @@ void draft_load(ItemEditorDraft* draft, contracts::QolItemHandle source,
 bool draft_change_class(ItemEditorDraft* draft, int32_t class_index);
 
 bool draft_has_item(const ItemEditorDraft& draft);
+
+// 规则/能力查询；不直接判断变体身份。
+bool draft_item_is_jewel(const ItemEditorDraft& draft);
+bool draft_jewel_editable(const ItemEditorDraft& draft);
+contracts::QolItemType draft_effective_item_type(const ItemEditorDraft& draft);
+uint32_t draft_placement_flags(const ItemEditorDraft& draft);
+int32_t draft_jewel_default_type(const ItemEditorDraft& draft, int32_t fallback);
+int32_t draft_jewel_default_value(const ItemEditorDraft& draft, int32_t fallback);
 
 }  // namespace qol::features::item_editor

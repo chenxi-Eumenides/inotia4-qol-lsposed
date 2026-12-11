@@ -460,7 +460,12 @@ void item_card_apply() {
     bool changed = false;
     if (action == ItemCardAction::kConfirm && g_item_card_selected_id >= 0) {
         g_draft.item_id = g_item_card_selected_id;
-        g_draft.item_type = item_type_for_class(g_draft.class_index);
+        resolve_variant_series();
+        g_draft.item_type = draft_effective_item_type(g_draft);
+        if (draft_item_is_jewel(g_draft) && !g_draft.jewel_attribute_type_valid) {
+            g_draft.jewel_attribute_type = draft_jewel_default_type(g_draft, 0);
+            g_draft.jewel_value = draft_jewel_default_value(g_draft, 0);
+        }
         QolItemBaseStats stats{};
         if (read_draft_full_stats(g_draft, &stats)) {
             g_draft.damage = stats.damage;

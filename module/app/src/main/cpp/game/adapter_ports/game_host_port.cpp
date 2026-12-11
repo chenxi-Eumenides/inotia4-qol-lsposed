@@ -29,6 +29,7 @@
 #include "game/state/ui_http.h"
 #include "game/feature/game_feature.h"
 #include "game/variants/game_variant.h"
+#include "game/variants/item_rules.h"
 #include "game/symbols/game_symbols.h"
 
 namespace qol::game {
@@ -266,7 +267,7 @@ QolResult read_item_socket_total(const void* item, int32_t* out) {
 }
 
 QolResult read_item_backpack_category(int32_t category, int32_t* out) {
-    if (category < 0 || category > 0x3FF || out == nullptr) {
+    if (category < 0 || category > qol::game::item_category_max_current() || out == nullptr) {
         return error_result(kQolErrInvalidArgument, kInvalidArgument);
     }
     if (!qol::game::item_class_table_ready()) return not_ready();
@@ -317,7 +318,7 @@ QolResult read_item_usable(int32_t category, int32_t* out) {
 
 QolResult read_item_count_encoding(int32_t category,
                                    contracts::QolItemCountEncoding* out) {
-    if (category < 0 || category > 0x3FF || out == nullptr) {
+    if (category < 0 || category > qol::game::item_category_max_current() || out == nullptr) {
         return error_result(kQolErrInvalidArgument, kInvalidArgument);
     }
     const auto encoding = qol::game::item_count_encoding_for_category(category);
@@ -388,7 +389,7 @@ QolResult read_item_pack_required_slots(int32_t category, int32_t* out_slots) {
 }
 
 bool read_item_effect_byte(int32_t category, size_t byte_offset, uint8_t* out_byte) {
-    if (out_byte == nullptr || category < 0 || category > 0x3FF || g_base == 0) return false;
+    if (out_byte == nullptr || category < 0 || category > qol::game::item_category_max_current() || g_base == 0) return false;
     uint8_t* class_base = *reinterpret_cast<uint8_t**>(
         *reinterpret_cast<void**>(g_base + G_ITEMCLASS_DATA_GOT_VMA));
     uint8_t* class_size = *reinterpret_cast<uint8_t**>(g_base + G_ITEMCLASS_SIZE_GOT_VMA);
@@ -682,12 +683,7 @@ QolResult read_item_category(const void* item, int32_t* out) {
     }
     const uint16_t raw =
         *reinterpret_cast<const uint16_t*>(static_cast<const uint8_t*>(item) + I_TYPE);
-    int32_t category = static_cast<int32_t>(
-        (raw >> I_TYPE_CATEGORY_SHIFT) & I_TYPE_CATEGORY_MASK);
-    if (qol::game_variant_init() && qol::game_variant().series == qol::GameSeries::kC18) {
-        category |= static_cast<int32_t>(raw & 0x3u) << 10;
-    }
-    *out = category;
+    *out = static_cast<int32_t>(qol::game::item_category_decode_current(raw));
     return contracts::ok();
 }
 

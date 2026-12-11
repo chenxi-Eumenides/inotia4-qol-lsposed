@@ -210,12 +210,9 @@ bool build_payload(QolItemPayloadBlob* out, const char** fail_step) {
         *fail_step = "draft";
         return false;
     }
-    // 附魔 ID 字段只有 5 位（C18 为 4 位）。越界值会被截断成另一个行号，
+    // 附魔 ID 位宽由变体 profile 提供；越界值会被截断成另一个行号，
     // 让写回后的物品数值静默回退；这里直接拒绝，避免落盘结果与 draft 不一致。
-    constexpr int32_t kEnchantIdMax = 31;
-    constexpr int32_t kEnchantIdMaxC18 = 15;
-    const int32_t enchant_id_max =
-        g_draft.variant_series == 4 ? kEnchantIdMaxC18 : kEnchantIdMax;
+    const int32_t enchant_id_max = (1 << g_draft.variant.enchant_id_bits) - 1;
     if (item_class_is_equipment(g_draft.class_index) &&
         (g_draft.enchant_id < 0 || g_draft.enchant_id > enchant_id_max)) {
         *fail_step = "enchant_id";
@@ -235,11 +232,13 @@ bool build_payload(QolItemPayloadBlob* out, const char** fail_step) {
     }
     QolItemPayloadBuildSpec spec{};
     spec.struct_size = sizeof(spec);
-    spec.header = action_payload_header(g_draft);
+    if (!action_payload_header(g_draft, &spec.header)) {
+        *fail_step = "category";
+        return false;
+    }
     // 非装备的堆叠数量可能走 999 扩展编码；纯 header 推导只写 b 段，
     // 这里用 Host 的 item_count 编码器保持 canonical 数量一致。
-    if (g_draft.class_index != kItemClassGem &&
-        !item_class_is_equipment(g_draft.class_index)) {
+    if (!draft_item_is_jewel(g_draft) && !item_class_is_equipment(g_draft.class_index)) {
         const auto* game = game_host();
         if (game != nullptr && game->item_count.field_from_canonical != nullptr) {
             uint8_t extended = 0;
@@ -324,7 +323,7 @@ void execute_place_bag() {
     target.struct_size = sizeof(target);
     target.ref = {kQolBagSpaceOriginal, -1};
     target.slot = -1;
-    target.flags = kQolItemPlaceFlagMerge;
+    target.flags = draft_placement_flags(g_draft);
     const QolItemPlaceOutcome placed = api->place(created.item, &target);
     if (placed.status != InventoryActionStatus::kOk) {
         // place 失败不 discard：原生写槽失败时对象可能已由 Host 释放，再次

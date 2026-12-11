@@ -5,6 +5,7 @@
 #include "game/access/ui_state.h"
 #include "game/access/world.h"
 #include "game/symbols/game_symbols.h"
+#include "game/variants/item_rules.h"
 #include "contracts/runtime_hooks.h"
 
 #include <atomic>
@@ -297,7 +298,7 @@ bool inventory_item_ref_at(int bag, int slot, InventoryItemRef* out) {
     void* item = *reinterpret_cast<void**>(bag_slots + slot * 8);
     if (item == nullptr) return false;
     const uint16_t flags = *reinterpret_cast<uint16_t*>(reinterpret_cast<uint8_t*>(item) + I_TYPE);
-    *out = {InventoryItemKind::kOriginal, bag, slot, fn_get_bit(flags, 15, 6),
+    *out = {InventoryItemKind::kOriginal, bag, slot, qol::game::item_category_decode_current(flags),
             fn_get_cumulate_count != nullptr ? fn_get_cumulate_count(item) : 1, item};
     return true;
 }

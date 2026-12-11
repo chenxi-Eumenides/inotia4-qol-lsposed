@@ -6,6 +6,7 @@
 #include "game/symbols/game_symbols.h"
 #include "game/read/item_class.h"
 #include "game/access/game_access.h"
+#include "game/variants/item_rules.h"
 
 namespace qol::game {
 namespace {
@@ -296,7 +297,8 @@ contracts::QolItemCountEncoding item_count_encoding(const void* item) {
         *reinterpret_cast<uint8_t**>(*reinterpret_cast<void**>(g_base + G_ITEMCLASS_DATA_GOT_VMA));
     uint8_t* size_ptr = *reinterpret_cast<uint8_t**>(g_base + G_ITEMCLASS_SIZE_GOT_VMA);
     const uint8_t stride = size_ptr != nullptr ? *size_ptr : 0;
-    return item_count_encoding_from_flags(flags, class_data, stride);
+    return item_count_encoding_from_flags_variant(flags, class_data, stride,
+                                                  current_item_category_codec());
 }
 
 bool read_item_count_field(const void* item, uint32_t* out_value) {

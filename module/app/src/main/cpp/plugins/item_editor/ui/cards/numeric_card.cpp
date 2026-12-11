@@ -138,7 +138,7 @@ bool open_enchant_strength_card() {
 bool numeric_card_open_enchant_strength() {
     const auto& draft = panel_internal::g_draft;
     const EnchantStrength current = enchant_strength_for_id(
-        draft.enchant_id, draft.class_index, draft.variant_series);
+        draft.enchant_id, draft.class_index, draft.variant);
     // 强化强度只到特级：混沌卷轴不是附魔行（只提升已强化次数），不提供选择。
     constexpr uint32_t option_count = 5u;
     g_target = NumericCardTarget::kEnchantStrength;
@@ -298,7 +298,7 @@ void draw_numeric_card() {
         const auto strength = static_cast<EnchantStrength>(g_value);
         const int32_t id = enchant_id_for_strength(
             strength, panel_internal::g_draft.class_index,
-            panel_internal::g_draft.variant_series);
+            panel_internal::g_draft.variant);
         ItemEditorDraft preview = panel_internal::g_draft;
         preview.enchant_id = id;
         QolItemBaseStats stats{};
@@ -329,10 +329,9 @@ void draw_numeric_card() {
         std::snprintf(value_text, sizeof(value_text), "当前：%d%%", g_value);
         panel_internal::draw_center_text(g_card_root, value_text, 210, 40,
                                          panel_internal::kText, 1);
-        // C18L 把 ITEM_GetOptionValue 改成按倍率缩放，但主属性词条（行 0..4）
-        // 由 CHAR_CalculateStatusFromEquipDetail 直读节点，不经过该函数；
-        // 其他变体的词条整体不参与倍率。提示按变体区分，不改游戏口径。
-        const char* hint = panel_internal::g_draft.variant_series == 4
+        // 词条倍率缩放由变体 profile 的 option_value_scaled 提供：C18L 在主属性
+        // 词条（行 0..4）上不经过缩放，其他变体整体不参与倍率。
+        const char* hint = panel_internal::g_draft.variant.option_value_scaled != 0
                                ? "主属性词条（力/敏/体/智/精）不受倍率影响"
                                : "仅影响伤害/防御，词条数值不变";
         panel_internal::draw_center_text(g_card_root, hint, 210, 80,
@@ -388,7 +387,7 @@ void numeric_card_apply() {
                     std::clamp(g_value, 1, max_strength));
                 panel_internal::g_draft.enchant_id = enchant_id_for_strength(
                     strength, panel_internal::g_draft.class_index,
-                    panel_internal::g_draft.variant_series);
+                    panel_internal::g_draft.variant);
                 panel_internal::g_draft.dirty = true;
                 panel_internal::refresh_full_stats();
                 break;
@@ -404,7 +403,7 @@ void numeric_card_apply() {
                             panel_internal::g_draft.need_level);
                         panel_internal::g_draft.enchant_id = enchant_id_for_strength(
                             strength, panel_internal::g_draft.class_index,
-                            panel_internal::g_draft.variant_series);
+                            panel_internal::g_draft.variant);
                     }
                 } else {
                     panel_internal::g_draft.enchant_id = 0;

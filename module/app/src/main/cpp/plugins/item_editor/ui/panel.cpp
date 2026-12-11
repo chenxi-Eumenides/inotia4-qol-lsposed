@@ -161,12 +161,21 @@ const char* static_text(QolItemStaticTextKind kind, int32_t id) {
 }
 
 void resolve_variant_series() {
-    if (g_draft.source_valid && g_draft.variant_series != 0) return;
-    const auto* game = game_host();
-    if (game == nullptr || game->target.query_variant == nullptr) return;
-    QolTargetVariant variant{};
-    if (succeeded(game->target.query_variant(&variant)))
-        g_draft.variant_series = static_cast<int32_t>(variant.id);
+    if (g_draft.variant_series == 0) {
+        const auto* game = game_host();
+        if (game != nullptr && game->target.query_variant != nullptr) {
+            QolTargetVariant variant{};
+            if (succeeded(game->target.query_variant(&variant)))
+                g_draft.variant_series = static_cast<int32_t>(variant.id);
+        }
+    }
+    const auto* port = item_port();
+    if (port == nullptr || !contracts::qol_item_port_rules_size_valid(port)) return;
+    (void)port->rules.variant_profile(&g_draft.variant);
+    if (g_draft.item_id >= 0) {
+        (void)port->rules.resolve_item_rule(static_cast<uint16_t>(g_draft.item_id),
+                                           &g_draft.rule);
+    }
 }
 
 // 左栏行集合：卡片确认只经重建函数刷新，不改行集合本身。
@@ -270,8 +279,13 @@ void format_category_row(char* text, size_t capacity) {
         }
         return;
     }
-    const char* type_name = item_type_name(g_draft.item_type);
-    const int32_t type_id = static_cast<int32_t>(g_draft.item_type);
+    const contracts::QolItemType effective_type = draft_effective_item_type(g_draft);
+    const char* type_name =
+        (g_draft.rule.fields & contracts::kItemRuleHasUiText) != 0 &&
+                g_draft.rule.ui_label != nullptr
+            ? g_draft.rule.ui_label
+            : item_type_name(effective_type);
+    const int32_t type_id = static_cast<int32_t>(effective_type);
     if (item_class_is_equipment(g_draft.class_index)) {
         const char* class_name = static_text(
             QolItemStaticTextKind::kItemClassName, g_draft.item_id);
@@ -324,13 +338,13 @@ char quality_color_code(int32_t level) {
 bool section_enabled(uint32_t section) {
     const ItemClassGroup group = item_class_group(g_draft.class_index);
     if (group == ItemClassGroup::kWeapon || group == ItemClassGroup::kEquipment) return true;
-    return g_draft.class_index == kItemClassGem && section == 1;
+    return draft_item_is_jewel(g_draft) && section == 1;
 }
 uint32_t option_count(uint32_t section) {
     if (section == 0)
         return std::min(g_draft.native_option_count, kQolItemInventoryNativeOptionCapacity);
     if (section == 1) {
-        if (g_draft.class_index == kItemClassGem) {
+        if (draft_item_is_jewel(g_draft)) {
             return 1u;
         }
         return std::min(g_draft.jewel_option_count, kQolItemInventoryJewelOptionCapacity);
@@ -398,7 +412,7 @@ bool section_add_available(uint32_t section) {
     if (section == 1) {
         // 宝石本体段没有“添加词条”语义；装备上的宝石词条受孔数上限 15
         // （socket_total/filled 是 4 位字段），数组容量 32 不会先达到。
-        if (g_draft.class_index == kItemClassGem) return false;
+        if (draft_item_is_jewel(g_draft)) return false;
         return g_draft.jewel_option_count < kItemSocketTotalMax;
     }
     return g_draft.enchant_option_count < kQolItemInventoryEnchantOptionCapacity;
@@ -407,7 +421,7 @@ bool section_add_available(uint32_t section) {
 // 词条行 × 是否可用：宝石本体行禁用。
 bool row_delete_available(uint32_t section, uint32_t index) {
     if (!section_enabled(section)) return false;
-    if (section == 1 && g_draft.class_index == kItemClassGem) return false;
+    if (section == 1 && draft_item_is_jewel(g_draft)) return false;
     return index < option_count(section);
 }
 
@@ -428,7 +442,7 @@ void add_empty_option(uint32_t section) {
             g_draft.native_options[g_draft.native_option_count++] = empty;
             break;
         case 1:
-            if (g_draft.class_index == kItemClassGem) return;
+            if (draft_item_is_jewel(g_draft)) return;
             if (g_draft.jewel_option_count >= kQolItemInventoryJewelOptionCapacity)
                 return;
             if (g_draft.jewel_option_count >= kItemSocketTotalMax) return;
@@ -499,7 +513,7 @@ void draw_right_row(void*, uint32_t row_index, QolUiHandle row, uint8_t) {
     char value[64]{};
     uint32_t value_color = enabled ? kText : kMuted;
     if (index < count) {
-        const bool jewel_self = section == 1 && g_draft.class_index == kItemClassGem;
+        const bool jewel_self = section == 1 && draft_item_is_jewel(g_draft);
         const int32_t option_id = jewel_self ? g_draft.jewel_attribute_type : option->id;
         const int32_t option_value = jewel_self ? g_draft.jewel_value : option->value;
         // 通过 + 添加的空词条 id=0：显示“空”且不显示值，不查静态表和品质，
@@ -519,7 +533,7 @@ void draw_right_row(void*, uint32_t row_index, QolUiHandle row, uint8_t) {
             percent_text[0] == '1' && !unknown_name;
         const bool colorable = (section == 0 &&
             item_class_is_equipment(g_draft.class_index)) ||
-            (section == 1 && g_draft.class_index == kItemClassGem);
+            (section == 1 && draft_item_is_jewel(g_draft));
         if (colorable && !unknown_name) {
             const auto* api = draft_has_item(g_draft) ? attribute_quality_api() : nullptr;
             if (api != nullptr) {
@@ -613,7 +627,7 @@ void draw_left_info_row(void*, uint32_t index, QolUiHandle row, uint8_t) {
             std::snprintf(value, sizeof(value), "%d", g_draft.count);
             break;
         case LeftRowKind::kPrefix: {
-            const char* prefix = contracts::item_rarity_prefix(g_draft.variant_series,
+            const char* prefix = contracts::item_rarity_prefix(g_draft.variant.prefix_table_kind,
                 g_draft.prefix_class_bits, g_draft.raw_rarity);
             const bool has_prefix = prefix != nullptr && prefix[0] != '\0';
             const char* label = has_prefix ? prefix : "无";
@@ -631,7 +645,7 @@ void draw_left_info_row(void*, uint32_t index, QolUiHandle row, uint8_t) {
             break;
         case LeftRowKind::kEnchantStrength: {
             const EnchantStrength strength = enchant_strength_for_id(
-                g_draft.enchant_id, g_draft.class_index, g_draft.variant_series);
+                g_draft.enchant_id, g_draft.class_index, g_draft.variant);
             std::snprintf(key, sizeof(key), "强化强度");
             std::snprintf(value, sizeof(value), "%s (%d)",
                           enchant_strength_name(strength), g_draft.enchant_id);

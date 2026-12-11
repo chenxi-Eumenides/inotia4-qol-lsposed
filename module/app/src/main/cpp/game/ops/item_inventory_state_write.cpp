@@ -15,6 +15,7 @@
 #include "game/access/item_class.h"
 #include "game/read/item_class.h"
 #include "game/state/game_state.h"
+#include "game/variants/item_rules.h"
 
 namespace qol::game::ops {
 namespace {
@@ -226,7 +227,7 @@ bool capture_gained_item(void* item, int bag, int slot, void* raw) {
         reinterpret_cast<uint8_t*>(item) + I_TYPE);
     gained.bag = bag;
     gained.slot = slot;
-    gained.category = static_cast<int32_t>(fn_get_bit(flags, 15, 6));
+    gained.category = static_cast<int32_t>(item_category_decode_current(flags));
     gained.count = count;
     return false;
 }
@@ -1360,7 +1361,7 @@ QolResult enchant(int32_t role, int32_t bag, int32_t slot, int32_t equip_slot,
     if (scroll == nullptr) return item_error(out, kQolErrNotFound, "scroll not found");
     const uint16_t flags = *reinterpret_cast<uint16_t*>(
         reinterpret_cast<uint8_t*>(scroll) + I_TYPE);
-    const int scroll_category = fn_get_bit(flags, 15, 6);
+    const int scroll_category = static_cast<int>(item_category_decode_current(flags));
     if (!fn_is_enchant_scroll(scroll_category)) {
         return item_error(out, kQolErrInvalidArgument, "not enchant scroll");
     }
@@ -1613,7 +1614,8 @@ QolResult apply_payload_to_item(contracts::QolItemHandle item, const uint8_t* pa
             (void)free_loaded_item(temp_handle);
             return read;
         }
-        if (!item_category_matches_type_flags(target_flags, incoming_flags)) {
+        if (!item_category_matches_type_flags_variant(target_flags, incoming_flags,
+                                                      current_item_category_codec())) {
             (void)free_loaded_item(temp_handle);
             return transfer_error(kQolErrCategoryMismatch,
                                   "equipped item replaced with a different category");

@@ -5,6 +5,7 @@
 #include <string>
 
 #include "contracts/game_host.h"
+#include "contracts/item_rules.h"
 
 // 数据层物品类别原语：ITEMCLASSBASE 记录 +6 bit0 的可堆叠/装备判定，
 // 以及记录 +2 的背包类判定。从 api/native/game_inventory_read.inc 下沉
@@ -56,26 +57,40 @@ inline bool category_is_no_equip_from_class_data(int category, const uint8_t* cl
 //   type_flags = I_TYPE 位域（bit6-15 = category）
 //   class_data = ITEMCLASSBASE 表基址，stride = 每条记录步长
 // class_data 为空或 stride==0 时 fail-closed 返回 kUnknown。
-inline qol::contracts::QolItemCountEncoding item_count_encoding_from_flags(
-    uint16_t type_flags, const uint8_t* class_data, uint8_t stride) {
-    if (class_data == nullptr || stride == 0) {
+inline qol::contracts::QolItemCountEncoding item_count_encoding_from_flags_variant(
+    uint16_t type_flags, const uint8_t* class_data, uint8_t stride,
+    const qol::contracts::QolItemCategoryCodec& codec) {
+    if (class_data == nullptr || stride == 0 ||
+        !qol::contracts::item_category_codec_valid(codec)) {
         return qol::contracts::QolItemCountEncoding::kUnknown;
     }
-    const int category = (type_flags >> 6) & 0x3FF;
+    const int category = qol::contracts::item_category_decode_with(codec, type_flags);
     return (class_data[category * stride + 6] & 1) == 0
         ? qol::contracts::QolItemCountEncoding::kNotEncoded
         : qol::contracts::QolItemCountEncoding::kEncoded;
 }
 
+inline qol::contracts::QolItemCountEncoding item_count_encoding_from_flags(
+    uint16_t type_flags, const uint8_t* class_data, uint8_t stride) {
+    return item_count_encoding_from_flags_variant(
+        type_flags, class_data, stride, qol::contracts::item_category_codec_10bit());
+}
+
 // 已装备物品原地覆盖 payload 只允许同类替换：类别 = I_TYPE bits6-15（对物品而言即
 // ITEMDATABASE 下标）。换类别会让装备槽按新类别取 costume/sprite，渲染层可能拿到
 // 无像素数据的图层，因此按类别精确比较。
+inline bool item_category_matches_type_flags_variant(
+    uint16_t target_type_flags, uint16_t incoming_type_flags,
+    const qol::contracts::QolItemCategoryCodec& codec) {
+    return qol::contracts::item_category_decode_with(codec, target_type_flags) ==
+           qol::contracts::item_category_decode_with(codec, incoming_type_flags);
+}
+
 inline bool item_category_matches_type_flags(uint16_t target_type_flags,
                                              uint16_t incoming_type_flags) {
-    constexpr uint16_t kCategoryShift = 6;
-    constexpr uint16_t kCategoryMask = 0x3FF;
-    return ((target_type_flags >> kCategoryShift) & kCategoryMask) ==
-           ((incoming_type_flags >> kCategoryShift) & kCategoryMask);
+    return item_category_matches_type_flags_variant(
+        target_type_flags, incoming_type_flags,
+        qol::contracts::item_category_codec_10bit());
 }
 
 // 仅测试/调试（GET /api/debug/item/raw）：读槽位物品原始字节并位分解输出，纯读取不写内存。

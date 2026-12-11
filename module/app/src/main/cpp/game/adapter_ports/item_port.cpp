@@ -22,6 +22,7 @@
 #include "game/read/item_class.h"
 #include "game/state/game_state.h"
 #include "game/variants/game_variant.h"
+#include "game/variants/item_rules.h"
 
 // JSON 构造器仍供未迁移的 game-system write/cache 路径使用；core.item owner 不用此入口。
 std::string build_inventory_json();
@@ -189,9 +190,11 @@ QolResult read_item_stats_full(int32_t item_id, int32_t raw_rarity,
     }
     if (fn_memorytext_get_text_e == nullptr || fn_cal_calculate == nullptr) return not_ready();
 
-    const bool c18 = qol::game_variant().series == qol::GameSeries::kC18;
-    const int32_t level = std::clamp(enchant_level, 0, c18 ? 63 : 31);
-    const int32_t id = std::clamp(enchant_id, 0, c18 ? 15 : 31);
+    const auto& variant_view = current_item_variant_view();
+    const int32_t level_max = (1 << variant_view.enchant_level_bits) - 1;
+    const int32_t id_max = (1 << variant_view.enchant_id_bits) - 1;
+    const int32_t level = std::clamp(enchant_level, 0, level_max);
+    const int32_t id = std::clamp(enchant_id, 0, id_max);
     const int32_t rate = std::clamp(chaos_rate, 0, 255);
     const int32_t flags = chaos_flags & 3;
     const int32_t chaos_level_value = flags != 0 ? std::clamp(chaos_level, 0, 127) : 0;
@@ -245,6 +248,9 @@ QolResult read_item_class_index(contracts::QolItemHandle handle, int32_t* out_in
     int32_t category = 0;
     const QolResult category_result = read_category(handle, &category);
     if (!contracts::succeeded(category_result)) return category_result;
+    if (category < 0 || category > item_category_max_current()) {
+        return error_result(kQolErrInvalidArgument, "item category out of range");
+    }
     if (g_base == 0) return not_ready();
     auto* data_slot = reinterpret_cast<void**>(g_base + G_ITEMDATABASE_DATA_VMA);
     auto* size_slot = reinterpret_cast<uint8_t*>(g_base + G_ITEMDATABASE_N_RECORD_SIZE_VMA);
@@ -269,38 +275,15 @@ QolResult read_item_type(contracts::QolItemHandle handle, contracts::QolItemType
     const int category = attr_item_category(item);
     if (category < 0) return not_ready();
 
-    // 改版宝石拆卸器按变体区分：monster 为 ITEMDATABASE 下标 1018（0x3fa，永久），
-    // 狂暴为「净化之宝石」下标 944（0x3b0，消耗）。游戏只在
-    // UIEquip_IsApplyStuff/UIEquip_ApplyStuff 的变体入口按 category 分派拆卸，
-    // ITEMCLASSBASE 没有对应记录，无法从通用 use_type 推出。
-    (void)qol::game_variant_init();
-    const GameSeries series = qol::game_variant().series;
-    if (qol::is_gem_remover_category(series, category)) {
-        *out = contracts::QolItemType::kGemRemover;
+    // 变体物品规则优先：宝石拆卸器、C18Q 应用材料/符文/宝石强化卷等
+    // 不在 ITEMCLASSBASE 通用判定内的类别，由 profile 的显式 ID 集合提供。
+    contracts::QolItemRuleView rule{};
+    rule.struct_size = sizeof(rule);
+    if (contracts::succeeded(resolve_item_rule_current(static_cast<uint16_t>(category), &rule)) &&
+        (rule.fields & contracts::kItemRuleHasTypeOverride) != 0 &&
+        rule.type_override != contracts::QolItemType::kUnknown) {
+        *out = rule.type_override;
         return contracts::ok();
-    }
-
-    // C18Q 的 MOD 材料在原生 UIEquip_ApplyStuff 里可拖到装备/宝石上生效：
-    // 1018..1034 为保养套装/宝石拆卸器/前缀书等 apply 材料，1035 为究极宝石
-    // （按宝石处理），1096/1097 为宝石强化卷轴（目标是散装宝石），
-    // 1098/1102/1103 为随机前缀书/清洗书/前缀破限书。这些 category 不在
-    // ITEMCLASSBASE 通用判定内，只能按变体白名单。下标 id 只在 C18Q 有效：
-    // 其他变体同下标含义不同（如 monster 的 1018 是宝石拆卸器），因此本分支
-    // 由 series==kC18Q 门禁，且不得把 1096/1097 归入通用 kApplyMaterial。
-    if (series == GameSeries::kC18Q) {
-        if (category == 1035) {
-            *out = contracts::QolItemType::kJewel;
-            return contracts::ok();
-        }
-        if (category == 1096 || category == 1097) {
-            *out = contracts::QolItemType::kGemEnhanceScroll;
-            return contracts::ok();
-        }
-        if ((category >= 1018 && category <= 1034) || category == 1098 ||
-            category == 1102 || category == 1103) {
-            *out = contracts::QolItemType::kApplyMaterial;
-            return contracts::ok();
-        }
     }
 
     // The order encodes precedence: a backpack is not reported as equipment,
@@ -568,10 +551,8 @@ QolResult read_inventory_item_view(contracts::QolItemHandle handle,
     const uint16_t type_flags = *reinterpret_cast<const uint16_t*>(bytes + I_TYPE);
     out->type_flags = type_flags;
     out->raw_rarity = (type_flags >> 2) & 0x0F;
-    if (fn_get_bit != nullptr) {
-        out->fields |= contracts::kQolItemInventoryHasCategory;
-        out->category = static_cast<int32_t>(fn_get_bit(type_flags, 15, 6));
-    }
+    out->fields |= contracts::kQolItemInventoryHasCategory;
+    out->category = static_cast<int32_t>(item_category_decode_current(type_flags));
     out->count_supported = fn_get_cumulate_count != nullptr ||
                            item_count_api_if_resident() != nullptr;
     if (const contracts::QolItemCountApi* count_api = item_count_api_if_resident();
@@ -612,15 +593,12 @@ QolResult read_inventory_item_view(contracts::QolItemHandle handle,
     // 游戏 ITEM_GetChaosValueRate/ITEM_GetChaosLevel 以 I_ENCHANT bit0|bit1 判定混沌；
     // 非混沌物品的 count 位域不是混沌数据，固定返回 level=0 / rate=100。
     out->chaos = (enchant & 0x3u) != 0 ? 1 : 0;
-    // C18 用 bits6-11 存 6 位强化等级、bits12-15 存 4 位 ID；其他变体为
-    // bits6-10 等级 / bits11-15 ID。
-    if (out->variant_series == 4) {
-        out->enchant_level = (enchant >> 6) & 0x3F;
-        out->enchant_id = (enchant >> 12) & 0x0F;
-    } else {
-        out->enchant_level = (enchant >> 6) & 0x1F;
-        out->enchant_id = (enchant >> 11) & 0x1F;
-    }
+    // 强化位宽由变体 profile 提供：C18 为 6 位等级 / 4 位 ID，其余为 5/5。
+    const auto& variant_view = current_item_variant_view();
+    out->enchant_level = (enchant >> 6) &
+        static_cast<uint16_t>((1u << variant_view.enchant_level_bits) - 1u);
+    out->enchant_id = (enchant >> static_cast<uint16_t>(6 + variant_view.enchant_level_bits)) &
+        static_cast<uint16_t>((1u << variant_view.enchant_id_bits) - 1u);
     const uint32_t count_field = *reinterpret_cast<const uint32_t*>(bytes + I_COUNT);
     // ITEM_GetChaosLevel 只读 I_COUNT bits0..6（7 位，0..127），不是有符号 byte；
     // 不能按 int8_t 解，否则 bit7 为 1 时会被误报成负数。
@@ -722,7 +700,7 @@ static_assert(sizeof(kC18OptionBaseId) / sizeof(kC18OptionBaseId[0]) == 52,
 int32_t option_static_id(int32_t kind, int32_t id) {
     if ((kind == static_cast<int32_t>(contracts::QolItemStaticTextKind::kOptionName) ||
          kind == static_cast<int32_t>(contracts::QolItemStaticTextKind::kItemOptionPercent)) &&
-        qol::game_variant().series == qol::GameSeries::kC18 && id >= 37 && id <= 88) {
+        current_item_variant_view().option_map_kind == 1 && id >= 37 && id <= 88) {
         return kC18OptionBaseId[id - 37];
     }
     return id;
@@ -818,6 +796,69 @@ QolResult draw_icon_id(int32_t category, int32_t x, int32_t y, int32_t draw_type
     return contracts::ok();
 }
 
+QolResult read_category_codec(contracts::QolItemCategoryCodec* out_codec) {
+    if (out_codec == nullptr) return error_result(kQolErrInvalidArgument, "invalid codec output");
+    *out_codec = current_item_category_codec();
+    return contracts::ok();
+}
+
+QolResult read_decode_category(uint16_t type_flags, uint16_t* out_category) {
+    if (out_category == nullptr) {
+        return error_result(kQolErrInvalidArgument, "invalid category output");
+    }
+    *out_category = item_category_decode_current(type_flags);
+    return contracts::ok();
+}
+
+QolResult read_encode_category(uint16_t preserved_flags, uint16_t category,
+                               uint16_t* out_type_flags) {
+    if (out_type_flags == nullptr) {
+        return error_result(kQolErrInvalidArgument, "invalid type flags output");
+    }
+    if (!item_category_encode_current(preserved_flags, category, out_type_flags)) {
+        return error_result(kQolErrInvalidArgument, "item category out of range");
+    }
+    return contracts::ok();
+}
+
+QolResult read_resolve_item_rule(uint16_t item_id, contracts::QolItemRuleView* out_rule) {
+    return resolve_item_rule_current(item_id, out_rule);
+}
+
+QolResult read_is_static_item_candidate(uint16_t item_id, int32_t* out_enabled) {
+    if (out_enabled == nullptr) {
+        return error_result(kQolErrInvalidArgument, "invalid candidate output");
+    }
+    *out_enabled = 0;
+    if (g_base == 0) return not_ready();
+    const auto* count_slot = reinterpret_cast<const uint16_t*>(
+        g_base + G_ITEMDATABASE_N_RECORD_COUNT_VMA);
+    const auto* size_slot = reinterpret_cast<const uint8_t*>(
+        g_base + G_ITEMDATABASE_N_RECORD_SIZE_VMA);
+    if (!game_memory_accessible(count_slot, sizeof(*count_slot), 'r') ||
+        !game_memory_accessible(size_slot, sizeof(*size_slot), 'r')) {
+        return not_ready();
+    }
+    if (item_id >= *count_slot || *size_slot < 2) return contracts::ok();
+    auto* data_slot = reinterpret_cast<void**>(g_base + G_ITEMDATABASE_DATA_VMA);
+    if (!game_memory_accessible(data_slot, sizeof(*data_slot), 'r')) return not_ready();
+    const auto* data = static_cast<const uint8_t*>(*data_slot);
+    if (data == nullptr) return not_ready();
+    const auto* record = data + static_cast<size_t>(item_id) * *size_slot;
+    if (!game_memory_accessible(record, 2, 'r')) return not_ready();
+    const uint16_t name_text_id = static_cast<uint16_t>(record[0] | (record[1] << 8));
+    *out_enabled = name_text_id != 0 ? 1 : 0;
+    return contracts::ok();
+}
+
+QolResult read_variant_profile(contracts::QolItemVariantView* out_profile) {
+    if (out_profile == nullptr) {
+        return error_result(kQolErrInvalidArgument, "invalid variant output");
+    }
+    *out_profile = current_item_variant_view();
+    return contracts::ok();
+}
+
 const contracts::QolItemPort kItemPort{
     contracts::kQolPortItemVersion,
     sizeof(contracts::QolItemPort),
@@ -831,6 +872,9 @@ const contracts::QolItemPort kItemPort{
             &read_slot_occupied, &draw_icon, &draw_icon_address, &draw_icon_id,
             &read_item_class_index, &read_item_base_stats, &read_item_base_stats_ex,
             &read_drop_item, &read_item_stats_full},
+    {sizeof(contracts::QolItemPortRulesApi), &read_category_codec, &read_decode_category,
+     &read_encode_category, &read_resolve_item_rule, &read_is_static_item_candidate,
+     &read_variant_profile},
 };
 
 }  // namespace

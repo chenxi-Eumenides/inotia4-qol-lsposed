@@ -243,7 +243,7 @@ int main() {
     CHECK(qol::contracts::kItemFactsVersion.major == 4 &&
           qol::contracts::kItemFactsVersion.minor == 1);
     CHECK(qol::contracts::kQolPortItemVersion.major == 5 &&
-          qol::contracts::kQolPortItemVersion.minor == 7);
+          qol::contracts::kQolPortItemVersion.minor == 8);
     CHECK(qol::contracts::kQolPortCharacterExtrasVersion.major == 1 &&
           qol::contracts::kQolPortCharacterExtrasVersion.minor == 4);
     qol::contracts::ItemFactsApi old_size_api{};

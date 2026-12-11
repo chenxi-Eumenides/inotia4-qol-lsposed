@@ -217,7 +217,7 @@ void draw_prefix_card() {
         if (quality < 0 || quality > 4) continue;
         const int32_t row = rows_by_quality[quality]++;
         const char* prefix = raw == 2 ? "" : contracts::item_rarity_prefix(
-            g_draft.variant_series,g_draft.prefix_class_bits,raw);
+            g_draft.variant.prefix_table_kind, g_draft.prefix_class_bits, raw);
         if (prefix == nullptr) prefix = "";
         size_t trimmed = std::strlen(prefix);
         while (trimmed > 0 && prefix[trimmed - 1] == ' ') --trimmed;

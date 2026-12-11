@@ -11,6 +11,7 @@
 #include "game/state/game_state.h"
 #include "game/access/inventory_legacy_read.h"
 #include "game/access/world.h"
+#include "game/variants/item_rules.h"
 #include "game/access/world.h"
 
 // K2（T2i-1）：legacy 读面（原 api/native 角色/队伍 TU，T2i-2 已删除）的 host 内联副本。
@@ -82,7 +83,7 @@ inline std::string legacy_member_json(void* ch) {
             s += ",\"type_flags\":" + std::to_string(flags);
             s += ",\"raw_rarity\":" + std::to_string((flags >> 2) & 0x0F);
             if (fn_get_bit != nullptr) {
-                s += ",\"category\":" + std::to_string(fn_get_bit(flags, 15, 6));
+                s += ",\"category\":" + std::to_string(qol::game::item_category_decode_current(flags));
             }
             if (fn_get_cumulate_count != nullptr) {
                 s += ",\"count\":" + std::to_string(fn_get_cumulate_count(item));

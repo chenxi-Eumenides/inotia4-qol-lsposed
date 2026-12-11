@@ -15,6 +15,7 @@
 #include "game/state/choice_http.h"
 #include "game/state/game_state.h"
 #include "game/variants/game_variant.h"
+#include "game/variants/item_rules.h"
 #include "game/state/quest_http.h"
 #include "game/state/save_http.h"
 #include "game/state/system_snapshot.h"
@@ -490,7 +491,7 @@ void append_character_equipment_item(std::string& out, void* item, int slot) {
     const uint16_t flags = *reinterpret_cast<const uint16_t*>(it + I_TYPE);
     const long long raw_rarity = (flags >> 2) & 0x0F;
     const bool has_category = fn_get_bit != nullptr;
-    const long long category = has_category ? fn_get_bit(flags, 15, 6) : -1;
+    const long long category = has_category ? qol::game::item_category_decode_current(flags) : -1;
     const bool has_count = fn_get_cumulate_count != nullptr;
     const long long count = has_count ? fn_get_cumulate_count(item) : 0;
     const bool has_rarity = fn_get_rarity != nullptr;
@@ -583,8 +584,9 @@ void append_character_equipment_item(std::string& out, void* item, int slot) {
                                      : nullptr;
         const int class_bits = class_text != nullptr ? std::atoi(class_text) : 0;
         out += "\"";
-        out += contracts::item_rarity_prefix(static_cast<int>(qol::game_variant().series),
-                                            class_bits, static_cast<int>(raw_rarity));
+        out += contracts::item_rarity_prefix(
+            qol::game::current_item_variant_view().prefix_table_kind,
+            class_bits, static_cast<int>(raw_rarity));
         out += "\"";
     }
     field("base");

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <type_traits>
 
+#include "../item_rules.h"
 #include "../item_type.h"
 #include "../result.h"
 #include "../version.h"
@@ -259,10 +260,22 @@ struct QolItemPortReadApi {
                                       int32_t chaos_rate, QolItemBaseStats* out);
 };
 
+struct QolItemPortRulesApi {
+    uint32_t struct_size;
+    QolResult (*category_codec)(QolItemCategoryCodec* out_codec);
+    QolResult (*decode_category)(uint16_t type_flags, uint16_t* out_category);
+    QolResult (*encode_category)(uint16_t preserved_flags, uint16_t category,
+                                 uint16_t* out_type_flags);
+    QolResult (*resolve_item_rule)(uint16_t item_id, QolItemRuleView* out_rule);
+    QolResult (*is_static_item_candidate)(uint16_t item_id, int32_t* out_enabled);
+    QolResult (*variant_profile)(QolItemVariantView* out_profile);
+};
+
 struct QolItemPort {
     QolVersion abi_version;
     uint32_t struct_size;
     QolItemPortReadApi read;
+    QolItemPortRulesApi rules;
 };
 
 inline bool qol_item_port_size_valid(const QolItemPort* port) {
@@ -339,6 +352,17 @@ inline bool qol_item_port_stats_full_size_valid(const QolItemPort* port) {
         offsetof(QolItemPort, read) + offsetof(QolItemPortReadApi, read_item_stats_full) +
         sizeof(decltype(QolItemPortReadApi::read_item_stats_full)));
     return port != nullptr && port->struct_size >= kRequiredSize;
+}
+
+inline bool qol_item_port_rules_size_valid(const QolItemPort* port) {
+    constexpr uint32_t kRequiredSize = static_cast<uint32_t>(
+        offsetof(QolItemPort, rules) + sizeof(QolItemPortRulesApi));
+    if (port == nullptr || port->struct_size < kRequiredSize) return false;
+    const QolItemPortRulesApi& rules = port->rules;
+    return rules.struct_size >= sizeof(QolItemPortRulesApi) &&
+           rules.category_codec != nullptr && rules.decode_category != nullptr &&
+           rules.encode_category != nullptr && rules.resolve_item_rule != nullptr &&
+           rules.is_static_item_candidate != nullptr && rules.variant_profile != nullptr;
 }
 
 }  // namespace qol::contracts

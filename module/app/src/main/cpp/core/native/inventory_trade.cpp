@@ -12,6 +12,7 @@
 #include "game/access/game_access.h"
 #include "game/access/item_handle_registry.h"
 #include "game/state/game_state.h"
+#include "game/variants/item_rules.h"
 
 #include <cstdint>
 #include <mutex>
@@ -73,7 +74,7 @@ Result sell_locked(int bag, int slot, const void* expected_item, const char* sou
     }
     const uint16_t flags = *reinterpret_cast<uint16_t*>(
         reinterpret_cast<uint8_t*>(item) + I_TYPE);
-    const int category = fn_get_bit(flags, 15, 6);
+    const int category = qol::game::item_category_decode_current(flags);
     result.category = category;
     result.count = item_ref.count;
     // 弹窗链检查（API 直连确认回调核心，不调用确认弹窗）：原版丢弃/出售按钮

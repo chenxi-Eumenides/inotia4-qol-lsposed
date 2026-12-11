@@ -30,8 +30,8 @@ bool open_enchant_card() {
 bool open_enchant_level_card() {
     const ItemEditorDraft& draft = panel_internal::g_draft;
     if (!item_class_is_equipment(draft.class_index)) return false;
-    // C18 的 I_ENCHANT bits6-11 是 6 位（0..63）；其他变体 bits6-10 是 5 位。
-    const int32_t max_value = draft.variant_series == 4 ? 63 : 31;
+    // 强化等级位宽由变体 profile 提供（C18 6 位，其余 5 位）。
+    const int32_t max_value = (1 << draft.variant.enchant_level_bits) - 1;
     NumericCardSpec spec{};
     spec.id = "enchant_level";
     spec.target = NumericCardTarget::kEnchantLevel;

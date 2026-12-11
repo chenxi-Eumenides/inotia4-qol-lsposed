@@ -5,6 +5,7 @@
 #include "game/access/game_access.h"
 #include "game/read/item_class.h"
 #include "game/state/game_state.h"
+#include "game/variants/item_rules.h"
 
 namespace qol::game::ops {
 namespace {
@@ -42,7 +43,7 @@ QolResult read_item(void* item, QolCharacterStateItem* out) {
     out->raw_rarity = (flags >> 2) & 0x0F;
     if (fn_get_bit != nullptr) {
         out->fields |= kQolCharacterStateItemHasCategory;
-        out->category = fn_get_bit(flags, 15, 6);
+        out->category = item_category_decode_current(flags);
     }
     if (fn_get_cumulate_count != nullptr) {
         out->fields |= kQolCharacterStateItemHasCount;

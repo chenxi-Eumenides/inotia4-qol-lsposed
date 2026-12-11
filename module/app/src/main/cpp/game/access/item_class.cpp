@@ -3,6 +3,7 @@
 #include "game/access/item_class.h"
 
 #include "game/access/game_access.h"
+#include "game/variants/item_rules.h"
 
 #include <cstddef>
 
@@ -29,7 +30,7 @@ int item_class_category(const void* item) {
     if (item == nullptr) return -1;
     const uint16_t flags =
         *reinterpret_cast<const uint16_t*>(static_cast<const uint8_t*>(item) + I_TYPE);
-    return static_cast<int>((flags >> 6) & 0x3FF);
+    return static_cast<int>(item_category_decode_current(flags));
 }
 
 int item_enchant_remaining(const void* item) {
@@ -81,21 +82,21 @@ bool item_class_table_ready() {
 }
 
 bool item_is_backpack_category(int category) {
-    if (category < 0 || category > 0x3FF || !item_class_table_ready()) return false;
+    if (category < 0 || category > item_category_max_current() || !item_class_table_ready()) return false;
     const auto* record = static_cast<const uint8_t*>(item_class_record(
         static_cast<uint16_t>(category)));
     return record != nullptr && record[2] == 0x1F;
 }
 
 int item_use_type(int category) {
-    if (category < 0 || category > 0x3FF || !item_class_table_ready()) return -1;
+    if (category < 0 || category > item_category_max_current() || !item_class_table_ready()) return -1;
     const auto* record = static_cast<const uint8_t*>(item_class_record(
         static_cast<uint16_t>(category)));
     return record != nullptr ? record[2] : -1;
 }
 
 contracts::QolItemCountEncoding item_count_encoding_for_category(int category) {
-    if (category < 0 || category > 0x3FF) {
+    if (category < 0 || category > item_category_max_current()) {
         return contracts::QolItemCountEncoding::kUnknown;
     }
     const auto* record = static_cast<const uint8_t*>(item_class_record(

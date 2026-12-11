@@ -348,6 +348,9 @@ RemoveItemDirectFn fn_remove_item_direct = nullptr;
 // T2l-sho：game/access/shop.cpp 读原语经 game_access 函数指针；nullptr = 空货架（{"items":[]}）。
 // fn_get_bit/fn_get_cumulate_count 由 test_host_adapters.cpp 提供（本文件不重复定义）。
 ItemGetBuyPriceFn fn_item_get_buy_price = nullptr;
+ItemSystemMakeOptionFn fn_item_system_make_option = nullptr;
+ItemSystemMakeOptionExFn fn_item_system_make_option_ex = nullptr;
+ItemAddOptionExFn fn_item_add_option_ex = nullptr;
 
 // T2l-w-read2：world_port 读面在 host_adapter_tests 用桩（product 链 game/access/world_read.cpp）。
 namespace qol::game {

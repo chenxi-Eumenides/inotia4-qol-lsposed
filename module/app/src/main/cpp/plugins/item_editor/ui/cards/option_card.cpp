@@ -129,7 +129,7 @@ bool valid_target() {
     if (g_section == 0) return g_index < g_draft.native_option_count;
     if (g_section == 2) return g_index < g_draft.enchant_option_count;
     if (g_section != 1) return false;
-    if (g_draft.class_index == kItemClassGem) return true;
+    if (draft_item_is_jewel(g_draft)) return true;
     return g_index < g_draft.jewel_option_count;
 }
 
@@ -150,6 +150,8 @@ bool native_option_id_exists(int32_t id) {
 
 void option_card_open(uint32_t section, uint32_t index) {
     if (section > 2) return;
+    // 符文等由物品 ID 决定属性的物品不允许编辑宝石本体位域。
+    if (section == 1 && draft_item_is_jewel(g_draft) && !draft_jewel_editable(g_draft)) return;
     g_section = section;
     g_index = index;
     g_error[0] = '\0';
@@ -210,7 +212,7 @@ bool create_option_card() {
         c->scroll_list_create == nullptr || c->button_create == nullptr ||
         adapter->set_draw_proc == nullptr) return false;
     if (!valid_target()) return false;
-    g_jewel_self = g_section == 1 && g_draft.class_index == kItemClassGem;
+    g_jewel_self = g_section == 1 && draft_item_is_jewel(g_draft);
     const QolItemInventoryOptionView* option = nullptr;
     if (g_jewel_self) {
         g_id = std::clamp(g_draft.jewel_attribute_type, 0, 63);

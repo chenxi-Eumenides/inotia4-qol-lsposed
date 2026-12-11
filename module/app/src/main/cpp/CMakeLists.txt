@@ -211,6 +211,7 @@ target_sources(gamebridge PRIVATE
 # libgame.so 变体对照表运行时查表（末尾追加，不改上方既有行）
 target_sources(gamebridge PRIVATE
     game/variants/game_variant.cpp
+    game/variants/item_rules.cpp
 )
 
 # 功能抽象层：构建能力 → 功能可用性（末尾追加，不改上方既有行）

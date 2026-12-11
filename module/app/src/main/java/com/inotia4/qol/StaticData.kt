@@ -112,7 +112,11 @@ object StaticData {
             val records = JSONObject(json).getJSONArray("records")
             val map = HashMap<Int, String>(records.length())
             for (i in 0 until records.length()) {
-                map[i] = records.getJSONObject(i).optString("text_0", "")
+                val record = records.getJSONObject(i)
+                // 变体扩展表的尾部填充行：名称文本 id=0 不是真实物品，不进入名称表。
+                val nameTextId = record.optJSONArray("u16")?.optInt(0, 0) ?: 0
+                if (nameTextId == 0) continue
+                map[i] = record.optString("text_0", "")
             }
             map
         } catch (e: Exception) {
@@ -243,6 +247,7 @@ object StaticData {
             val map = HashMap<Int, Int>(records.length())
             for (i in 0 until records.length()) {
                 val u16 = records.getJSONObject(i).optJSONArray("u16") ?: continue
+                if (u16.optInt(0, 0) == 0) continue
                 if (u16.length() > 1) map[i] = u16.optInt(1, 0) and 0xFF
             }
             map
@@ -260,7 +265,7 @@ object StaticData {
             for (i in 0 until records.length()) {
                 val u16 = records.getJSONObject(i).optJSONArray("u16") ?: continue
                 val id = u16.optInt(0, -1)
-                if (id >= 0) map[id] = i
+                if (id > 0) map[id] = i
             }
             map
         } catch (e: Exception) {
@@ -434,6 +439,10 @@ object StaticData {
             val classItems = Array(classRecords?.length() ?: 0) { StringBuilder() }
             for (i in 0 until records.length()) {
                 val record = records.optJSONObject(i) ?: continue
+                // 变体扩展表的尾部填充行：名称文本 id=0 不是真实物品，不进入候选/名称表。
+                // 这是记录有效性规则，不依赖变体身份。
+                val nameTextId = record.optJSONArray("u16")?.optInt(0, 0) ?: 0
+                if (nameTextId == 0) continue
                 // 空名称也下发：迁移前 itemName 对空 text_0 返回 ""（非 null），name 仍为
                 // 前缀+""；native 必须能查到空值才能保持同一判定分支。
                 appendStaticEntry(sb, 'N', i, record.optString("text_0", ""))

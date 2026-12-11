@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "../../../contracts/inventory_action.h"
+
 namespace qol::features::item_editor {
 namespace {
 
@@ -92,6 +94,9 @@ void draft_clear(ItemEditorDraft* draft) {
     draft->raw_rarity = kDefaultRawRarity;
     draft->chaos_rate = kDefaultChaosRate;
     draft->jewel_attribute_type = -1;
+    draft->variant = contracts::item_variant_view_default();
+    draft->rule = contracts::QolItemRuleView{};
+    draft->rule.struct_size = sizeof(contracts::QolItemRuleView);
 }
 
 void draft_load(ItemEditorDraft* draft, contracts::QolItemHandle source,
@@ -174,6 +179,8 @@ bool draft_change_class(ItemEditorDraft* draft, int32_t class_index) {
     // 具体 item_id 属于单一物品，换类后不能复用。
     draft->item_id = -1;
     draft->item_type = item_type_for_class(class_index);
+    draft->rule = contracts::QolItemRuleView{};
+    draft->rule.struct_size = sizeof(contracts::QolItemRuleView);
     draft->damage = 0;
     draft->defense = 0;
     draft->need_level = 0;
@@ -230,7 +237,7 @@ int32_t c18_enchant_id(int32_t row_index) {
 }  // namespace
 
 int32_t enchant_id_for_strength(EnchantStrength strength, int32_t class_index,
-                                int32_t variant_series) {
+                                const contracts::QolItemVariantView& variant) {
     if (strength == EnchantStrength::kNone) return 0;
     // 混沌卷轴（ITEMDATABASE 类别 20 武器 / 25 防具）不是一种强化强度：
     // 游戏 ITEMSYSTEM_EnchantItem 对这两个类别走独立分支，要求物品已有强化等级、
@@ -243,20 +250,71 @@ int32_t enchant_id_for_strength(EnchantStrength strength, int32_t class_index,
     const int32_t tier = static_cast<int32_t>(strength) - 1;
     const int32_t row_index = group < 3 ? tier * 3 + group
                                         : 16 + tier * 3 + (group - 3);
-    if (variant_series == 4) return c18_enchant_id(row_index);
+    if (variant.enchant_map_kind == 1) return c18_enchant_id(row_index);
     return row_index + 1;
 }
 
 EnchantStrength enchant_strength_for_id(int32_t enchant_id, int32_t class_index,
-                                        int32_t variant_series) {
+                                        const contracts::QolItemVariantView& variant) {
     if (enchant_id <= 0) return EnchantStrength::kNone;
     // 混沌没有附魔行，候选只到特级。
     for (int32_t value = 1; value <= static_cast<int32_t>(EnchantStrength::kSpecial); ++value) {
         const auto strength = static_cast<EnchantStrength>(value);
-        if (enchant_id_for_strength(strength, class_index, variant_series) == enchant_id)
+        if (enchant_id_for_strength(strength, class_index, variant) == enchant_id)
             return strength;
     }
     return EnchantStrength::kNone;
+}
+
+bool draft_item_is_jewel(const ItemEditorDraft& draft) {
+    if (draft.item_type == contracts::QolItemType::kJewel) return true;
+    if ((draft.rule.fields & contracts::kItemRuleHasSemantics) == 0) return false;
+    return (draft.rule.semantics &
+            (contracts::kItemSemanticJewelBody | contracts::kItemSemanticJewelRune)) != 0;
+}
+
+bool draft_jewel_editable(const ItemEditorDraft& draft) {
+    if (!draft_item_is_jewel(draft)) return false;
+    // 符文效果由物品 ID 决定，I_COUNT 不是权威属性；即使 class 是宝石类也不允许编辑。
+    if ((draft.rule.fields & contracts::kItemRuleHasSemantics) != 0 &&
+        (draft.rule.semantics & contracts::kItemSemanticJewelRune) != 0) {
+        return false;
+    }
+    if ((draft.rule.fields & contracts::kItemRuleHasEditPolicy) != 0) {
+        return (draft.rule.edit_policy & contracts::kItemEditJewelAttributes) != 0;
+    }
+    return draft.class_index == kItemClassGem;
+}
+
+contracts::QolItemType draft_effective_item_type(const ItemEditorDraft& draft) {
+    if ((draft.rule.fields & contracts::kItemRuleHasTypeOverride) != 0 &&
+        draft.rule.type_override != contracts::QolItemType::kUnknown) {
+        return draft.rule.type_override;
+    }
+    if (draft.item_type != contracts::QolItemType::kUnknown) return draft.item_type;
+    return item_type_for_class(draft.class_index);
+}
+
+uint32_t draft_placement_flags(const ItemEditorDraft& draft) {
+    if ((draft.rule.fields & contracts::kItemRuleHasPlacement) != 0) {
+        return draft.rule.placement_flags;
+    }
+    return contracts::kQolItemPlaceFlagMerge;
+}
+
+int32_t draft_jewel_default_type(const ItemEditorDraft& draft, int32_t fallback) {
+    if ((draft.rule.fields & contracts::kItemRuleHasPayloadDefaults) != 0 &&
+        draft.rule.default_jewel_type >= 0) {
+        return draft.rule.default_jewel_type;
+    }
+    return fallback;
+}
+
+int32_t draft_jewel_default_value(const ItemEditorDraft& draft, int32_t fallback) {
+    if ((draft.rule.fields & contracts::kItemRuleHasPayloadDefaults) != 0) {
+        return draft.rule.default_jewel_value;
+    }
+    return fallback;
 }
 
 }  // namespace qol::features::item_editor

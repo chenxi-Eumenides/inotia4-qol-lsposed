@@ -55,7 +55,7 @@ void erase_option(uint32_t section, uint32_t index) {
         count = &g_draft.native_option_count;
     } else if (section == 1 && index < g_draft.jewel_option_count) {
         // 宝石本体段没有删除入口；这里只可能删装备上的宝石词条。
-        if (g_draft.class_index == kItemClassGem) return;
+        if (draft_item_is_jewel(g_draft)) return;
         options = g_draft.jewel_options;
         count = &g_draft.jewel_option_count;
     } else if (section == 2 && index < g_draft.enchant_option_count) {

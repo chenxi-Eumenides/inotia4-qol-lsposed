@@ -4,6 +4,7 @@
 
 #include "game/access/game_access.h"
 #include "game/symbols/game_symbols.h"
+#include "game/variants/item_rules.h"
 
 namespace qol::game {
 
@@ -20,7 +21,7 @@ std::string shop_items_json() {
         void* item = *reinterpret_cast<void**>(slot + 8);
         if (item == nullptr) continue;
         uint16_t iflags = *reinterpret_cast<uint16_t*>(reinterpret_cast<uint8_t*>(item) + I_TYPE);
-        uint32_t category = fn_get_bit(iflags, 15, 6);
+        uint32_t category = item_category_decode_current(iflags);
         uint32_t count = fn_get_cumulate_count(item);
         int price = fn_item_get_buy_price(item);
         if (!first) s += ",";

@@ -64,7 +64,7 @@ if (capacity > 0)
 ```c
 item = ITEMPOOL_Allocate();
 item->uid = APPINFO_AllocateItemUID();
-item->type_flags = SetBitValue(item->type_flags, 15, 6, category);   // bit6..15 = category
+item->type_flags = SetBitValue(item->type_flags, 15, 6, category);   // 10-bit 基础口径；C18/C18Q 由 item rules codec 扩展 bits0-1 高位
 value = ITEMSTATICBASE_FindValue(category);                          // 静态表查询
 if (value > 0)
     item->count_word = SetBitValue(item->count_word, 24, 0, value);  // bit0..24 = 容量
