@@ -15,7 +15,7 @@ namespace qol::contracts {
 
 constexpr const char* kUiPanelsCapabilityId = "ui_panels";
 constexpr int32_t kUiPanelsVersionMajor = 1;
-constexpr int32_t kUiPanelsVersionMinor = 3;
+constexpr int32_t kUiPanelsVersionMinor = 4;
 
 // 设置页条目类型：开关（读 config_key 门禁）/ 动作（点击打开 panel_id）。
 enum class PanelItemKind : uint8_t {
@@ -54,6 +54,15 @@ struct PanelProviderSpec {
     const PanelCallbacks* callbacks; // 可选；nullptr 表示不接管 PopupState 回调
 };
 
+// open_ex 的真实结果：accepted 不等于已绘制。
+// kOpened = 当前已 active/已复用同一行；kQueued = 已登记，帧泵/游戏命令队列尚未完成；
+// kRejected = 当前无法打开（原因由 block_reason 给出）。
+enum class PanelOpenResult : uint8_t {
+    kOpened = 0,
+    kQueued = 1,
+    kRejected = 2,
+};
+
 // 出口面容器经此接口分发（provider 由注册表按 panel_id 查找）。
 struct UiPanelsApi {
     bool (*open)(const char* panel_id);
@@ -62,6 +71,16 @@ struct UiPanelsApi {
     const char* (*block_reason)();
     bool (*deactivate_owner)(const char* owner);
     bool (*back)();
+    // Minor 4: 区分“已打开 / 已排队 / 被拒绝”。open() 保留为 != kRejected 的兼容包装。
+    PanelOpenResult (*open_ex)(const char* panel_id);
 };
+
+// 兼容旧宿主的唯一入口：优先 open_ex；旧宿主没有该槽时把 open() 成功视为 accepted。
+inline PanelOpenResult panel_open_request(const UiPanelsApi* api, const char* panel_id) {
+    if (api == nullptr || panel_id == nullptr) return PanelOpenResult::kRejected;
+    if (api->open_ex != nullptr) return api->open_ex(panel_id);
+    if (api->open != nullptr && api->open(panel_id)) return PanelOpenResult::kQueued;
+    return PanelOpenResult::kRejected;
+}
 
 }  // namespace qol::contracts

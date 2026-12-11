@@ -456,11 +456,8 @@ QolResult open_panel_feature(contracts::PluginContext& ctx) {
         return contracts::error(kQolErrNotReady, "ui_panels unavailable", 21);
     }
     const auto* panels = static_cast<const contracts::UiPanelsApi*>(iface);
-    if (panels->open == nullptr) {
-        log_panel_open_failure("open_unavailable");
-        return contracts::error(kQolErrBlocked, "world tuning panel could not be opened", 35);
-    }
-    if (!panels->open("world_tuning")) {
+    if (contracts::panel_open_request(panels, "world_tuning") ==
+        contracts::PanelOpenResult::kRejected) {
         log_panel_open_failure("open_rejected");
         return contracts::error(kQolErrBlocked, "world tuning panel could not be opened", 35);
     }

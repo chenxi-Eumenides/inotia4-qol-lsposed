@@ -18,6 +18,9 @@ uintptr_t popup_top_vma();
 // 所有读取 popup 栈顶的路径必须经此函数，禁止各自复制顺序。
 uintptr_t popup_enter_vma(uintptr_t enter);
 bool popup_stack_snapshot(uint32_t* out_count, uintptr_t* out_top_enter_vma);
+// 读取整栈原始 enter 指针（底→顶）。行是 state 行 0x40 拷贝，可直接与本模块 wrapper 比对；
+// 语义名仍需 popup_enter_vma 还原。主线程专用。
+bool popup_stack_rows(uintptr_t* out_rows, uint32_t capacity, uint32_t* out_count);
 const char* popup_stack_snapshot_failure();
 // 栈顶面板名（与 panel_* 输出口径一致）；非面板/未就绪返回 nullptr。
 const char* top_panel_name();

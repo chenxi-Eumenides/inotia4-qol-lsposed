@@ -69,13 +69,16 @@ const contracts::UiPanelsApi* panels_api() {
 // 并返回 true 表示已排队），插件侧不重试；clicked() 只记录打开结果用于取证。
 void clicked(void*) {
     const contracts::UiPanelsApi* panels = panels_api();
-    if (panels == nullptr || panels->open == nullptr) return;
-    if (panels->open("item_editor")) {
-        ENTRY_LOG_INFO("open panel=item_editor result=opened");
+    if (panels == nullptr) return;
+    const contracts::PanelOpenResult result =
+        contracts::panel_open_request(panels, "item_editor");
+    if (result != contracts::PanelOpenResult::kRejected) {
+        ENTRY_LOG_INFO("open panel=item_editor result=%s",
+                       result == contracts::PanelOpenResult::kOpened ? "opened" : "queued");
         return;
     }
     const char* reason = panels->block_reason != nullptr ? panels->block_reason() : nullptr;
-    ENTRY_LOG_WARN("open panel=item_editor result=%d reason=%s", 0,
+    ENTRY_LOG_WARN("open panel=item_editor result=rejected reason=%s",
                    reason != nullptr ? reason : "unknown");
 }
 

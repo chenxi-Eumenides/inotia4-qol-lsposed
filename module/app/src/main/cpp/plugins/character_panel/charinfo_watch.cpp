@@ -81,11 +81,10 @@ bool open_overview(const char** reason) {
         return false;
     }
     const auto* panels = static_cast<const contracts::UiPanelsApi*>(iface);
-    if (panels->open == nullptr) {
-        if (reason != nullptr) *reason = "open_unavailable";
-        return false;
+    if (contracts::panel_open_request(panels, kOverviewPanelId) !=
+        contracts::PanelOpenResult::kRejected) {
+        return true;
     }
-    if (panels->open(kOverviewPanelId)) return true;
     if (reason != nullptr) *reason = "open_rejected";
     return false;
 }

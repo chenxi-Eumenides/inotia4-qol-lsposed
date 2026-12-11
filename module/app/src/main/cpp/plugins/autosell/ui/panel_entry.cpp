@@ -17,8 +17,12 @@ qol::contracts::QolUiAnchoredButton g_entry{};
 static void autosell_entry_clicked(void* ctrl) {
     (void)ctrl;
     const auto* panels = autosell_panels_api();
-    if (panels == nullptr || panels->open == nullptr || !panels->open("autosell")) {
+    const auto result = qol::contracts::panel_open_request(panels, "autosell");
+    if (result == qol::contracts::PanelOpenResult::kRejected) {
         AUTOSELLUI_LOG("entry click rejected: ui_panels open failed");
+    } else {
+        AUTOSELLUI_LOG("entry click accepted result=%s",
+                       result == qol::contracts::PanelOpenResult::kOpened ? "opened" : "queued");
     }
 }
 

@@ -38,6 +38,7 @@ constexpr contracts::UiPanelsApi kUiPanelsApi{
     &ui_panels_block_reason,
     &ui_panels_deactivate_owner,
     &ui_panels_back,
+    &ui_panels_open_ex,
 };
 
 constexpr contracts::UiChoiceApi kUiChoiceApi{
@@ -333,7 +334,8 @@ QolResult open_debug_components_feature(contracts::PluginContext& ctx) {
         constexpr char message[] = "debug panel navigation unavailable";
         return contracts::error(kQolErrNotReady, message, sizeof(message) - 1);
     }
-    if (ui_panels_open("debug_components")) return contracts::ok();
+    if (ui_panels_open_ex("debug_components") != contracts::PanelOpenResult::kRejected)
+        return contracts::ok();
     constexpr char message[] = "debug panel navigation failed";
     return contracts::error(kQolErrBlocked, message, sizeof(message) - 1);
 }

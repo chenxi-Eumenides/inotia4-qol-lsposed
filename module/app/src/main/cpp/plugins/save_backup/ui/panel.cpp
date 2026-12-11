@@ -609,9 +609,10 @@ std::string data_savebackup_ui_open_panel() {
         return save_backup_result_error("ui_panels unavailable");
     }
     const auto* api = static_cast<const contracts::UiPanelsApi*>(iface);
-    if (api->open == nullptr) return save_backup_result_error("ui_panels unavailable");
-    return api->open("save_backup") ? save_backup_result_ok()
-                                     : save_backup_result_error("panel open failed");
+    return contracts::panel_open_request(api, "save_backup") !=
+                   contracts::PanelOpenResult::kRejected
+               ? save_backup_result_ok()
+               : save_backup_result_error("panel open failed");
 }
 
 std::string data_savebackup_ui_self_check() {

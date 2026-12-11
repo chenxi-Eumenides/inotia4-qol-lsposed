@@ -255,8 +255,10 @@ int32_t apply_request(int64_t, void*) {
     const int32_t request = g_request.exchange(-1, std::memory_order_acq_rel);
     if (!g_enabled.load(std::memory_order_acquire) || request == 0) ui_panels_close(kPanelId);
     else if (request == 1) {
-        log_result("open request", ui_panels_open(kPanelId) ? contracts::ok() :
-            contracts::error(kQolErrNotReady, "popup unavailable", 17));
+        log_result("open request",
+                   ui_panels_open_ex(kPanelId) != contracts::PanelOpenResult::kRejected
+                       ? contracts::ok()
+                       : contracts::error(kQolErrNotReady, "popup unavailable", 17));
     }
     return 1;
 }

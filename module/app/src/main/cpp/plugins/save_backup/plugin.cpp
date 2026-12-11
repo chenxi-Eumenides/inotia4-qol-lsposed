@@ -531,12 +531,13 @@ QolResult open_manager_feature(contracts::PluginContext& ctx) {
         contracts::kUiPanelsCapabilityId,
         {contracts::kUiPanelsVersionMajor, contracts::kUiPanelsVersionMinor}, &iface);
     if (!contracts::succeeded(result)) return result;
-    if (iface == nullptr || static_cast<const contracts::UiPanelsApi*>(iface)->open == nullptr) {
+    if (iface == nullptr) {
         constexpr char message[] = "panel navigation unavailable";
         return contracts::error(kQolErrNotReady, message, sizeof(message) - 1);
     }
     // Shared navigation preserves the backup page's nested push/back behavior.
-    if (static_cast<const contracts::UiPanelsApi*>(iface)->open("save_backup")) {
+    if (contracts::panel_open_request(static_cast<const contracts::UiPanelsApi*>(iface),
+                                      "save_backup") != contracts::PanelOpenResult::kRejected) {
         return contracts::ok();
     }
     constexpr char message[] = "save backup manager is not ready or navigation was rejected";

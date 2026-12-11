@@ -57,7 +57,7 @@ void panels_bind_sdk(const contracts::QolHostSdk* sdk, contracts::QolOwnerToken 
 }
 
 bool settings_panels_open(const char* panel_id) {
-    if (g_panels_api == nullptr || g_panels_api->open == nullptr) {
+    if (g_panels_api == nullptr) {
         if (g_sdk != nullptr && g_sdk->log.write != nullptr) {
             char message[128]{};
             std::snprintf(message, sizeof(message),
@@ -68,7 +68,8 @@ bool settings_panels_open(const char* panel_id) {
         }
         return false;
     }
-    return g_panels_api->open(panel_id);
+    return contracts::panel_open_request(g_panels_api, panel_id) !=
+           contracts::PanelOpenResult::kRejected;
 }
 
 void settings_panels_close(const char* panel_id) {

@@ -1736,6 +1736,19 @@ QolResult popup_stack_snapshot(uint32_t* out_count, uintptr_t* out_top_enter_vma
     return contracts::ok();
 }
 
+QolResult popup_stack_rows(uintptr_t* out_rows, uint32_t capacity, uint32_t* out_count) {
+    if (out_rows == nullptr || out_count == nullptr || capacity == 0) return invalid_argument();
+    if (!qol::game::game_host_is_main_thread()) {
+        return contracts::error(kQolErrNotReady, "popup rows adapter_thread=0", 30);
+    }
+    if (!qol::game::popup_stack_rows(out_rows, capacity, out_count)) {
+        const char* reason = qol::game::popup_stack_snapshot_failure();
+        return contracts::error(kQolErrNotReady, reason, reason == nullptr
+            ? 0u : static_cast<uint32_t>(std::strlen(reason)));
+    }
+    return contracts::ok();
+}
+
 QolResult popup_msg_active(uint8_t* out_active) {
     if (out_active == nullptr) return invalid_argument();
     *out_active = 0;
@@ -1989,6 +2002,8 @@ QolUiAdapter g_ui_adapter{
              // Minor 41 tail: native control absolute rect / active-state writes for overlays.
              &control_absolute_rect,
              &set_control_active,
+             // Minor 42 tail: raw popup stack rows for exact wrapper identity.
+             &popup_stack_rows,
             };
 
 }  // namespace

@@ -14,7 +14,7 @@ namespace qol::contracts {
 
 constexpr const char* kUiComponentsCapabilityId = "ui_components";
 constexpr uint16_t kUiContractMajor = 2, kUiContractMinor = 28;
-constexpr uint16_t kUiAdapterMajor = 2, kUiAdapterMinor = 41;
+constexpr uint16_t kUiAdapterMajor = 2, kUiAdapterMinor = 42;
 constexpr const char* kUiStateCapabilityId = "ui.state";
 constexpr uint16_t kUiStateVersionMajor = 1, kUiStateVersionMinor = 2;
 constexpr uint32_t kUiStateMaxCustomPanels = 4;
@@ -948,6 +948,11 @@ struct QolUiAdapter {
     // 读取原布局、隐藏被覆盖的原生控件；生命周期仍归游戏，不删除控件。
     QolResult (*control_absolute_rect)(QolUiHandle, UiRect* out);
     QolResult (*set_control_active)(QolUiHandle, uint8_t active);
+
+    // Minor 42 tail: read every raw enter pointer in the game popup stack, bottom→top.
+    // out_count is always written when the call succeeds. Rows are raw state-row copies,
+    // so a module wrapper can be matched exactly; use popup_enter_vma for semantic names.
+    QolResult (*popup_stack_rows)(uintptr_t* out_rows, uint32_t capacity, uint32_t* out_count);
 };
 
 }  // namespace qol::contracts

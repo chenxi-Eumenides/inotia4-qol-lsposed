@@ -282,6 +282,9 @@ int main() {
     assert(descriptor.features[0].category == contracts::FeatureCategory::kHidden);
 
     contracts::QolUiAdapter ui{};
+    ui.size = sizeof(ui);
+    ui.major = contracts::kUiAdapterMajor;
+    ui.minor = contracts::kUiAdapterMinor;
     ui.set_popup_process_info = &set_popup_process_info;
     ui.popup_stack_snapshot = &popup_stack_snapshot;
     contracts::QolHostSdk sdk{};
@@ -301,7 +304,9 @@ int main() {
     contracts::PluginContext context{};
     context.sdk = &sdk;
     context.owner_token = 73;
-    assert(descriptor.install != nullptr && descriptor.install(context) == 0);
+    const int install_rc = descriptor.install != nullptr ? descriptor.install(context) : -1;
+    std::fprintf(stderr, "DBG install_rc=%d provider=%p\n", install_rc, (void*)g_provider);
+    assert(descriptor.install != nullptr && install_rc == 0);
     assert(g_provider != nullptr && std::strcmp(g_provider->panel_id, "settings") == 0);
     assert(g_provider->callbacks != nullptr);
     assert(g_provider->callbacks->enter != nullptr && g_provider->callbacks->process != nullptr &&

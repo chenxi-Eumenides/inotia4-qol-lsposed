@@ -201,7 +201,8 @@ QolResult open_panel_feature(contracts::PluginContext& ctx) {
         return contracts::error(kQolErrNotReady, "ui_panels unavailable", 21);
     }
     const auto* panels = static_cast<const contracts::UiPanelsApi*>(iface);
-    if (panels->open == nullptr || !panels->open("custom_map")) {
+    if (contracts::panel_open_request(panels, "custom_map") ==
+        contracts::PanelOpenResult::kRejected) {
         return contracts::error(kQolErrBlocked, "custom map panel could not be opened", 36);
     }
     return contracts::ok();

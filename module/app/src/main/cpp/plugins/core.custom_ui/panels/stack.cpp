@@ -25,6 +25,12 @@ bool g_unbind_host_deactivate_started = false;
 bool g_back_requested = false;
 // 组件回调内请求的面板打开：延迟到帧安全点执行（回调内创建组件会被拒绝）。
 const char* g_open_requested = nullptr;
+// 意图序号：同一帧内 open/back/close 的先后由序号决定，后到者胜；close 不再吞掉
+// 更晚的 open。
+uint64_t g_intent_seq = 0;
+uint64_t g_open_seq = 0;
+uint64_t g_back_seq = 0;
+uint64_t next_intent_seq() { return ++g_intent_seq; }
 
 // 面板栈状态变化日志（等级与正文遵循 docs/reference/logging-standards.md）。
 void log_stack_event(int32_t level, const char* format, ...) {
@@ -59,15 +65,6 @@ const contracts::PanelProviderSpec* provider_at(int index) {
     return provider_of(g_stack[index]);
 }
 
-bool popup_close_pending_for_top() {
-    if (g_popup_host == nullptr) return false;
-    if (g_popup_host->close_pending_for_test()) return true;
-    if (g_depth == 0) return false;
-    const contracts::PanelProviderSpec* provider = provider_at(g_depth - 1);
-    return provider != nullptr && g_popup_host->owns_callbacks(*provider) &&
-           g_popup_host->top_is(provider->panel_id);
-}
-
 // 真实主线程判定：以 host UI 适配表为准，取代编译期常量，避免绕过 adapter 的 pthread 门。
 // 适配表未提供该字段（旧宿主/测试桩）时回退为调用方保证。
 bool main_thread_now() {
@@ -78,19 +75,6 @@ bool main_thread_now() {
 bool active_of(const char* panel_id) {
     const contracts::PanelProviderSpec* provider = provider_of(panel_id);
     return provider != nullptr && provider->active != nullptr && provider->active();
-}
-
-// close/deactivate 开始时取消同 owner 的 pending open（组件回调内延迟执行的打开请求）：
-// close 不收敛时该请求会一直排队，收敛后又会弹出一个已离开上下文的旧面板。
-// g_open_requested 存的是注册表静态字符串，经注册表反查 owner 比较。
-void cancel_pending_open_for_owner(const char* owner) {
-    if (g_open_requested == nullptr || owner == nullptr || owner[0] == '\0') return;
-    const contracts::PanelProviderSpec* provider = provider_of(g_open_requested);
-    if (provider == nullptr || provider->owner == nullptr) return;
-    if (std::strcmp(provider->owner, owner) != 0) return;
-    log_stack_event(1, "drop open panel=%s owner=%s reason=close_started",
-                    g_open_requested, owner);
-    g_open_requested = nullptr;
 }
 
 int stack_index_of(const char* panel_id) {
@@ -143,59 +127,39 @@ void drop_top() {
     }
 }
 
-// 关闭栈顶：调 provider.close（幂等）后弹栈。
+// 关闭栈顶：provider.close 只销毁内容；native pop 由 PopupHost 以命令队列发出，
+// 不在这里等待 restore。逻辑栈立即回落，ui.state 反映真实可见状态。
 bool close_top() {
     if (g_depth == 0) return false;
     const contracts::PanelProviderSpec* provider = provider_at(g_depth - 1);
-    if (provider != nullptr) cancel_pending_open_for_owner(provider->owner);
-    bool closed = false;
-    if (provider != nullptr && provider->close != nullptr) {
-        if (g_popup_host != nullptr && g_popup_host->owns_callbacks(*provider)) {
-            closed = g_popup_host->close(provider->panel_id, main_thread_now());
-            // 延迟关闭（快照失配排队）时宿主内部栈顶仍是本面板：不得提前 drop 栈记录，
-            // 否则 g_depth 归 0 而面板仍在，后续点击在 g_depth==0 被静默吞掉（退出失效）。
-            // 排队期间重复请求只是重排队（不重复发 pop），完成由帧泵驱动宿主重试推进。
-            if (closed && (g_popup_host->top_is(provider->panel_id) ||
-                           g_popup_host->close_pending_for_test())) return false;
-        } else {
-            provider->close();
-            closed = provider->active == nullptr || !provider->active();
-        }
-    }
-    if (!closed) {
-        g_back_requested = true;
-        return false;
+    if (provider == nullptr || provider->close == nullptr) return false;
+    if (g_popup_host != nullptr && g_popup_host->owns_callbacks(*provider)) {
+        (void)g_popup_host->close(provider->panel_id, main_thread_now());
+    } else {
+        provider->close();
     }
     drop_top();
     return true;
 }
 
-// provider 可能自行关闭（游戏内返回键），栈记录会滞后：只丢记录，不再调 close
-// （provider 已自关，重复关闭可能重入游戏 pop 路径）。
+// provider 可能自行关闭（游戏内返回键）：只丢记录，不再补 close。
 void prune_inactive_top() {
     while (g_depth > 0) {
         const contracts::PanelProviderSpec* provider = provider_at(g_depth - 1);
-        if (provider == nullptr || provider->active == nullptr || provider->active() ||
-            popup_close_pending_for_top()) break;
+        if (provider == nullptr || provider->active == nullptr || provider->active()) break;
         drop_top();
     }
 }
 
 bool drain_stack_for_unbind() {
     while (g_depth > 0) {
-        if (!close_top()) {
-            if (g_popup_host != nullptr) (void)g_popup_host->pump(main_thread_now());
-            return false;
-        }
+        if (!close_top()) return false;
     }
     if (g_popup_host != nullptr && !g_unbind_host_deactivate_started) {
         g_popup_host->deactivate(main_thread_now());
         g_unbind_host_deactivate_started = true;
     }
-    if (g_popup_host != nullptr && g_popup_host->close_pending_for_test()) {
-        (void)g_popup_host->pump(main_thread_now());
-        return !g_popup_host->close_pending_for_test();
-    }
+    // pop/restore 由后续帧泵推进；解绑本身不再等待 close 收敛。
     return true;
 }
 
@@ -242,100 +206,79 @@ void ui_panels_bind_sdk(const contracts::QolHostSdk* sdk) {
 }
 
 int32_t ui_panels_frame_pump(int64_t, void*) {
-    // provider 可能自关（存档备份返回键自调 set_process_info(3,0)，不经本栈）：
-    // 帧泵开头剔除陈旧栈顶，自关页面静置后 depth 即回落到真实值，
-    // 不必等下一次 open/back（auto 导航按钮绘制据此选 X/箭头）。
     prune_inactive_top();
     if (g_unbind_pending) {
         if (drain_stack_for_unbind()) finish_unbind();
         return 1;
     }
-    // 帧边界消费延迟打开请求：组件点击回调内创建组件会被拒绝，必须移到这里。
-    // close_pending（宿主关闭/restore 在途）期间不消费：宿主 open 会被拒
-    // （open_precondition_rejected），请求保持排队，等 restore 完成后的帧泵再执行
-    // （排队一次，不逐帧重试）。
-    if (g_popup_host != nullptr) (void)g_popup_host->try_complete_close_now();
-    const bool host_closing = g_popup_host != nullptr && g_popup_host->close_pending_for_test();
-    if (g_open_requested != nullptr && !host_closing) {
+    // 先推进 pop/restore/孤儿行，再消费 open intent：本帧 close 完成可以本帧 open。
+    if (g_popup_host != nullptr) (void)g_popup_host->pump(main_thread_now());
+    if (g_open_requested != nullptr && g_open_seq > g_back_seq) {
         const char* requested = g_open_requested;
         g_open_requested = nullptr;
+        g_back_requested = false;  // 更早的 back 已被更晚的 open 取代
         if (!ui_panels_open(requested)) {
-            const bool closing_again =
-                g_popup_host != nullptr && g_popup_host->close_pending_for_test();
-            log_stack_event(2, "deferred_open_failed panel=%s reason=%s", requested,
-                            closing_again ? "close_pending" : "open_rejected");
+            log_stack_event(2, "deferred_open_failed panel=%s reason=open_rejected",
+                            requested);
         }
-    }
-    // 帧边界消费延迟关闭请求：此处不在弹窗事件/原生控件遍历内，关闭可安全执行。
-    if (g_back_requested) {
+    } else if (g_back_requested) {
         g_back_requested = false;
+        g_open_requested = nullptr;  // 更早的 open 已被更晚的 back 取代
         (void)ui_panels_back();
     }
-    if (g_popup_host != nullptr) (void)g_popup_host->pump(main_thread_now());
     prune_inactive_top();
-    return 1;  // 常驻：宿主空闲归还/原版回调 restore 只能由本帧任务推进
+    return 1;
 }
 
-bool ui_panels_open(const char* panel_id) {
-    if (g_unbind_pending || panel_id == nullptr || panel_id[0] == '\0') return false;
-    // 点击时先把已经具备收尾条件的 close 同步完成（游戏栈已回基线、pop 已发），
-    // 避免 close_pending 让本次打开再多等两次帧泵。
-    if (g_popup_host != nullptr) (void)g_popup_host->try_complete_close_now();
-    // 组件回调内不能创建面板控件：记录请求，由帧泵在安全点执行。
+contracts::PanelOpenResult ui_panels_open_ex(const char* panel_id) {
+    if (g_unbind_pending || panel_id == nullptr || panel_id[0] == '\0')
+        return contracts::PanelOpenResult::kRejected;
+    // 组件回调内不能创建面板控件：记录意图，由帧泵在安全点执行。
     if (ui_panels_components_callback_probe != nullptr &&
         ui_panels_components_callback_probe()) {
         g_open_requested = panel_id;
-        return true;
+        g_open_seq = next_intent_seq();
+        return contracts::PanelOpenResult::kQueued;
     }
     const contracts::PanelProviderSpec* provider = provider_of(panel_id);
-    if (provider == nullptr || provider->open == nullptr) return false;
-    if (provider->owner != nullptr && g_popup_host != nullptr &&
-        g_popup_host->pending_deactivate_for_owner(provider->owner)) return false;
-    // close_pending（宿主关闭/restore 在途）期间宿主 open 必被拒：排队一次，restore
-    // 完成后由帧泵消费（ui_panels_frame_pump）。返回 true 表示已接受，调用方不得
-    // 重试或报失败。存 provider->panel_id（注册表持有的静态字符串），不用调用方缓冲。
-    if (g_popup_host != nullptr && g_popup_host->close_pending_for_test()) {
-        g_open_requested = provider->panel_id;
-        log_stack_event(1, "open deferred panel=%s reason=close_pending", panel_id);
-        return true;
-    }
+    if (provider == nullptr || provider->open == nullptr)
+        return contracts::PanelOpenResult::kRejected;
     prune_inactive_top();
     const int existing_index = stack_index_of(panel_id);
     if (existing_index >= 0 && g_stack_providers[existing_index] != provider) {
         while (g_depth > existing_index) {
-            if (!close_top()) return false;
+            if (!close_top()) return contracts::PanelOpenResult::kRejected;
         }
     }
     if (g_depth > 0 && std::strcmp(g_stack[g_depth - 1], panel_id) == 0 &&
         g_stack_providers[g_depth - 1] == provider) {
-        return true;  // 已在栈顶且 active（prune 已保证）→ 幂等
+        return contracts::PanelOpenResult::kOpened;  // 已在栈顶且 active（prune 已保证）
     }
-    // provider 已 active 但未在本栈（例如更早直接打开）：补记栈。
     if (provider->active != nullptr && provider->active()) {
-        return push(provider);
+        return push(provider) ? contracts::PanelOpenResult::kOpened
+                              : contracts::PanelOpenResult::kRejected;
     }
-    if (g_depth >= kPanelStackDepth && !close_top()) return false;
+    if (g_depth >= kPanelStackDepth && !close_top())
+        return contracts::PanelOpenResult::kRejected;
     const bool opened = g_popup_host != nullptr && g_popup_host->owns_callbacks(*provider)
         ? g_popup_host->open(*provider, main_thread_now())
         : provider->open();
-    if (opened) {
-        return push(provider);
-    }
-    // 失败兜底：关栈顶再开。嵌套 push 在游戏 popup 栈满时失败，关掉上层后重试。
-    if (g_depth > 0) {
-        if (!close_top()) return false;
-        const bool retry_opened = g_popup_host != nullptr && g_popup_host->owns_callbacks(*provider)
-            ? g_popup_host->open(*provider, main_thread_now())
-            : provider->open();
-        if (retry_opened) {
-            return push(provider);
-        }
-    }
-    return false;
+    if (!opened) return contracts::PanelOpenResult::kRejected;
+    if (!push(provider)) return contracts::PanelOpenResult::kRejected;
+    const bool active = provider->active != nullptr && provider->active();
+    return active ? contracts::PanelOpenResult::kOpened
+                  : contracts::PanelOpenResult::kQueued;
+}
+
+bool ui_panels_open(const char* panel_id) {
+    return ui_panels_open_ex(panel_id) != contracts::PanelOpenResult::kRejected;
 }
 
 void ui_panels_close(const char* panel_id) {
     if (panel_id == nullptr || panel_id[0] == '\0') return;
+    const uint64_t close_seq = next_intent_seq();
+    if (g_open_seq < close_seq) g_open_requested = nullptr;
+    if (g_back_seq < close_seq) g_back_requested = false;
     const int index = stack_index_of(panel_id);
     if (index >= 0) {
         // 关闭该面板及其之上的全部面板（保持与 UI 栈一致）。
@@ -345,7 +288,6 @@ void ui_panels_close(const char* panel_id) {
     const contracts::PanelProviderSpec* provider = provider_of(panel_id);
     if (provider != nullptr && provider->close != nullptr && provider->active != nullptr &&
         provider->active()) {
-        cancel_pending_open_for_owner(provider->owner);
         if (g_popup_host != nullptr && g_popup_host->owns_callbacks(*provider)) {
             (void)g_popup_host->close(provider->panel_id, main_thread_now());
         } else {
@@ -355,47 +297,33 @@ void ui_panels_close(const char* panel_id) {
 }
 
 bool ui_panels_back() {
+    const uint64_t back_seq = next_intent_seq();
+    if (g_open_seq < back_seq) g_open_requested = nullptr;
+    if (g_back_seq < back_seq) g_back_requested = false;
     prune_inactive_top();
     return close_top();
 }
 
-void ui_panels_request_back() { g_back_requested = true; }
+void ui_panels_request_back() {
+    g_back_requested = true;
+    g_back_seq = next_intent_seq();
+}
 
 
 bool ui_panels_deactivate_owner(const char* owner) {
     if (owner == nullptr || owner[0] == '\0') return false;
-    cancel_pending_open_for_owner(owner);
-    const bool host_complete = g_popup_host == nullptr ||
-                               g_popup_host->deactivate_provider(owner, main_thread_now());
-    if (g_popup_host != nullptr && g_popup_host->pending_deactivate_for_owner(owner)) {
-        return false;
+    if (g_popup_host != nullptr) {
+        (void)g_popup_host->deactivate_provider(owner, main_thread_now());
     }
-    if (!host_complete) return false;
 
     bool changed = false;
-    bool pending_close = false;
     for (int i = 0; i < g_depth;) {
         const contracts::PanelProviderSpec* provider = provider_at(i);
-        if (provider == nullptr) {
-            pending_close = true;
-            ++i;
-            continue;
-        }
         if (provider != nullptr && provider->owner != nullptr &&
             std::strcmp(provider->owner, owner) == 0) {
-            if (provider->active != nullptr && provider->active()) {
-                if (provider->close == nullptr ||
-                    (g_popup_host != nullptr && g_popup_host->owns_callbacks(*provider))) {
-                    pending_close = true;
-                    ++i;
-                    continue;
-                }
+            if (provider->close != nullptr &&
+                (g_popup_host == nullptr || !g_popup_host->owns_callbacks(*provider))) {
                 provider->close();
-                if (provider->active()) {
-                    pending_close = true;
-                    ++i;
-                    continue;
-                }
             }
             for (int j = i; j + 1 < g_depth; ++j) {
                 g_stack[j] = g_stack[j + 1];
@@ -409,7 +337,7 @@ bool ui_panels_deactivate_owner(const char* owner) {
         }
     }
     if (changed) publish_stack_snapshot();
-    return host_complete && !pending_close;
+    return true;
 }
 
 bool ui_panels_active(const char* panel_id) {
@@ -434,6 +362,13 @@ void ui_panels_reset_for_test() {
     g_depth = 0;
     for (const char*& panel_id : g_stack) panel_id = nullptr;
     for (const contracts::PanelProviderSpec*& provider : g_stack_providers) provider = nullptr;
+    g_open_requested = nullptr;
+    g_back_requested = false;
+    g_open_seq = g_back_seq = g_intent_seq = 0;
+    // 每个测试用例重建宿主，避免上一用例的 lease/pending 命令泄漏到下一用例。
+    if (g_sdk != nullptr) {
+        g_popup_host = std::make_unique<PopupHost>("F_PANEL_UNK2_ENTER", g_sdk);
+    }
     publish_stack_snapshot();
 }
 

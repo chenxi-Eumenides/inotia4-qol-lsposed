@@ -286,6 +286,33 @@ bool popup_stack_snapshot(uint32_t* out_count, uintptr_t* out_top_enter_vma) {
     return true;
 }
 
+bool popup_stack_rows(uintptr_t* out_rows, uint32_t capacity, uint32_t* out_count) {
+    if (out_count != nullptr) *out_count = 0;
+    if (out_rows == nullptr || out_count == nullptr || g_popup_stack == nullptr || g_base == 0)
+        return false;
+    auto* stack = reinterpret_cast<uint8_t*>(g_popup_stack);
+    if (!game_memory_accessible(stack + POPUP_STACK_COUNT, sizeof(uint32_t), 'r') ||
+        !game_memory_accessible(stack + POPUP_STACK_DATA, sizeof(uint64_t), 'r')) {
+        return false;
+    }
+    const uint32_t count = *reinterpret_cast<uint32_t*>(stack + POPUP_STACK_COUNT);
+    if (count > POPUP_STATE_COUNT || count > capacity) return false;
+    if (count == 0) {
+        *out_count = 0;
+        return true;
+    }
+    const uint64_t data = *reinterpret_cast<uint64_t*>(stack + POPUP_STACK_DATA);
+    if (data == 0) return false;
+    auto* rows = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(data));
+    if (!game_memory_accessible(rows, count * POPUP_ENTRY_SIZE, 'r')) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        out_rows[i] = *reinterpret_cast<uintptr_t*>(rows + i * POPUP_ENTRY_SIZE +
+                                                    POPUP_ENTRY_ENTER);
+    }
+    *out_count = count;
+    return true;
+}
+
 const char* popup_stack_snapshot_failure() {
     return g_popup_snapshot_failure;
 }

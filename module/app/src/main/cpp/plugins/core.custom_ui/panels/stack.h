@@ -28,6 +28,7 @@ constexpr int kPanelStackDepth = 4;
 
 // `UiPanelsApi` 实现：经 Host SDK panels 表分发。
 bool ui_panels_open(const char* panel_id);
+contracts::PanelOpenResult ui_panels_open_ex(const char* panel_id);
 // 组件回调探针：由 ui_components_bind 注入（返回该线程是否处于组件点击/事件回调）。
 // 为空时 open 直接执行。inline 变量避免面板栈与组件实现互相引入链接依赖。
 inline bool (*ui_panels_components_callback_probe)() = nullptr;

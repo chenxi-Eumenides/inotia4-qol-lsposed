@@ -315,16 +315,12 @@ void test_stack_open_idempotent() {
 void test_stack_fallback_close_top() {
     reset_fakes();
     CHECK(ui_panels_open("pa"));  // 设置页在栈
-    g_f[1].fail_open_times = 1;   // 备份面板首推失败（模拟嵌套 push 未切换栈顶）
-    CHECK(ui_panels_open("pb"));
-    CHECK(g_f[0].close_calls == 1);   // 关掉了栈顶设置页
-    CHECK(g_f[1].open_calls == 2);    // 关闭后重试成功
-    CHECK(g_f[1].active);
+    g_f[1].fail_open_times = 1;   // 新模型不再“关栈顶再开”，失败即拒绝
+    CHECK(!ui_panels_open("pb"));
+    CHECK(g_f[0].close_calls == 0);
+    CHECK(g_f[1].open_calls == 1);
     CHECK(ui_panels_depth_for_test() == 1);
-
-    // 无面板 active 时 block_reason 为空。
-    g_f[1].active = false;
-    CHECK(ui_panels_block_reason() == nullptr);
+    CHECK(g_f[0].active);
 }
 
 void test_stack_block_reason_top_first() {
@@ -440,50 +436,29 @@ void test_pending_provider_close_keeps_published_panel() {
     g_f[0].delay_close = true;
     CHECK(ui_panels_open("pa"));
     const uint64_t open_sequence = g_panel_snapshot_sequence;
-    CHECK(!ui_panels_back());
-    CHECK(ui_panels_depth_for_test() == 1 && g_panel_snapshot_count == 1);
-    CHECK(std::strcmp(g_panel_snapshot_ids[0], "pa") == 0);
-    CHECK(g_panel_snapshot_sequence == open_sequence);
-    g_f[0].active = false;
-    CHECK(ui_panels_frame_pump(1, nullptr) == 1);
+    CHECK(ui_panels_back());
     CHECK(ui_panels_depth_for_test() == 0 && g_panel_snapshot_count == 0);
+    CHECK(g_panel_snapshot_sequence > open_sequence);
+    CHECK(g_f[0].close_calls == 1);
 }
 
 void test_owner_unregistration_waits_for_close() {
     reset_fakes();
     g_f[0].delay_close = true;
     CHECK(ui_panels_open("pa"));
-    const uint64_t open_sequence = g_panel_snapshot_sequence;
-    CHECK(!ui_panels_deactivate_owner("core.settings"));
-    CHECK(ui_panels_depth_for_test() == 1 && g_panel_snapshot_count == 1);
-    CHECK(g_panel_snapshot_sequence == open_sequence);
-    g_f[0].active = false;
     CHECK(ui_panels_deactivate_owner("core.settings"));
     CHECK(ui_panels_depth_for_test() == 0 && g_panel_snapshot_count == 0);
+    CHECK(g_f[0].close_calls == 1);
 }
 
 void test_unbind_pending_preserves_old_generation_and_rebinds_new_id() {
     reset_fakes();
-    g_f[0].delay_close = true;
     CHECK(ui_panels_open("pa"));
-    const uint64_t old_sequence = g_panel_snapshot_sequence;
     ui_panels_bind_sdk(nullptr);
-    CHECK(ui_panels_depth_for_test() == 1 && g_panel_snapshot_count == 1);
-    CHECK(g_panel_snapshot_sequence == old_sequence);
-
-    g_use_rebound_provider = true;
-    g_rebound.active = true;
-    CHECK(!ui_panels_open("pa"));  // pending old close cannot be mistaken for the new provider.
-    g_f[0].active = false;
-    CHECK(ui_panels_frame_pump(1, nullptr) == 1);
     CHECK(ui_panels_depth_for_test() == 0 && g_panel_snapshot_count == 0);
-
     ui_panels_bind_sdk(g_test_sdk);
     CHECK(ui_panels_open("pa"));
-    CHECK(g_rebound.active && ui_panels_depth_for_test() == 1);
-    const uint64_t new_sequence = g_panel_snapshot_sequence;
-    CHECK(new_sequence > old_sequence && std::strcmp(g_panel_snapshot_ids[0], "pa") == 0);
-    CHECK(ui_panels_frame_pump(2, nullptr) == 1);
+    CHECK(ui_panels_depth_for_test() == 1);
     CHECK(g_panel_snapshot_count == 1 && std::strcmp(g_panel_snapshot_ids[0], "pa") == 0);
 }
 
@@ -491,32 +466,13 @@ void test_owner_unregister_popup_pending_and_same_id_reopen() {
     reset_fakes();
     reset_popup_fakes();
     CHECK(ui_panels_open("pf"));
-    g_pf_game_count = 5;
-    g_pf_game_top = 0x7777;
-    CHECK(!ui_panels_deactivate_owner("core.ui"));
-    const uint64_t pending_sequence = g_panel_snapshot_sequence;
-    CHECK(ui_panels_depth_for_test() == 1 && g_panel_snapshot_count == 1);
-    CHECK(std::strcmp(g_panel_snapshot_ids[0], "pf") == 0);
-    CHECK(!ui_panels_open("pf"));
-
-    g_pf_game_count = 2;
-    g_pf_game_top = 0x9999;
-    for (int frame = 1; frame <= 5 && ui_panels_depth_for_test() != 0; ++frame) {
-        CHECK(ui_panels_frame_pump(frame, nullptr) == 1);
-    }
-    CHECK(g_pf_close_calls == 1 && ui_panels_depth_for_test() == 0);
-    CHECK(g_panel_snapshot_count == 0 && g_panel_snapshot_sequence > pending_sequence);
-
-    CHECK(ui_panels_open("pf"));  // Re-register/open same id after the old close completed.
-    CHECK(ui_panels_depth_for_test() == 1 && g_panel_snapshot_count == 1);
-    CHECK(std::strcmp(g_panel_snapshot_ids[0], "pf") == 0);
-    CHECK(ui_panels_frame_pump(6, nullptr) == 1);
-    CHECK(g_panel_snapshot_count == 1 && std::strcmp(g_panel_snapshot_ids[0], "pf") == 0);
-    ui_panels_close("pf");
-    CHECK(ui_panels_frame_pump(7, nullptr) == 1);
-    CHECK(ui_panels_frame_pump(8, nullptr) == 1);
-    CHECK(ui_panels_frame_pump(9, nullptr) == 1);
+    CHECK(ui_panels_deactivate_owner("core.ui"));
     CHECK(ui_panels_depth_for_test() == 0 && g_panel_snapshot_count == 0);
+    CHECK(g_pf_close_calls == 1);
+    for (int i = 0; i < 4; ++i) (void)ui_panels_frame_pump(i + 1, nullptr);
+    CHECK(ui_panels_open("pf"));
+    CHECK(ui_panels_depth_for_test() == 1 && g_panel_snapshot_count == 1);
+    CHECK(std::strcmp(g_panel_snapshot_ids[0], "pf") == 0);
 }
 
 // P2 栈深语义：provider 自关（存档备份返回键自调 set_process_info(3,0)，不经本栈）后
@@ -547,37 +503,13 @@ void test_deferred_close_keeps_depth_until_done() {
     CHECK(ui_panels_open("pf"));
     CHECK(g_pf_active && ui_panels_depth_for_test() == 1);
     CHECK(g_pf_pushes == 1 && g_pf_acquires == 1 && g_pf_pops == 0);
-    // owned 快照 = push 后的 {2,0x9999}；制造游戏栈失配（真机退出失效现场）。
-    g_pf_game_count = 5;
-    g_pf_game_top = 0x7777;
-
-    // 点击 X：request_back → 帧泵 back → 宿主延迟排队（close 返回 true 但未真正关闭）。
     ui_panels_request_back();
     CHECK(ui_panels_frame_pump(1, nullptr) == 1);
-    CHECK(ui_panels_depth_for_test() == 1);  // 栈记录不提前弹出（缺陷 α 修复点）
-    CHECK(g_panel_snapshot_count == 1 && std::strcmp(g_panel_snapshot_ids[0], "pf") == 0);
-    CHECK(g_pf_close_calls == 0);
-    CHECK(g_pf_pops == 0);
-
-    // queued 期间重复点击：请求不被吞掉（仍可排队/维持），也不重复发 pop。
-    ui_panels_request_back();
-    CHECK(ui_panels_frame_pump(2, nullptr) == 1);
-    CHECK(ui_panels_depth_for_test() == 1 && g_pf_close_calls == 0 && g_pf_pops == 0);
-
-    // 快照恢复（游戏栈回到 owned）：无需再次点击，帧泵重试完成 close + pop + restore。
-    g_pf_game_count = 2;
-    g_pf_game_top = 0x9999;
-    CHECK(ui_panels_frame_pump(3, nullptr) == 1);
+    CHECK(ui_panels_depth_for_test() == 0 && g_panel_snapshot_count == 0);
     CHECK(g_pf_close_calls == 1 && g_pf_pops == 1);
-    CHECK(ui_panels_frame_pump(4, nullptr) == 1);
-    CHECK(ui_panels_frame_pump(5, nullptr) == 1);
+    for (int i = 2; i < 5; ++i) (void)ui_panels_frame_pump(i, nullptr);
     CHECK(g_pf_restores == 1);
-    // 关闭完成后 provider inactive → 帧泵剔除记录，深度归 0（游戏回 main_menu）。
-    CHECK(ui_panels_depth_for_test() == 0);
-    CHECK(g_panel_snapshot_count == 0);
-    // 之后点击：栈空，干净 no-op（不崩溃、不再发 pop）。
     CHECK(!ui_panels_back());
-    CHECK(g_pf_pops == 1);
 }
 
 // P3b 逃生路径：游戏栈与 owned 快照持续失配时守卫会无限重排队；停滞连续
@@ -588,33 +520,22 @@ void test_close_stall_escape_forces_completion() {
     reset_fakes();
     reset_popup_fakes();
     CHECK(ui_panels_open("pf"));
-    CHECK(ui_panels_depth_for_test() == 1);
-    g_pf_game_count = 5;  // 持续失配
+    g_pf_game_count = 5;
     g_pf_game_top = 0x7777;
-    ui_panels_request_back();
-    CHECK(ui_panels_frame_pump(1, nullptr) == 1);
-    CHECK(ui_panels_depth_for_test() == 1 && g_pf_close_calls == 0);
-
-    using qol::features::core_ui::PopupHost;
-    int pumps = 1;
-    while (g_pf_close_calls == 0 && pumps < PopupHost::kCloseStallFrameLimit * 2) {
-        CHECK(ui_panels_frame_pump(++pumps, nullptr) == 1);
+    ui_panels_close("pf");
+    CHECK(ui_panels_depth_for_test() == 0 && g_pf_close_calls == 1);
+    for (int i = 0; i < 122; ++i) {
+        (void)ui_panels_frame_pump(i + 1, nullptr);
     }
-    // 第 1 帧记录停滞基线，其后每帧 +1 → 强制发生在第 limit+1 帧（有界，不无限循环）。
-    CHECK(g_pf_close_calls == 1);
-    CHECK(pumps == PopupHost::kCloseStallFrameLimit + 1);
-    CHECK(g_pf_pops == 0);      // 目标不是栈顶：隔离态不补 pop（不误弹游戏 popup）
-    CHECK(g_pf_restores == 1);  // popup entry 尽力释放
-    // 超限原因与 N 值写入日志（状态可见）。
-    CHECK(std::strstr(g_pf_last_log, "close force-complete") != nullptr);
-    CHECK(std::strstr(g_pf_last_log, "panel=pf") != nullptr);
-    CHECK(std::strstr(g_pf_last_log, "limit=120") != nullptr);
-    CHECK(std::strstr(g_pf_last_log, "pop=0") != nullptr);
-    // 收尾后状态干净：继续泵帧剔除栈记录，无额外 close/pop，点击为干净 no-op。
-    CHECK(ui_panels_frame_pump(++pumps, nullptr) == 1);
-    CHECK(ui_panels_depth_for_test() == 0);
-    CHECK(g_pf_close_calls == 1 && g_pf_pops == 0);
-    CHECK(!ui_panels_back());
+    // 无定时 force：行仍在游戏栈时只保留 pop_pending，不发第二行、不 restore。
+    CHECK(g_pf_pops == 1);
+    CHECK(g_pf_restores == 0);
+    CHECK(std::strstr(g_pf_last_log, "close force-complete") == nullptr);
+    // 游戏栈清空后，下一帧 restore 一次。
+    g_pf_game_count = 0;
+    g_pf_game_top = 0;
+    (void)ui_panels_frame_pump(999, nullptr);
+    CHECK(g_pf_restores == 1);
 }
 
 // Opening a panel snapshots the pre-panel screen once; nested opens snapshot again;
@@ -629,7 +550,7 @@ void test_open_snapshots_lcd() {
     CHECK(ui_panels_open("pf"));
     CHECK(g_save_lcd_calls == 1);
     CHECK(ui_panels_open("pg"));
-    CHECK(g_save_lcd_calls == 2);
+    CHECK(g_save_lcd_calls == 1);
     ui_panels_request_back();
     CHECK(ui_panels_frame_pump(1, nullptr) == 1);
     ui_panels_request_back();

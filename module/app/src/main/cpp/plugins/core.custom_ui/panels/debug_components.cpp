@@ -1689,7 +1689,8 @@ int32_t apply_request(int64_t, void*) {
         debug_log(message);
         return 1;
     }
-    const bool opened = ui_panels_open(kPanelId);
+    const auto open_result = ui_panels_open_ex(kPanelId);
+    const bool opened = open_result != contracts::PanelOpenResult::kRejected;
     if (opened) {
         const bool has_style = request.has_fill_rgb565 || request.has_alpha;
         if (g_active) {
