@@ -46,9 +46,10 @@ int save_is_ok();
 // core.save 钻石探针一并移除）。g_base 未就绪返回 false；读取值经 out 返回。
 bool save_netstore_gem(int32_t* out);
 
-// 临时钻石诊断（dl_iterate_phdr 按 dlpi 名定位 libi4ext 加载基址，v1.45 偏移直调
-// 只读 getter；确认后随 core.save 钻石探针一并移除）。未定位到库返回 false，不崩溃。
-// out_phase/out_ready/out_quarantined 为 i4dr_phase/i4dr_ready/i4dr_quarantined 原值。
+// 临时钻石诊断（经 game/symbols 按 soname 定位 libi4ext、按 ELF .dynsym 解析 i4dr_*；
+// 不按版本偏移直调；确认后随 core.save 钻石探针一并移除）。模块未加载或符号未命中返回
+// false，不崩溃。out_phase/out_ready/out_quarantined 为 i4dr_phase/i4dr_ready/
+// i4dr_quarantined 原值。
 bool save_i4_diamond_state(int32_t* out_phase, int32_t* out_ready, int32_t* out_quarantined);
 // 返回 true = 已定位并调用；out_rc 为 i4dr_balance 原始返回值，快照经 out_snapshot。
 bool save_i4_diamond_balance(int32_t* out_snapshot, int* out_rc);

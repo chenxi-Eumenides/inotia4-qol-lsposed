@@ -9,10 +9,7 @@
 #include "game/access/game_access.h"
 #include "game/access/item_handle_registry.h"
 #include "game/state/game_state.h"
-
-#if defined(__ANDROID__)
-#include <link.h>
-#endif
+#include "game/symbols/module_symbol_registry.h"
 
 namespace qol::game {
 namespace {
@@ -94,57 +91,34 @@ bool save_netstore_gem(int32_t* out) {
 }
 
 // ---- 临时钻石诊断（确认后随 core.save 钻石探针一并移除）----
-// libi4ext.so 由游戏按 APK 路径加载，soname 在 Android linker namespace 下经
-// dlopen(RTLD_NOLOAD) 不可见（c18q 测试7 实证 unavailable）；改用 dl_iterate_phdr
-// 按 dlpi 名后缀定位加载基址，再按 v1.45 偏移直调只读 getter。全部只读，不 hook、
-// 不调用任何改变状态的函数；未定位到库返回 false，不崩溃。
+// libi4ext.so 由游戏按 APK 路径加载，在 Android linker namespace 下经
+// dlopen(RTLD_NOLOAD) 不可见（c18q 测试7 实证 unavailable）。这里经 game/symbols 的模块定位
+// 加 ELF .dynsym 按符号名解析 i4dr_*（v1.45/v1.52 均导出同名 FUNC）；不按版本偏移直调：
+// v1.52 上 v1.45 的 0x71f10 落在 .eh_frame，执行即 SIGSEGV。全部只读，不 hook、
+// 不调用任何改变状态的函数；模块未加载或符号未命中返回 false，不崩溃。
 namespace {
-constexpr uintptr_t kI4drPhaseOffset = 0x71f10;       // int i4dr_phase(void)
-constexpr uintptr_t kI4drReadyOffset = 0x71e80;       // int i4dr_ready(void)
-constexpr uintptr_t kI4drQuarantinedOffset = 0x71ec8;  // int i4dr_quarantined(void)
-constexpr uintptr_t kI4drBalanceOffset = 0x71f98;      // int i4dr_balance(int*)
-
-#if defined(__ANDROID__)
-int find_i4ext_load_addr(struct dl_phdr_info* info, size_t, void* out_addr) {
-    if (info->dlpi_name == nullptr) return 0;  // 继续遍历。
-    const size_t len = strlen(info->dlpi_name);
-    constexpr size_t kNameLen = sizeof("libi4ext.so") - 1;
-    if (len < kNameLen ||
-        strcmp(info->dlpi_name + (len - kNameLen), "libi4ext.so") != 0) {
-        return 0;  // 继续遍历。
-    }
-    *static_cast<uintptr_t*>(out_addr) = static_cast<uintptr_t>(info->dlpi_addr);
-    return 1;  // 命中，停止遍历。
-}
-#endif
-
-bool find_i4ext(uintptr_t* out_addr) {
-    if (out_addr == nullptr) return false;
-    *out_addr = 0;
-#if defined(__ANDROID__)
-    dl_iterate_phdr(find_i4ext_load_addr, out_addr);
-#endif
-    return *out_addr != 0;
-}
+constexpr const char* kI4ExtSoname = "libi4ext.so";
 }  // namespace
 
 bool save_i4_diamond_state(int32_t* out_phase, int32_t* out_ready,
                            int32_t* out_quarantined) {
     if (out_phase == nullptr || out_ready == nullptr || out_quarantined == nullptr) return false;
-    uintptr_t addr = 0;
-    if (!find_i4ext(&addr)) return false;
+    const uintptr_t phase = symbols::module_function(kI4ExtSoname, "i4dr_phase");
+    const uintptr_t ready = symbols::module_function(kI4ExtSoname, "i4dr_ready");
+    const uintptr_t quarantined = symbols::module_function(kI4ExtSoname, "i4dr_quarantined");
+    if (phase == 0 || ready == 0 || quarantined == 0) return false;
     using I4IntFn = int (*)();
-    *out_phase = reinterpret_cast<I4IntFn>(addr + kI4drPhaseOffset)();
-    *out_ready = reinterpret_cast<I4IntFn>(addr + kI4drReadyOffset)();
-    *out_quarantined = reinterpret_cast<I4IntFn>(addr + kI4drQuarantinedOffset)();
+    *out_phase = reinterpret_cast<I4IntFn>(phase)();
+    *out_ready = reinterpret_cast<I4IntFn>(ready)();
+    *out_quarantined = reinterpret_cast<I4IntFn>(quarantined)();
     return true;
 }
 
 bool save_i4_diamond_balance(int32_t* out_snapshot, int* out_rc) {
     if (out_snapshot == nullptr || out_rc == nullptr) return false;
-    uintptr_t addr = 0;
-    if (!find_i4ext(&addr)) return false;
-    *out_rc = reinterpret_cast<int (*)(int*)>(addr + kI4drBalanceOffset)(out_snapshot);
+    const uintptr_t balance = symbols::module_function(kI4ExtSoname, "i4dr_balance");
+    if (balance == 0) return false;
+    *out_rc = reinterpret_cast<int (*)(int*)>(balance)(out_snapshot);
     return true;
 }
 

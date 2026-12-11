@@ -1,4 +1,6 @@
 #include "game/access/symbols.h"
+#include "game/symbols/module_locator.h"
+#include "game/symbols/module_symbol_registry.h"
 #include "game/symbols/symbol_resolver.h"
 
 #include <cstdio>
@@ -151,11 +153,46 @@ bool loaded_export_fixture_resolves() {
     return passed;
 }
 
+// 模块注册表：按 soname 定位已加载的 fixture（OUTPUT_NAME=game → libgame.so），
+// 只解析导出 FUNC，数据符号/缺失符号/未加载模块一律返回 0。
+bool module_registry_resolves_loaded_module() {
+    void* library = dlopen(QOL_PLUGIN_EXPORT_FIXTURE, RTLD_NOW | RTLD_LOCAL);
+    if (library == nullptr) return false;
+    link_map* mapping = nullptr;
+    if (dlinfo(library, RTLD_DI_LINKMAP, &mapping) != 0 || mapping == nullptr) {
+        dlclose(library);
+        return false;
+    }
+    const char* soname = std::strrchr(QOL_PLUGIN_EXPORT_FIXTURE, '/');
+    soname = soname != nullptr ? soname + 1 : QOL_PLUGIN_EXPORT_FIXTURE;
+    qol::game::symbols::reset_module_registry_for_test();
+    qol::game::symbols::LoadedModule module;
+    const bool located = qol::game::symbols::find_loaded_module(soname, &module);
+    const uintptr_t function =
+        qol::game::symbols::module_function(soname, "Fixture_Export_NotInAdapter");
+    const uintptr_t data = qol::game::symbols::module_function(soname, "Fixture_Data_NotFunction");
+    const uintptr_t missing = qol::game::symbols::module_function(soname, "Fixture_Missing");
+    const uintptr_t wrong_module =
+        qol::game::symbols::module_function("libnotloaded.so", "Fixture_Export_NotInAdapter");
+    const bool contained =
+        function != 0 && qol::game::symbols::module_address_contains(soname, function);
+    const uintptr_t expected =
+        reinterpret_cast<uintptr_t>(dlsym(library, "Fixture_Export_NotInAdapter"));
+    const bool passed = located && module.base == static_cast<uintptr_t>(mapping->l_addr) &&
+                        module.end > module.base && function == expected && data == 0 &&
+                        missing == 0 && wrong_module == 0 && contained;
+    qol::game::symbols::reset_module_registry_for_test();
+    dlclose(library);
+    return passed;
+}
+
 }  // namespace
 
 int main() {
     const bool normal = loaded_export_fixture_resolves();
     const bool malformed = malformed_fixtures_are_rejected_or_bounded();
-    std::printf("symbol_resolver: %s\n", normal && malformed ? "pass" : "fail");
-    return normal && malformed ? 0 : 1;
+    const bool registry = module_registry_resolves_loaded_module();
+    std::printf("symbol_resolver: %s (registry=%s)\n",
+                normal && malformed && registry ? "pass" : "fail", registry ? "pass" : "fail");
+    return normal && malformed && registry ? 0 : 1;
 }

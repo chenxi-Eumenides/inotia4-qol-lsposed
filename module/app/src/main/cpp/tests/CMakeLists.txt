@@ -908,6 +908,8 @@ target_link_options(plugin_export_fixture PRIVATE -Wl,--hash-style=sysv)
 add_executable(symbol_resolver_tests
     test_symbol_resolver.cpp
     ${CPP_DIR}/game/symbols/symbol_resolver.cpp
+    ${CPP_DIR}/game/symbols/module_locator.cpp
+    ${CPP_DIR}/game/symbols/module_symbol_registry.cpp
 )
 target_include_directories(symbol_resolver_tests PRIVATE ${CPP_DIR})
 target_compile_features(symbol_resolver_tests PRIVATE cxx_std_17)

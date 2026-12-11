@@ -43,6 +43,7 @@ enum class QolPortId : uint32_t {
     QOL_PORT_RECIPE_TABLE = 33,
     QOL_PORT_MOVEMENT_INPUT = 34,
     QOL_PORT_COMBAT_MOVE = 35,
+    QOL_PORT_MODULE_SYMBOL = 36,
 };
 
 constexpr QolVersion kQolPortQuestVersion{1, 2};
@@ -76,6 +77,7 @@ constexpr QolVersion kQolPortCustomMapResourceVersion{1, 0};
 constexpr QolVersion kQolPortRecipeTableVersion{1, 0};
 constexpr QolVersion kQolPortMovementInputVersion{1, 3};
 constexpr QolVersion kQolPortCombatMoveVersion{1, 0};
+constexpr QolVersion kQolPortModuleSymbolVersion{1, 0};
 
 struct QolPortRequirement {
     QolPortId id;
@@ -152,6 +154,8 @@ constexpr const char* port_id_name(QolPortId id) {
             return "QOL_PORT_MOVEMENT_INPUT";
         case QolPortId::QOL_PORT_COMBAT_MOVE:
             return "QOL_PORT_COMBAT_MOVE";
+        case QolPortId::QOL_PORT_MODULE_SYMBOL:
+            return "QOL_PORT_MODULE_SYMBOL";
     }
     return "QOL_PORT_UNKNOWN";
 }

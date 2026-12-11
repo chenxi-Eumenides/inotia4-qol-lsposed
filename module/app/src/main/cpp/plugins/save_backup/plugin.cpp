@@ -13,6 +13,7 @@
 #include "../../contracts/world_facts.h"
 #include "../../contracts/game_ports/save_call_port.h"
 #include "../../contracts/game_ports/save_write_port.h"
+#include "../../contracts/game_ports/module_symbol_port.h"
 #include "../../contracts/commands.h"
 #include "../../contracts/runtime_hooks.h"
 #include "../../contracts/ui.h"
@@ -21,6 +22,7 @@
 #include "bundle.h"
 #include "feature.h"
 #include "log.h"
+#include "port/i4save_port.h"
 #include "ui/panel.h"
 
 namespace qol::features::save_backup {
@@ -73,6 +75,10 @@ const contracts::CapabilityRequirement kOptionalHttpRequires[] = {
 const contracts::QolPortRequirement kPorts[] = {
     {contracts::QolPortId::QOL_PORT_SAVE_CALL,
      {contracts::kQolPortSaveCallVersion.major, contracts::kQolPortSaveCallVersion.minor}},
+    // 外挂库（libi4ext）符号解析：i4save 原生导出/导入不持有版本偏移。
+    {contracts::QolPortId::QOL_PORT_MODULE_SYMBOL,
+     {contracts::kQolPortModuleSymbolVersion.major,
+      contracts::kQolPortModuleSymbolVersion.minor}},
 };
 
 // 游戏内备份面板 provider：由 core.ui 容器（设置页「存档备份」动作项）经 ui_panels 打开。
@@ -382,11 +388,13 @@ int plugin_install(contracts::PluginContext& ctx) {
         ui_components_iface == nullptr || save_facts_iface == nullptr || pre_save_iface == nullptr ||
         world_facts_iface == nullptr ||
         ui_confirmation_iface == nullptr || ctx.ports == nullptr ||
-        ctx.port_count != 1 || ctx.ports[0] == nullptr) {
+        ctx.port_count != 2 || ctx.ports[0] == nullptr || ctx.ports[1] == nullptr) {
         save_backup_bind_context(nullptr, nullptr, nullptr, nullptr, 0);
         return 1;
     }
     const auto* save_call = static_cast<const contracts::QolSaveCallPort*>(ctx.ports[0]);
+    const auto* module_symbols =
+        static_cast<const contracts::QolModuleSymbolPort*>(ctx.ports[1]);
     const auto* ui_components = static_cast<const contracts::QolUiComponents*>(ui_components_iface);
     const auto* save_facts = static_cast<const contracts::SaveFactsApi*>(save_facts_iface);
     const auto* pre_save = static_cast<const contracts::SavePreSaveApi*>(pre_save_iface);
@@ -411,7 +419,13 @@ int plugin_install(contracts::PluginContext& ctx) {
                               {contracts::kQolPortSaveCallVersion.major,
                                contracts::kQolPortSaveCallVersion.minor}) ||
         save_call->write.free_data == nullptr || save_call->write.encrypt == nullptr ||
-        save_call->write.mark_stale == nullptr || save_facts->load_data == nullptr ||
+        save_call->write.mark_stale == nullptr ||
+        !contracts::satisfies(module_symbols->abi_version,
+                              {contracts::kQolPortModuleSymbolVersion.major,
+                               contracts::kQolPortModuleSymbolVersion.minor}) ||
+        module_symbols->function_address == nullptr ||
+        module_symbols->setter_flag_address == nullptr ||
+        save_facts->load_data == nullptr ||
         save_facts->slot_exists == nullptr || save_facts->hub_key == nullptr ||
         save_facts->current_slot == nullptr || pre_save->abi.size < sizeof(*pre_save) ||
         !contracts::satisfies({pre_save->abi.major, pre_save->abi.minor},
@@ -459,6 +473,11 @@ int plugin_install(contracts::PluginContext& ctx) {
             g_slot_meta_task = task;
         }
     }
+    // 安装成功后注入 game 层模块符号解析：i4save 原生导出/导入与 restart flag
+    // 都按 soname + 导出名解析，不持有任何版本偏移。
+    const ::save_backup::port::i4save::ModuleSymbols i4_symbols{
+        module_symbols->function_address, module_symbols->setter_flag_address};
+    ::save_backup::port::i4save::set_module_symbols(&i4_symbols);
     return 0;
 }
 
@@ -485,6 +504,7 @@ void plugin_deactivate(contracts::PluginContext& ctx) {
         (void)ctx.sdk->scheduler.remove(g_slot_meta_task);
     }
     g_slot_meta_task = 0;
+    ::save_backup::port::i4save::set_module_symbols(nullptr);
     if (g_pre_save_observer != 0 && g_pre_save_api != nullptr &&
         g_pre_save_api->unregister_observer != nullptr) {
         (void)g_pre_save_api->unregister_observer(ctx.owner_token, g_pre_save_observer);
@@ -579,7 +599,7 @@ const contracts::PluginDescriptor kDescriptor = {
     &plugin_fill_status,
     &plugin_on_resource_ready,
     kPorts,
-    1,
+    static_cast<uint32_t>(sizeof(kPorts) / sizeof(kPorts[0])),
     nullptr, 0,
     kFeatures, 2,
     kSbHttpEndpoints,

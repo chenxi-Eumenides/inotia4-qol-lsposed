@@ -31,6 +31,7 @@
 #include "contracts/game_ports/move_merge_port.h"
 #include "contracts/game_ports/movement_input_port.h"
 #include "contracts/game_ports/combat_move_port.h"
+#include "contracts/game_ports/module_symbol_port.h"
 #include "contracts/game_ports/ports.h"
 #include "game/ops/game_ops_common.h"
 #include "game/state/game_state.h"
@@ -140,6 +141,8 @@ const contracts::QolCharacterWriteOpsPort kCharacterWriteOpsPort{
     nullptr, nullptr, nullptr, nullptr, nullptr};
 const contracts::QolMoveMergePort kMoveMergePort{contracts::kQolMoveMergePortVersion, nullptr,
                                                   nullptr, nullptr};
+const contracts::QolModuleSymbolPort kModuleSymbolPort{
+    contracts::kQolPortModuleSymbolVersion, nullptr, nullptr};
 
 }  // namespace
 
@@ -204,6 +207,7 @@ const contracts::QolCharacterWriteOpsPort& character_write_ops_port() {
     return kCharacterWriteOpsPort;
 }
 const contracts::QolMoveMergePort& move_merge_port() { return kMoveMergePort; }
+const contracts::QolModuleSymbolPort& module_symbol_port() { return kModuleSymbolPort; }
 
 }  // namespace qol::game
 

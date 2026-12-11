@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 namespace save_backup {
@@ -10,17 +11,26 @@ namespace i4save {
 // c18q libi4ext 原生 i4save 包端口。游戏线程/主菜单/无活动槽/screen 等安全时机
 // 检查由调用方（save_backup usecase）负责；本端口只做符号解析与 ABI 调用。
 //
-// ABI（libi4ext.so，v1.45 ELF VMA；符号跨 c18q 版本导出，dlsym 按名解析优先，
-// dlsym 失败时回退 dl_iterate_phdr 基址 + v1.45 偏移）：
+// 符号解析：不持有版本偏移，也不 dlopen/dlsym。save_backup 插件在 install 期把
+// contracts QolModuleSymbolPort 的两个入口经 set_module_symbols 注入，本端口按
+// soname + ELF 导出名解析：
 //   int i4transfer_export(uint32_t slot, const char* dir, char* error, size_t error_cap);
-//       // 0xf154c；成功返回 1，dir 下生成 export_slot{slot+1}.i4save
+//       成功返回 1，dir 下生成 export_slot{slot+1}.i4save
 //   int i4transfer_import(uint32_t slot, const char* dir, const char* key, size_t key_len,
 //                         char* error, size_t error_cap);
-//       // 0xf1cc8；key = HubSave_GetKey() 原串，key_len = strnlen(key, 64) 不含 NUL；
-//       // key 为空/长度 0/>=64 失败；成功返回 1，dir 下放 import_slot{slot+1}.i4save
-//   restart flag：base+0x279180（v1.45 .bss），import 成功后置 1，模块负责清 0。
+//       key = HubSave_GetKey() 原串，key_len = strnlen(key, 64) 不含 NUL；
+//       key 为空/长度 0/>=64 失败；成功返回 1，dir 下放 import_slot{slot+1}.i4save
+// restart flag 无导出符号名：由 i4transfer_require_restart 的 adrp+strb 形态派生地址，
+// import 成功后置 1，模块负责清 0。解析失败一律返回 false，不回退版本偏移。
 
-// 测试注入：传入 ops 后全部调用走 mock；传 nullptr 恢复内置 dlfcn 实现。
+// 插件侧符号解析注入（生命周期：install 期设置，卸载传 nullptr）。
+struct ModuleSymbols {
+    uintptr_t (*function_address)(const char* module_soname, const char* symbol_name);
+    uintptr_t (*flag_address)(const char* module_soname, const char* setter_symbol);
+};
+void set_module_symbols(const ModuleSymbols* symbols);
+
+// 测试注入：传入 ops 后全部调用走 mock；传 nullptr 恢复注入的符号解析实现。
 struct Ops {
     bool (*available)();
     bool (*export_package)(int slot, const std::string& dir, std::string& err);
@@ -35,7 +45,8 @@ bool available();
 bool export_package(int slot, const std::string& dir, std::string& err);
 // key 为 HubSave_GetKey() 原串；key_len 由本端口按 strnlen(key, 64) 计算。
 bool import_package(int slot, const std::string& dir, const char* key, std::string& err);
-// 清 libi4ext restart flag（base+0x279180 写 0）；不可解析/写失败返回 false。
+// 清 libi4ext restart flag（由 i4transfer_require_restart 派生地址后写 0）；
+// 不可解析/写失败返回 false。
 bool clear_restart_flag();
 
 }  // namespace i4save

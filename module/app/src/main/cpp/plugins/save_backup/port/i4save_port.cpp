@@ -1,7 +1,5 @@
 #include "i4save_port.h"
 
-#include <dlfcn.h>
-#include <link.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -17,70 +15,31 @@ namespace i4save {
 namespace {
 
 constexpr const char* kLibName = "libi4ext.so";
-// v1.45 ELF VMA 偏移；dlsym 失败时的兜底解析目标。
-constexpr uintptr_t kExportVma = 0xf154c;
-constexpr uintptr_t kImportVma = 0xf1cc8;
-constexpr uintptr_t kRestartFlagVma = 0x279180;
+constexpr const char* kExportSymbol = "i4transfer_export";
+constexpr const char* kImportSymbol = "i4transfer_import";
+// restart flag 无导出符号名，由置位函数的写入指令派生地址。
+constexpr const char* kRestartSetterSymbol = "i4transfer_require_restart";
 constexpr size_t kMaxKeyLen = 64;
 constexpr size_t kErrBufBytes = 256;
 
-// 符号跨 c18q 版本导出（v1.0/v1.3/v1.45 均有 T i4transfer_export/import），
-// 符号名解析跨小版本稳定；VMA 偏移只在 v1.45 有效，仅作兜底。
+// 符号跨 c18q 版本稳定导出（v1.0/v1.3/v1.45/v1.52 均有 T i4transfer_export/import）；
+// 版本偏移不稳定，v1.45→v1.52 全部漂移，因此不保留任何偏移兜底。
 using ExportFn = int (*)(uint32_t, const char*, char*, size_t);
 using ImportFn = int (*)(uint32_t, const char*, const char*, size_t, char*, size_t);
 
 std::mutex g_mutex;
 const Ops* g_ops = nullptr;
-void* g_i4ext_base = nullptr;       // dl_iterate_phdr 解析结果缓存（load bias）
-bool g_base_resolved = false;
-
-// dl_iterate_phdr 回调：匹配 libi4ext.so 的尾部名字，取 load bias 与最小 p_vaddr。
-// runtime address = bias + (vma - min_p_vaddr)；本库 min p_vaddr=0，等价 bias + vma。
-int phdr_cb(struct dl_phdr_info* info, size_t /*size*/, void* out) {
-    const char* name = info->dlpi_name != nullptr ? info->dlpi_name : "";
-    const char* base_name = std::strrchr(name, '/');
-    base_name = base_name != nullptr ? base_name + 1 : name;
-    if (std::strcmp(base_name, kLibName) != 0) return 0;
-    uintptr_t min_vaddr = ~uintptr_t(0);
-    for (int i = 0; i < info->dlpi_phnum; ++i) {
-        if (info->dlpi_phdr[i].p_type != PT_LOAD) continue;
-        const uintptr_t vaddr = info->dlpi_phdr[i].p_vaddr;
-        if (vaddr < min_vaddr) min_vaddr = vaddr;
-    }
-    if (min_vaddr == ~uintptr_t(0)) return 0;
-    *static_cast<void**>(out) =
-        reinterpret_cast<void*>(static_cast<uintptr_t>(info->dlpi_addr) - min_vaddr);
-    return 1;
-}
-
-void* resolve_base() {
-    std::lock_guard<std::mutex> lk(g_mutex);
-    if (g_base_resolved) return g_i4ext_base;
-    void* base = nullptr;
-    dl_iterate_phdr(phdr_cb, &base);
-    g_i4ext_base = base;
-    g_base_resolved = true;
-    return g_i4ext_base;
-}
-
-void* resolve_symbol(const char* name) { return dlsym(RTLD_DEFAULT, name); }
+ModuleSymbols g_symbols{};
+bool g_symbols_ready = false;
 
 ExportFn resolve_export() {
-    if (void* sym = resolve_symbol("i4transfer_export")) {
-        return reinterpret_cast<ExportFn>(sym);
-    }
-    void* base = resolve_base();
-    if (base == nullptr) return nullptr;
-    return reinterpret_cast<ExportFn>(reinterpret_cast<uintptr_t>(base) + kExportVma);
+    if (!g_symbols_ready || g_symbols.function_address == nullptr) return nullptr;
+    return reinterpret_cast<ExportFn>(g_symbols.function_address(kLibName, kExportSymbol));
 }
 
 ImportFn resolve_import() {
-    if (void* sym = resolve_symbol("i4transfer_import")) {
-        return reinterpret_cast<ImportFn>(sym);
-    }
-    void* base = resolve_base();
-    if (base == nullptr) return nullptr;
-    return reinterpret_cast<ImportFn>(reinterpret_cast<uintptr_t>(base) + kImportVma);
+    if (!g_symbols_ready || g_symbols.function_address == nullptr) return nullptr;
+    return reinterpret_cast<ImportFn>(g_symbols.function_address(kLibName, kImportSymbol));
 }
 
 bool ops_active() { return g_ops != nullptr; }
@@ -90,6 +49,17 @@ bool ops_active() { return g_ops != nullptr; }
 void set_ops_for_test(const Ops* ops) {
     std::lock_guard<std::mutex> lk(g_mutex);
     g_ops = ops;
+}
+
+void set_module_symbols(const ModuleSymbols* symbols) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (symbols == nullptr) {
+        g_symbols = ModuleSymbols{};
+        g_symbols_ready = false;
+        return;
+    }
+    g_symbols = *symbols;
+    g_symbols_ready = symbols->function_address != nullptr;
 }
 
 bool available() {
@@ -151,12 +121,11 @@ bool import_package(int slot, const std::string& dir, const char* key, std::stri
 
 bool clear_restart_flag() {
     if (ops_active()) return g_ops->clear_restart_flag();
-    // restart flag 无符号名，只能按 v1.45 .bss VMA 偏移定位；页对齐后 mprotect(RW)
-    // 兜底（.bss 本身已 RW），写入 0。
-    void* base = resolve_base();
-    if (base == nullptr) return false;
-    const uintptr_t flag_addr =
-        reinterpret_cast<uintptr_t>(base) + kRestartFlagVma;
+    // restart flag 没有导出符号名：由 i4transfer_require_restart 的 adrp+strb 形态派生
+    // 绝对地址（game 层解码并校验归属该模块）。解析失败不回退版本偏移。
+    if (!g_symbols_ready || g_symbols.flag_address == nullptr) return false;
+    const uintptr_t flag_addr = g_symbols.flag_address(kLibName, kRestartSetterSymbol);
+    if (flag_addr == 0) return false;
     const long page = ::sysconf(_SC_PAGESIZE);
     if (page <= 0) return false;
     const uintptr_t page_addr = flag_addr & ~(static_cast<uintptr_t>(page) - 1);
@@ -164,7 +133,8 @@ bool clear_restart_flag() {
                    PROT_READ | PROT_WRITE) != 0) {
         return false;
     }
-    *reinterpret_cast<volatile uint32_t*>(flag_addr) = 0;
+    // 置位函数用 strb（字节写），清零也只写该字节，避免覆盖相邻状态。
+    *reinterpret_cast<volatile uint8_t*>(flag_addr) = 0;
     return true;
 }
 

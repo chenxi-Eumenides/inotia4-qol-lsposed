@@ -426,3 +426,11 @@ target_sources(gamebridge PRIVATE
 target_sources(gamebridge PRIVATE
     infra/panels.cpp
 )
+
+# core.save 钻石探针改用多模块符号解析（game/symbols 模块定位 + ELF .dynsym），
+# 并为插件提供 QOL_PORT_MODULE_SYMBOL（libi4ext 具名导出，不再持有版本偏移）
+target_sources(gamebridge PRIVATE
+    game/symbols/module_locator.cpp
+    game/symbols/module_symbol_registry.cpp
+    game/adapter_ports/module_symbol_port.cpp
+)

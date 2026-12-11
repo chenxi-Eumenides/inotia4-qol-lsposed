@@ -29,8 +29,10 @@
 #include "contracts/game_ports/save_port.h"
 #include "contracts/game_ports/world_port.h"
 #include "contracts/game_ports/combat_move_port.h"
+#include "contracts/game_ports/module_symbol_port.h"
 #include "contracts/ownership.h"
 #include "game/access/patches.h"
+#include "game/adapter_ports/module_symbol_port.h"
 #include "game/access/ptr_slots.h"
 #include "hooks/registry.h"
 #include "hooks/transaction.h"
@@ -348,6 +350,11 @@ bool available_port(contracts::QolPortId id, AvailablePort* out) {
     }
     if (id == contracts::QolPortId::QOL_PORT_COMBAT_MOVE) {
         const auto& port = qol::game::combat_move_port();
+        if (out != nullptr) *out = AvailablePort{id, port.abi_version, &port};
+        return true;
+    }
+    if (id == contracts::QolPortId::QOL_PORT_MODULE_SYMBOL) {
+        const auto& port = qol::game::module_symbol_port();
         if (out != nullptr) *out = AvailablePort{id, port.abi_version, &port};
         return true;
     }
