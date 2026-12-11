@@ -426,6 +426,10 @@ bool PopupHost::top_is(const char* panel_id) const {
            std::strcmp(stack_[stack_size_ - 1].provider->panel_id, panel_id) == 0;
 }
 
+bool PopupHost::is_opening(const char* panel_id) const {
+    return push_pending_ && top_is(panel_id);
+}
+
 bool PopupHost::close(const char* panel_id, bool main_thread) {
     main_thread_ = main_thread;
     if (!main_thread || panel_id == nullptr || stack_size_ == 0) return false;

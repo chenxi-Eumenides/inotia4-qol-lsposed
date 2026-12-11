@@ -146,7 +146,10 @@ bool close_top() {
 void prune_inactive_top() {
     while (g_depth > 0) {
         const contracts::PanelProviderSpec* provider = provider_at(g_depth - 1);
-        if (provider == nullptr || provider->active == nullptr || provider->active()) break;
+        if (provider == nullptr) break;
+        const bool opening = g_popup_host != nullptr && provider->panel_id != nullptr &&
+                             g_popup_host->is_opening(provider->panel_id);
+        if (opening || provider->active == nullptr || provider->active()) break;
         drop_top();
     }
 }

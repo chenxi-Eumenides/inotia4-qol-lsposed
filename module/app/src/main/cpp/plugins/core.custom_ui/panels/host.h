@@ -55,6 +55,8 @@ public:
     // 宿主内部栈顶是否仍是该面板：close() 返回 true 但栈顶未变 = 延迟关闭已排队
     // （快照守卫），面板尚未真正关闭；调用方（panels/stack）据此不提前弹自己的栈记录。
     bool top_is(const char* panel_id) const;
+    // push 命令仍在队列、provider 尚未 enter：逻辑栈不能把它当成 stale provider 剔除。
+    bool is_opening(const char* panel_id) const;
 
     const contracts::QolPopupStateHooks* dispatchers_for_test() const;
     const char* current_panel_for_test() const;
