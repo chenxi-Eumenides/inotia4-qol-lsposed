@@ -988,6 +988,33 @@ int main() {
         descriptor.on_disabled(context);
     }
 
+    // 新档 SAVE_Save 内联确认：RenderPre 暂停（菜单/教程战斗）时，保存入口必须
+    // 同步补一次 kBeginNew confirm，否则 pending 永远不收敛、save 被 bypass 拒绝。
+    {
+        descriptor.on_enabled(context);
+        g_adapter_world_ready = 1;
+        const auto& hooks = qol_runtime_hooks();
+        uint64_t new_token = 0;
+        CHECK(hooks.save_transition_begin_thunk(1, 1, &new_token) && new_token != 0);
+        qol::features::core_save::TransitionResult before{};
+        CHECK(qol::features::core_save::save_transition_query(new_token, &before).ok == kQolOk);
+        CHECK(before.state == qol::features::core_save::TransitionResultState::kInProgress);
+        const auto save_save = reinterpret_cast<int (*)()>(
+            qol::features::core_save::plugin_descriptor().resources[0].handler);
+        // 不跑 render_task：模拟 RenderPre 暂停；save 入口内联确认后仍因 fake
+        // adapter 未绑定原版而返回 0。
+        CHECK(save_save() == 0);
+        qol::features::core_save::TransitionResult after{};
+        CHECK(qol::features::core_save::save_transition_query(new_token, &after).ok == kQolOk);
+        CHECK(after.state == qol::features::core_save::TransitionResultState::kReady);
+        QolSlotSession confirmed_session{-1, 0, 0};
+        CHECK(succeeded(qol::features::core_save::slot_data_api().session(&confirmed_session)));
+        CHECK(confirmed_session.state ==
+              static_cast<uint32_t>(QolSlotSessionState::kReady));
+        g_adapter_world_ready = 0;
+        descriptor.on_disabled(context);
+    }
+
     descriptor.deactivate(context);
     CHECK(g_result_handler == nullptr);
     qol::host::owner_identity_reset_for_test();

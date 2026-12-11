@@ -667,12 +667,48 @@ int save_save_wrapper() {
         return 0;
     }
     contracts::QolSlotSession session{-1, 0, 0};
-    const bool ready = contracts::succeeded(slot_data_api().session(&session)) &&
-                       session.state == static_cast<uint32_t>(
-                           contracts::QolSlotSessionState::kReady) &&
-                       save_coordinator_installed();
+    bool ready = contracts::succeeded(slot_data_api().session(&session)) &&
+                 session.state == static_cast<uint32_t>(contracts::QolSlotSessionState::kReady) &&
+                 save_coordinator_installed();
     CS_LOG_INFO(kCoreSaveLogDomain, "diag save_enter caller=%p slot=%d state=%u ready=%d",
                 __builtin_return_address(0), session.slot, session.state, ready ? 1 : 0);
+    if (!ready) {
+        // 新档确认依赖 RenderPre observe；但玩家通常在新档后立刻打开游戏菜单点保存，
+        // 菜单会暂停 RenderPre，observe 永远不执行，kBeginNew 一直 pending，SAVE_Save
+        // 被 bypass_lease 拒绝，i4 newrun 也永远不落盘。这里在 SAVE_Save 主线程入口
+        // 用同一 Adapter 状态同步补一次确认，确认成功后继续本次普通保存。
+        uint64_t confirm_token = 0;
+        int32_t confirm_target = -1;
+        uint32_t confirm_kind = 0;
+        if (save_transition_pending_info(&confirm_token, &confirm_target, &confirm_kind) &&
+            confirm_kind == static_cast<uint32_t>(TransitionKind::kBeginNew) &&
+            g_save_tx != nullptr && g_save_tx->read_state != nullptr) {
+            contracts::QolSaveAdapterState st{};
+            st.size = sizeof(st);
+            const auto state_rc = g_save_tx->read_state(g_save_tx->adapter_ctx, &st);
+            if (contracts::succeeded(state_rc) && st.world_ready != 0 &&
+                st.current_slot == confirm_target) {
+                const auto confirmed = save_transition_confirm(confirm_token, confirm_target);
+                CS_LOG_INFO(kCoreSaveLogDomain,
+                            "diag save_confirm_new token=%llu slot=%d code=%d result=%s",
+                            static_cast<unsigned long long>(confirm_token), confirm_target,
+                            confirmed.code,
+                            contracts::succeeded(confirmed) ? "ready" : "failed");
+                if (contracts::succeeded(confirmed)) {
+                    session = contracts::QolSlotSession{-1, 0, 0};
+                    ready = contracts::succeeded(slot_data_api().session(&session)) &&
+                            session.state == static_cast<uint32_t>(
+                                contracts::QolSlotSessionState::kReady) &&
+                            save_coordinator_installed();
+                }
+            } else {
+                CS_LOG_INFO(kCoreSaveLogDomain,
+                            "diag save_confirm_new token=%llu slot=%d skipped code=%d world_ready=%u current=%d",
+                            static_cast<unsigned long long>(confirm_token), confirm_target,
+                            state_rc.code, st.world_ready, st.current_slot);
+            }
+        }
+    }
     if (!ready) {
         // c18q 诊断（DEBUG，默认关闭）：0x129f24 NOP 与源码注释不一致，待确认变体在
         // session 非 ready 时 SAVE_Save 的真实行为。两行区分事实：本行=wrapper 被调用，
