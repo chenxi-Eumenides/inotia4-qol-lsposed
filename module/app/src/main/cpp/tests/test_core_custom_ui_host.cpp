@@ -98,7 +98,7 @@ bool set_process_info(void*, int32_t process, int32_t state_id) {
     ++g_process_calls;
     g_last_process = process;
     g_last_state_id = state_id;
-    if (process == 1) {
+    if (process == 1 || process == 2) {
         ++g_popup_count;
         g_popup_top = 0x9999;
     } else if (process == 3) {

@@ -222,7 +222,12 @@ bool PopupHost::enqueue_push() {
     // 先置位再发命令：游戏可能在 set_process_info 内同步回调 enter，enter 末尾的
     // settle 不能再补发一次 push。
     push_pending_ = true;
-    if (!hooks_.set_process_info(hooks_.context, 1, popup_entry_.state_id)) {
+    // pop 已排队时使用 process=2（push+process）：游戏的 UI_SetPopupProcessInfo 对
+    // 队首同 state 的 process=1 会去重；若旧 push 还在队首，再用 process=1 的 push
+    // 会被静默丢掉，导致 pop 后不重新打开。process=2 不与队首 process=1 相同，
+    // 因而能稳定排在 pop 之后。
+    const int32_t process = pop_pending_ ? 2 : 1;
+    if (!hooks_.set_process_info(hooks_.context, process, popup_entry_.state_id)) {
         push_pending_ = false;
         return false;
     }

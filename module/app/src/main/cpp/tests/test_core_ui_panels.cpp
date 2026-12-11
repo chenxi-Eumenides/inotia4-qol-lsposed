@@ -217,7 +217,7 @@ QolResult pf_restore(qol::contracts::QolPopupStateEntry* entry) {
     return qol::contracts::ok();
 }
 QolResult pf_set_process_info(int32_t process, int32_t state_id) {
-    if (process == 1) {
+    if (process == 1 || process == 2) {
         ++g_pf_pushes;
         if (state_id != 21) return qol::contracts::error(kQolErrInvalidArgument, "state", 7);
         ++g_pf_game_count;
