@@ -278,15 +278,21 @@ void PopupHost::settle() {
         push_pending_ = false;
         pop_pending_ = false;
     }
-    if (pop_pending_ && rows.our_index < 0) pop_pending_ = false;
+    bool pop_completed = false;
+    if (pop_pending_ && rows.our_index < 0) {
+        pop_pending_ = false;
+        pop_completed = true;
+    }
 
     if (stack_size_ == 0) {
         if (rows.our_index >= 0 && rows.our_top && close_deferred_ &&
             !pop_pending_ && !push_pending_) {
             // 关闭时我们的行被游戏 popup 压住，现在回到栈顶：补发 pop。
             (void)enqueue_pop();
-        } else if (rows.our_index < 0) {
-            release_lease_if_safe("settle_closed");
+        } else if (pop_completed) {
+            // 只有我们主动发出的 pop 已落地才归还 lease；单纯“行暂时不在”可能只是
+            // push 命令尚未被游戏处理，提前 restore 会让后续 push 打开原版面板。
+            release_lease_if_safe("pop_complete");
         }
         return;
     }
@@ -398,6 +404,7 @@ bool PopupHost::open(const contracts::PanelProviderSpec& provider, bool main_thr
         log_open_failure(provider, "provider_rejected");
         --stack_size_;
         stack_[stack_size_] = {};
+        if (stack_size_ == 0) release_lease_if_safe("open_failed");
         return false;
     }
     if (!enqueue_push()) {
@@ -405,6 +412,7 @@ bool PopupHost::open(const contracts::PanelProviderSpec& provider, bool main_thr
         provider.close();
         --stack_size_;
         stack_[stack_size_] = {};
+        if (stack_size_ == 0) release_lease_if_safe("open_failed");
         return false;
     }
     // 新行首次出现时保存当前画面，供 RestoreLCD 首帧使用。
