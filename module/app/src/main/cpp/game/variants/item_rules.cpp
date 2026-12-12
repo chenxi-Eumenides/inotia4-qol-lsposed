@@ -18,9 +18,11 @@ using contracts::QolItemVariantView;
 // ---- C18Q v1.52 规则数据：显式 ID 表，不依赖连续性 ----
 
 constexpr uint16_t kC18QApplyIds[] = {
-    1018, 1019, 1020, 1021, 1022, 1023, 1024, 1025, 1026, 1027, 1028,
+    1018, 1019, 1020, 1022, 1023, 1024, 1025, 1026, 1027, 1028,
     1029, 1030, 1031, 1032, 1033, 1034, 1098, 1102, 1103, 1104,
 };
+
+constexpr uint16_t kC18QGemRemoverIds[] = {1021};
 
 constexpr uint16_t kC18QJewelBodyIds[] = {1035};
 
@@ -45,6 +47,19 @@ constexpr QolItemRuleView kC18QApplyRule{
     0,
     0,
     "应用材料",
+    nullptr,
+};
+
+constexpr QolItemRuleView kC18QGemRemoverRule{
+    sizeof(QolItemRuleView),
+    contracts::kItemRuleHasTypeOverride | contracts::kItemRuleHasSemantics |
+        contracts::kItemRuleHasPlacement | contracts::kItemRuleHasUiText,
+    QolItemType::kGemRemover,
+    contracts::kItemSemanticGemRemover,
+    -1, 0, 0,
+    0,
+    0,
+    "宝石拆卸器",
     nullptr,
 };
 
@@ -93,6 +108,9 @@ constexpr ItemRuleDef kC18QRules[] = {
     {{kC18QApplyIds, static_cast<uint32_t>(sizeof(kC18QApplyIds) /
                                            sizeof(kC18QApplyIds[0]))},
      kC18QApplyRule},
+    {{kC18QGemRemoverIds, static_cast<uint32_t>(sizeof(kC18QGemRemoverIds) /
+                                                 sizeof(kC18QGemRemoverIds[0]))},
+     kC18QGemRemoverRule},
     {{kC18QJewelBodyIds, static_cast<uint32_t>(sizeof(kC18QJewelBodyIds) /
                                                sizeof(kC18QJewelBodyIds[0]))},
      kC18QJewelBodyRule},
@@ -174,6 +192,7 @@ constexpr VariantApplyRoute kC18QApplyRoutes[] = {
     {1018, VariantApplyAction::kMaintenance, 0},
     {1019, VariantApplyAction::kMaintenance, 1},
     {1020, VariantApplyAction::kMaintenance, 2},
+    {1021, VariantApplyAction::kGemRemove, 0},
     {1022, VariantApplyAction::kPrefixApply, 1},
     {1023, VariantApplyAction::kPrefixApply, 2},
     {1024, VariantApplyAction::kPrefixApply, 3},
@@ -187,6 +206,8 @@ constexpr VariantApplyRoute kC18QApplyRoutes[] = {
     {1032, VariantApplyAction::kPrefixApply, 11},
     {1033, VariantApplyAction::kPrefixApply, 12},
     {1034, VariantApplyAction::kPrefixApply, 13},
+    {1096, VariantApplyAction::kGemEnhance, 0},
+    {1097, VariantApplyAction::kGemEnhance, 0},
     {1098, VariantApplyAction::kPrefixRandom, -1},
     {1102, VariantApplyAction::kPrefixClean, 0},
     {1103, VariantApplyAction::kPrefixBreak, 0},

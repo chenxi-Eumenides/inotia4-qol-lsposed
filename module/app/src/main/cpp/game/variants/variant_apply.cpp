@@ -32,6 +32,26 @@ bool variant_apply_can_apply(const void* target, const void* material, int32_t* 
         static_cast<uint16_t>(category));
     if (route == nullptr) return false;
 
+    if (route->action == VariantApplyAction::kGemRemove) {
+        int32_t allowed = 0;
+        const QolResult result = item_extras_port().read.gem_remove_preflight(
+            const_cast<void*>(target), const_cast<void*>(material), &allowed);
+        if (!contracts::succeeded(result)) return false;
+        *out_allowed = allowed != 0 ? 1 : 0;
+        return true;
+    }
+    if (route->action == VariantApplyAction::kGemEnhance) {
+        const int target_id = attr_item_category(target);
+        const int material_id = attr_item_category(material);
+        if (target_id < 0 || material_id < 0) return false;
+        int32_t match = 0;
+        const QolResult result = item_extras_port().read.gem_drag_match(
+            target_id, material_id, &match);
+        if (!contracts::succeeded(result)) return false;
+        *out_allowed = match != 0 ? 1 : 0;
+        return true;
+    }
+
     if (route->action == VariantApplyAction::kMaintenance) {
         if (!item_is_real_equip(target)) {
             *out_allowed = 0;
@@ -61,6 +81,8 @@ bool variant_apply_can_apply(const void* target, const void* material, int32_t* 
             *out_allowed = prefix_id != 0 ? 1 : 0;
             return true;
         case VariantApplyAction::kMaintenance:
+        case VariantApplyAction::kGemRemove:
+        case VariantApplyAction::kGemEnhance:
             break;
     }
     return false;
@@ -94,13 +116,19 @@ bool variant_apply_apply(void* target, void* material, int32_t* out_ok) {
         case VariantApplyAction::kMaintenance:
             result = extras.apply_durability(target, &ok);
             break;
+        case VariantApplyAction::kGemRemove:
+        case VariantApplyAction::kGemEnhance:
+            result = extras.gem_drag_apply(target, material, &ok);
+            break;
     }
     if (!contracts::succeeded(result)) return false;
 
     *out_ok = ok != 0 ? 1 : 0;
     QOL_LOG_SEAM_INFO(kQolLogDomainCore, "variant_apply run id=%d action=%d ok=%d",
                  category, static_cast<int>(route->action), *out_ok);
-    if (*out_ok != 0) {
+    // 拆卸器永久保留；强化卷由本层按原版 ApplyStuff 语义消耗。
+    const bool qol_consumes = route->action != VariantApplyAction::kGemRemove;
+    if (*out_ok != 0 && qol_consumes) {
         // 与原版 ApplyStuff 一致：成功后消耗一个材料。消耗经 INVEN_ConsumeItem，
         // core.inventory 的 storage hook 会记录 token 的消耗状态。
         (void)extras.consume_item(material);

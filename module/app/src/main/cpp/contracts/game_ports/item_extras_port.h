@@ -19,6 +19,10 @@ struct QolItemExtrasReadApi {
     QolResult (*apply_durability)(void* item, int32_t* out_ok);
     // INVEN_ConsumeItem：按物品指针消耗 1 个（与原版 ApplyStuff 同路）。
     QolResult (*consume_item)(void* item);
+    // libi4ext 宝石拖动：只查询/应用，不复制宝石规则。
+    QolResult (*gem_remove_preflight)(void* target, void* material, int32_t* out_allowed);
+    QolResult (*gem_drag_match)(int32_t target_id, int32_t material_id, int32_t* out_match);
+    QolResult (*gem_drag_apply)(void* target, void* material, int32_t* out_ok);
 };
 
 struct QolItemExtrasPort {

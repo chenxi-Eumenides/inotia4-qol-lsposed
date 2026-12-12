@@ -71,6 +71,39 @@ PrefixFns prefix_fns() {
 QolResult prefix_unavailable() {
     return contracts::error(kQolErrUnsupported, "variant prefix api unavailable", 31);
 }
+
+using GemDragFn = int (*)(void*, void*);
+using GemMatchFn = int (*)(int, int);
+
+struct GemFns {
+    GemDragFn remove_preflight = nullptr;
+    GemMatchFn drag_match = nullptr;
+    GemDragFn drag_apply = nullptr;
+};
+
+GemFns gem_fns() {
+    static std::mutex mutex;
+    static GemFns cached{};
+    static bool attempted = false;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (attempted) return cached;
+    const uintptr_t remove_preflight = qol::game::symbols::module_function(
+        "libi4ext.so", "i4x_gemremove_preflight");
+    const uintptr_t drag_match = qol::game::symbols::module_function(
+        "libi4ext.so", "i4gem_drag_match");
+    const uintptr_t drag_apply = qol::game::symbols::module_function(
+        "libi4ext.so", "i4x_gem_drag_apply");
+    if (remove_preflight == 0 || drag_match == 0 || drag_apply == 0) return cached;
+    cached.remove_preflight = reinterpret_cast<GemDragFn>(remove_preflight);
+    cached.drag_match = reinterpret_cast<GemMatchFn>(drag_match);
+    cached.drag_apply = reinterpret_cast<GemDragFn>(drag_apply);
+    attempted = true;
+    return cached;
+}
+
+QolResult gem_unavailable() {
+    return contracts::error(kQolErrUnsupported, "variant gem api unavailable", 29);
+}
 }  // namespace
 
 QolResult read_prefix_apply(void* item, int32_t prefix_id, int32_t* out_ok) {
@@ -154,10 +187,42 @@ QolResult read_consume_item(void* item) {
     return contracts::ok();
 }
 
+QolResult read_gem_remove_preflight(void* target, void* material, int32_t* out_allowed) {
+    if (target == nullptr || material == nullptr || out_allowed == nullptr) {
+        return error_result(kQolErrInvalidArgument, "invalid gem remove args");
+    }
+    *out_allowed = 0;
+    const GemFns fns = gem_fns();
+    if (fns.remove_preflight == nullptr) return gem_unavailable();
+    *out_allowed = fns.remove_preflight(target, material) != 0 ? 1 : 0;
+    return contracts::ok();
+}
+
+QolResult read_gem_drag_match(int32_t target_id, int32_t material_id, int32_t* out_match) {
+    if (out_match == nullptr) return error_result(kQolErrInvalidArgument, "invalid gem match args");
+    *out_match = 0;
+    const GemFns fns = gem_fns();
+    if (fns.drag_match == nullptr) return gem_unavailable();
+    *out_match = fns.drag_match(target_id, material_id);
+    return contracts::ok();
+}
+
+QolResult read_gem_drag_apply(void* target, void* material, int32_t* out_ok) {
+    if (target == nullptr || material == nullptr || out_ok == nullptr) {
+        return error_result(kQolErrInvalidArgument, "invalid gem apply args");
+    }
+    *out_ok = 0;
+    const GemFns fns = gem_fns();
+    if (fns.drag_apply == nullptr) return gem_unavailable();
+    *out_ok = fns.drag_apply(target, material) != 0 ? 1 : 0;
+    return contracts::ok();
+}
+
 const contracts::QolItemExtrasPort kPort{
     contracts::kQolPortItemExtrasVersion,
     {&read_ability_level, &read_prefix_query, &read_prefix_apply, &read_prefix_random,
-     &read_prefix_clean, &read_prefix_break, &read_apply_durability, &read_consume_item},
+     &read_prefix_clean, &read_prefix_break, &read_apply_durability, &read_consume_item,
+     &read_gem_remove_preflight, &read_gem_drag_match, &read_gem_drag_apply},
 };
 
 }  // namespace

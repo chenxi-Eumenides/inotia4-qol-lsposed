@@ -37,6 +37,8 @@ enum class VariantApplyAction : uint8_t {
     kPrefixClean,
     kPrefixBreak,
     kMaintenance,
+    kGemRemove,
+    kGemEnhance,
 };
 
 struct VariantApplyRoute {

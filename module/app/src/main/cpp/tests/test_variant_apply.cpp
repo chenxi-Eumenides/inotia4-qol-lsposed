@@ -20,6 +20,10 @@ bool g_apply_ok = true;
 int32_t g_last_prefix_arg = -1;
 int32_t g_consumed = 0;
 int32_t g_durability_calls = 0;
+int32_t g_gem_remove_calls = 0;
+int32_t g_gem_apply_calls = 0;
+int32_t g_gem_match = 0;
+int32_t g_gem_preflight = 0;
 int32_t g_clean_calls = 0;
 int32_t g_break_calls = 0;
 int32_t g_random_calls = 0;
@@ -60,10 +64,25 @@ QolResult fake_consume(void*) {
     ++g_consumed;
     return contracts::ok();
 }
+QolResult fake_gem_remove_preflight(void*, void*, int32_t* out) {
+    ++g_gem_remove_calls;
+    *out = g_gem_preflight;
+    return contracts::ok();
+}
+QolResult fake_gem_drag_match(int32_t, int32_t, int32_t* out) {
+    *out = g_gem_match;
+    return contracts::ok();
+}
+QolResult fake_gem_drag_apply(void*, void*, int32_t* out) {
+    ++g_gem_apply_calls;
+    *out = g_apply_ok ? 1 : 0;
+    return contracts::ok();
+}
 const contracts::QolItemExtrasPort kFakePort{
     contracts::kQolPortItemExtrasVersion,
     {nullptr, &fake_prefix_query, &fake_prefix_apply, &fake_prefix_random,
-     &fake_prefix_clean, &fake_prefix_break, &fake_apply_durability, &fake_consume},
+     &fake_prefix_clean, &fake_prefix_break, &fake_apply_durability, &fake_consume,
+     &fake_gem_remove_preflight, &fake_gem_drag_match, &fake_gem_drag_apply},
 };
 
 void reset() {
@@ -75,6 +94,10 @@ void reset() {
     g_last_prefix_arg = -1;
     g_consumed = 0;
     g_durability_calls = 0;
+    g_gem_remove_calls = 0;
+    g_gem_apply_calls = 0;
+    g_gem_match = 0;
+    g_gem_preflight = 0;
     g_clean_calls = 0;
     g_break_calls = 0;
     g_random_calls = 0;
@@ -156,6 +179,33 @@ int main() {
     assert(variant_apply_can_apply(target, material, &out));
     assert(out == 0);
     assert(!variant_apply_apply(target, material, &ok));
+
+    reset();
+    g_category = 1021;  // 宝石拆卸器：预判 + 变体应用，不自行消耗。
+    g_gem_preflight = 1;
+    assert(variant_apply_can_apply(target, material, &out));
+    assert(out == 1);
+    assert(variant_apply_apply(target, material, &ok));
+    assert(ok == 1);
+    assert(g_gem_remove_calls == 1);
+    assert(g_gem_apply_calls == 1);
+    assert(g_consumed == 0);
+
+    reset();
+    g_category = 1096;  // 宝石强化卷：目标宝石匹配由变体判定。
+    g_gem_match = 1;
+    assert(variant_apply_can_apply(target, material, &out));
+    assert(out == 1);
+    assert(variant_apply_apply(target, material, &ok));
+    assert(ok == 1);
+    assert(g_gem_apply_calls == 1);
+    assert(g_consumed == 1);
+
+    reset();
+    g_category = 1096;
+    g_gem_match = 0;
+    assert(variant_apply_can_apply(target, material, &out));
+    assert(out == 0);
 
     reset();
     g_category = 28;  // 原生宝石：不能被符文拦截，必须回退原生。
