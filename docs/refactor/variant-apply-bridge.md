@@ -36,6 +36,8 @@
   - 上述成功消耗均经 `INVEN_ConsumeItem`。
 - 未命中路由、变体接口不可用、非 C18Q：返回 false，调用方回退原生。
 - 扩展背包的 save/token/consume 协调不变；模块不新增物品效果判断。
+- 新增 `plugins/apply_stuff`：以入口 hook 桥接原生 `UIEquip_IsApplyStuff` / `UIEquip_ApplyStuff`，未命中变体路由时调用 backup。原版袋和扩展袋因此走同一份变体分支。
+- 插件不直接依赖 game 层：`QOL_PORT_ITEM_EXTRAS` 追加 `variant_apply_can/apply`，由 game adapter 转发到 `variant_apply`。
 
 ## 路由表
 
@@ -70,6 +72,7 @@ Unsupported，桥回退原生。未加载时不缓存否定结果，后续调用
 
 ## 生效范围与条件
 
+- 原版袋/装备槽：经 `apply_stuff` 插件的原生 `UIEquip_*` 入口 hook；
 - 扩展背包内部同袋物品→物品 apply；
 - 扩展背包源→外部目标/装备槽 apply；
 - 前置条件沿用扩展背包：同袋、源为 apply 材料、句柄/控件一致、`can_apply_stuff` 为真、

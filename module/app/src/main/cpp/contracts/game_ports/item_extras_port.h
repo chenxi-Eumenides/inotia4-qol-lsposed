@@ -23,6 +23,9 @@ struct QolItemExtrasReadApi {
     QolResult (*gem_remove_preflight)(void* target, void* material, int32_t* out_allowed);
     QolResult (*gem_drag_match)(int32_t target_id, int32_t material_id, int32_t* out_match);
     QolResult (*gem_drag_apply)(void* target, void* material, int32_t* out_ok);
+    // 变体 apply 统一桥；未处理返回 kQolErrNotFound，调用方回退原生。
+    QolResult (*variant_apply_can)(const void* target, const void* material, int32_t* out_allowed);
+    QolResult (*variant_apply_apply)(void* target, void* material, int32_t* out_ok);
 };
 
 struct QolItemExtrasPort {

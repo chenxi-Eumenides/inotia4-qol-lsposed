@@ -6,6 +6,7 @@
 #include "game/access/attr_range_ui.h"
 #include "game/access/game_access.h"
 #include "game/symbols/module_symbol_registry.h"
+#include "game/variants/variant_apply.h"
 
 #include <mutex>
 
@@ -218,11 +219,36 @@ QolResult read_gem_drag_apply(void* target, void* material, int32_t* out_ok) {
     return contracts::ok();
 }
 
+QolResult read_variant_apply_can(const void* target, const void* material, int32_t* out_allowed) {
+    if (target == nullptr || material == nullptr || out_allowed == nullptr) {
+        return error_result(kQolErrInvalidArgument, "invalid variant apply args");
+    }
+    int32_t allowed = 0;
+    if (!qol::game::variant_apply_can_apply(target, material, &allowed)) {
+        return error_result(kQolErrNotFound, "variant apply not handled");
+    }
+    *out_allowed = allowed;
+    return contracts::ok();
+}
+
+QolResult read_variant_apply_apply(void* target, void* material, int32_t* out_ok) {
+    if (target == nullptr || material == nullptr || out_ok == nullptr) {
+        return error_result(kQolErrInvalidArgument, "invalid variant apply args");
+    }
+    int32_t ok = 0;
+    if (!qol::game::variant_apply_apply(target, material, &ok)) {
+        return error_result(kQolErrNotFound, "variant apply not handled");
+    }
+    *out_ok = ok;
+    return contracts::ok();
+}
+
 const contracts::QolItemExtrasPort kPort{
     contracts::kQolPortItemExtrasVersion,
     {&read_ability_level, &read_prefix_query, &read_prefix_apply, &read_prefix_random,
      &read_prefix_clean, &read_prefix_break, &read_apply_durability, &read_consume_item,
-     &read_gem_remove_preflight, &read_gem_drag_match, &read_gem_drag_apply},
+     &read_gem_remove_preflight, &read_gem_drag_match, &read_gem_drag_apply,
+     &read_variant_apply_can, &read_variant_apply_apply},
 };
 
 }  // namespace

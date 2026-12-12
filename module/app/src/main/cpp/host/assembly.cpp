@@ -44,6 +44,7 @@
 #include "plugins/attribute_quality/plugin.h"
 #include "plugins/attribute_range_display/plugin.h"
 #include "plugins/autosell/plugin.h"
+#include "plugins/apply_stuff/plugin.h"
 #include "plugins/item_editor/plugin.h"
 #include "plugins/settings/plugin.h"
 #include "plugins/core.custom_ui/plugin.h"
@@ -281,6 +282,8 @@ constexpr BuiltInPlugin kBuiltInPlugins[] = {
                         features::core_inventory::kResourceCount),
     with_resource_count(&features::core_item::plugin_descriptor,
                         features::core_item::kResourceCount),
+    with_resource_count(&features::apply_stuff::plugin_descriptor,
+                        features::apply_stuff::kResourceCount),
     {&features::core_ui_state::plugin_descriptor},
     with_resource_count(&features::push_all::plugin_descriptor,
                         features::push_all::kResourceCount),
