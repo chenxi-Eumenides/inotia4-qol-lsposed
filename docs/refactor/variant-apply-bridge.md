@@ -24,9 +24,9 @@
 `extension_bag_write_port` 中作为**前置桥**：
 
 - `variant_apply_can_apply(target, material)`：
-  - 仅 C18Q；
+  - 通过 `resolve_variant_apply_route(item_id)` 查当前 `VariantProfile`，不再按 `GameSeries` 写分支；
   - 先调用 `i4mod_rune_query`；符文一律返回“不可 apply”，让拖动退回移动/交换；
-  - 按显式 ID 表找变体入口；
+  - 路由表放在 `VariantProfile` 内，apply 桥只查 profile；
   - 前缀类调用 `i4mod_prefix_query` 读目标状态：空前缀才可应用，非空才可清洗/破限；
   - 保养套装只要求目标为真实装备。
 - `variant_apply_apply(target, material)`：
@@ -37,6 +37,9 @@
 - 扩展背包的 save/token/consume 协调不变；模块不新增物品效果判断。
 
 ## 路由表
+
+表位于 `game/variants/item_rules.cpp` 的 C18Q `VariantProfile`，由
+`resolve_variant_apply_route` 查询；`variant_apply` 不含 C18Q 分支。
 
 | ID | 入口 | 参数 |
 |---|---|---|

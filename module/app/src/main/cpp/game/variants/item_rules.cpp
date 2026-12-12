@@ -170,23 +170,49 @@ constexpr QolItemVariantView kDefaultView = make_variant_view(false, 5, 5, 0, 0,
 constexpr QolItemVariantView kC18View = make_variant_view(true, 4, 6, 1, 1, 1, 0, 1);
 constexpr QolItemVariantView kC18QView = make_variant_view(true, 5, 5, 0, 0, 0, 1, 0);
 
+constexpr VariantApplyRoute kC18QApplyRoutes[] = {
+    {1018, VariantApplyAction::kMaintenance, 0},
+    {1019, VariantApplyAction::kMaintenance, 1},
+    {1020, VariantApplyAction::kMaintenance, 2},
+    {1022, VariantApplyAction::kPrefixApply, 1},
+    {1023, VariantApplyAction::kPrefixApply, 2},
+    {1024, VariantApplyAction::kPrefixApply, 3},
+    {1025, VariantApplyAction::kPrefixApply, 4},
+    {1026, VariantApplyAction::kPrefixApply, 5},
+    {1027, VariantApplyAction::kPrefixApply, 6},
+    {1028, VariantApplyAction::kPrefixApply, 7},
+    {1029, VariantApplyAction::kPrefixApply, 8},
+    {1030, VariantApplyAction::kPrefixApply, 9},
+    {1031, VariantApplyAction::kPrefixApply, 10},
+    {1032, VariantApplyAction::kPrefixApply, 11},
+    {1033, VariantApplyAction::kPrefixApply, 12},
+    {1034, VariantApplyAction::kPrefixApply, 13},
+    {1098, VariantApplyAction::kPrefixRandom, -1},
+    {1102, VariantApplyAction::kPrefixClean, 0},
+    {1103, VariantApplyAction::kPrefixBreak, 0},
+};
+
 struct VariantProfile {
     QolItemVariantView view;
     const ItemRuleDef* rules;
     uint32_t rule_count;
+    const VariantApplyRoute* apply_routes;
+    uint32_t apply_route_count;
 };
 
-constexpr VariantProfile kDefaultProfile{kDefaultView, nullptr, 0};
-constexpr VariantProfile kC18Profile{kC18View, nullptr, 0};
+constexpr VariantProfile kDefaultProfile{kDefaultView, nullptr, 0, nullptr, 0};
+constexpr VariantProfile kC18Profile{kC18View, nullptr, 0, nullptr, 0};
 constexpr VariantProfile kC18QProfile{
     kC18QView, kC18QRules,
-    static_cast<uint32_t>(sizeof(kC18QRules) / sizeof(kC18QRules[0]))};
+    static_cast<uint32_t>(sizeof(kC18QRules) / sizeof(kC18QRules[0])),
+    kC18QApplyRoutes,
+    static_cast<uint32_t>(sizeof(kC18QApplyRoutes) / sizeof(kC18QApplyRoutes[0]))};
 constexpr VariantProfile kMonsterProfile{
     kDefaultView, kMonsterRules,
-    static_cast<uint32_t>(sizeof(kMonsterRules) / sizeof(kMonsterRules[0]))};
+    static_cast<uint32_t>(sizeof(kMonsterRules) / sizeof(kMonsterRules[0])), nullptr, 0};
 constexpr VariantProfile kRampageProfile{
     kDefaultView, kRampageRules,
-    static_cast<uint32_t>(sizeof(kRampageRules) / sizeof(kRampageRules[0]))};
+    static_cast<uint32_t>(sizeof(kRampageRules) / sizeof(kRampageRules[0])), nullptr, 0};
 
 const VariantProfile& profile_for(GameSeries series) {
     switch (series) {
@@ -361,6 +387,25 @@ bool is_gem_remover_category(GameSeries series, int category) {
         series, static_cast<uint16_t>(category), &rule);
     return contracts::succeeded(result) &&
            (rule.semantics & contracts::kItemSemanticGemRemover) != 0;
+}
+
+const VariantApplyRoute* resolve_variant_apply_route(uint16_t item_id) {
+    const VariantProfile& profile = profile_for(game_variant().series);
+    if (profile.apply_routes == nullptr || profile.apply_route_count == 0) return nullptr;
+    size_t lo = 0;
+    size_t hi = profile.apply_route_count;
+    while (lo < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (profile.apply_routes[mid].item_id < item_id) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if (lo < profile.apply_route_count && profile.apply_routes[lo].item_id == item_id) {
+        return &profile.apply_routes[lo];
+    }
+    return nullptr;
 }
 
 }  // namespace qol::game

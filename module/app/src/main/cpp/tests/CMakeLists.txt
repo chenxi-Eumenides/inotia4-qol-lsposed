@@ -2574,6 +2574,7 @@ endforeach()
 add_executable(variant_apply_tests
     test_variant_apply.cpp
     ${CPP_DIR}/game/variants/variant_apply.cpp
+    ${CPP_DIR}/game/variants/item_rules.cpp
 )
 target_include_directories(variant_apply_tests PRIVATE ${CPP_DIR})
 target_compile_features(variant_apply_tests PRIVATE cxx_std_17)

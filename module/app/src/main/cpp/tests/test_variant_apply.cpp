@@ -101,6 +101,7 @@ GameSeries test_series() { return g_series; }
 }  // namespace qol::game
 
 namespace qol {
+bool game_variant_init() { return true; }
 const GameVariant& game_variant() {
     static GameVariant variant{};
     variant.series = game::test_series();
