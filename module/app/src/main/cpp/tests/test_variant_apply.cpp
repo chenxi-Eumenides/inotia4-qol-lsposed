@@ -17,7 +17,6 @@ bool g_target_equip = false;
 bool g_prefix_query_ok = true;
 int32_t g_prefix_id = 0;
 bool g_apply_ok = true;
-bool g_is_rune = false;
 int32_t g_last_prefix_arg = -1;
 int32_t g_consumed = 0;
 int32_t g_durability_calls = 0;
@@ -61,16 +60,10 @@ QolResult fake_consume(void*) {
     ++g_consumed;
     return contracts::ok();
 }
-QolResult fake_rune_query(void*, int32_t* out_is_rune) {
-    *out_is_rune = g_is_rune ? 1 : 0;
-    return contracts::ok();
-}
-
 const contracts::QolItemExtrasPort kFakePort{
     contracts::kQolPortItemExtrasVersion,
     {nullptr, &fake_prefix_query, &fake_prefix_apply, &fake_prefix_random,
-     &fake_prefix_clean, &fake_prefix_break, &fake_apply_durability, &fake_consume,
-     &fake_rune_query},
+     &fake_prefix_clean, &fake_prefix_break, &fake_apply_durability, &fake_consume},
 };
 
 void reset() {
@@ -79,7 +72,6 @@ void reset() {
     g_prefix_query_ok = true;
     g_prefix_id = 0;
     g_apply_ok = true;
-    g_is_rune = false;
     g_last_prefix_arg = -1;
     g_consumed = 0;
     g_durability_calls = 0;
@@ -161,10 +153,13 @@ int main() {
 
     reset();
     g_category = 1040;
-    g_is_rune = true;
     assert(variant_apply_can_apply(target, material, &out));
     assert(out == 0);
     assert(!variant_apply_apply(target, material, &ok));
+
+    reset();
+    g_category = 28;  // 原生宝石：不能被符文拦截，必须回退原生。
+    assert(!variant_apply_can_apply(target, material, &out));
 
     reset();
     g_category = 1035;

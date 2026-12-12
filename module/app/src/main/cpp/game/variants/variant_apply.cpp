@@ -12,29 +12,22 @@
 namespace qol::game {
 namespace {
 
-// 符文判定由变体函数给出；命中后本层返回“不可 apply”，让拖动退回移动/交换，
-// 避免原版 10-bit fallback 把 1040-1049/1052-1056 误当成强化卷/基础宝石。
-bool material_is_variant_rune(const void* material, bool* out_known) {
-    if (out_known != nullptr) *out_known = false;
-    int32_t is_rune = 0;
-    const QolResult result = item_extras_port().read.rune_query(
-        const_cast<void*>(material), &is_rune);
-    if (!contracts::succeeded(result)) return false;
-    if (out_known != nullptr) *out_known = true;
-    return is_rune != 0;
-}
-
 }  // namespace
 
 bool variant_apply_can_apply(const void* target, const void* material, int32_t* out_allowed) {
     if (target == nullptr || material == nullptr || out_allowed == nullptr) return false;
 
-    if (material_is_variant_rune(material, nullptr)) {
+    const int category = attr_item_category(material);
+    contracts::QolItemRuleView rule{};
+    const bool has_rule = contracts::succeeded(
+        resolve_item_rule_current(static_cast<uint16_t>(category), &rule));
+    if (has_rule && (rule.semantics & contracts::kItemSemanticJewelRune) != 0) {
+        // 符文不进入拖动 apply。i4mod_rune_query 不是布尔判定（会对任意物品
+        // 合成记录并返回 1），这里只信 VariantProfile 的 JewelRune 语义。
         *out_allowed = 0;
         return true;
     }
 
-    const int category = attr_item_category(material);
     const VariantApplyRoute* route = resolve_variant_apply_route(
         static_cast<uint16_t>(category));
     if (route == nullptr) return false;

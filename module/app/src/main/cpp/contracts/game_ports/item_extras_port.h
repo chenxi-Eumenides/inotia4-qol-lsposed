@@ -19,8 +19,6 @@ struct QolItemExtrasReadApi {
     QolResult (*apply_durability)(void* item, int32_t* out_ok);
     // INVEN_ConsumeItem：按物品指针消耗 1 个（与原版 ApplyStuff 同路）。
     QolResult (*consume_item)(void* item);
-    // 变体符文判定；out_is_rune=1 表示该物品属于变体符文系统。
-    QolResult (*rune_query)(void* item, int32_t* out_is_rune);
 };
 
 struct QolItemExtrasPort {

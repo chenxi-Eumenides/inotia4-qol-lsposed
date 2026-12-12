@@ -13,10 +13,9 @@
   - 只认强化卷 16–25、946/947，宝石 28–32、1035，混沌恢复 944；
   - 新物品 1018–1104 基本不命中；
   - 符文 1040–1049、1052–1056 的低 10 位与强化卷/基础宝石碰撞，会被误用。
-- 变体 `libi4lua2.so` 已有自己的前缀/符文原语：
+- 变体 `libi4lua2.so` 已有自己的前缀原语：
   - `i4mod_prefix_query` / `i4mod_prefix_apply`
   - `i4mod_prefix_clean` / `i4mod_prefix_break`
-  - `i4mod_rune_query`
 
 ## 实现
 
@@ -25,7 +24,7 @@
 
 - `variant_apply_can_apply(target, material)`：
   - 通过 `resolve_variant_apply_route(item_id)` 查当前 `VariantProfile`，不再按 `GameSeries` 写分支；
-  - 先调用 `i4mod_rune_query`；符文一律返回“不可 apply”，让拖动退回移动/交换；
+  - 先用 `VariantProfile` 的 `kItemSemanticJewelRune` 判断符文；符文一律返回“不可 apply”，让拖动退回移动/交换。`i4mod_rune_query` 不是布尔判定（会对任意物品合成记录并返回 1），不能用来识别宝石/符文；
   - 路由表放在 `VariantProfile` 内，apply 桥只查 profile；
   - 前缀类调用 `i4mod_prefix_query` 读目标状态：空前缀才可应用，非空才可清洗/破限；
   - 保养套装只要求目标为真实装备。
@@ -60,7 +59,6 @@
 - `i4mod_prefix_query`
 - `i4mod_prefix_clean`
 - `i4mod_prefix_break`
-- `i4mod_rune_query`
 
 不写版本偏移，也不校验函数序言；符号缺失、非 STT_FUNC 或库未加载时返回
 Unsupported，桥回退原生。未加载时不缓存否定结果，后续调用重试。

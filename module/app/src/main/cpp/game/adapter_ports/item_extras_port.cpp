@@ -34,14 +34,12 @@ namespace {
 using PrefixApplyFn = int (*)(void*, int);
 using PrefixOneFn = int (*)(void*);
 using PrefixQueryFn = int (*)(void*, void*);
-using RuneQueryFn = int (*)(void*, void*);
 
 struct PrefixFns {
     PrefixApplyFn apply = nullptr;
     PrefixOneFn clean = nullptr;
     PrefixOneFn break_ = nullptr;
     PrefixQueryFn query = nullptr;
-    RuneQueryFn rune = nullptr;
 };
 
 PrefixFns prefix_fns() {
@@ -59,16 +57,13 @@ PrefixFns prefix_fns() {
         "libi4lua2.so", "i4mod_prefix_break");
     const uintptr_t query = qol::game::symbols::module_function(
         "libi4lua2.so", "i4mod_prefix_query");
-    const uintptr_t rune = qol::game::symbols::module_function(
-        "libi4lua2.so", "i4mod_rune_query");
     // 任一符号缺失都不启用；未加载时不缓存否定结果，下次调用重试。
-    if (apply == 0 || clean == 0 || break_ == 0 || query == 0 || rune == 0) return cached;
+    if (apply == 0 || clean == 0 || break_ == 0 || query == 0) return cached;
 
     cached.apply = reinterpret_cast<PrefixApplyFn>(apply);
     cached.clean = reinterpret_cast<PrefixOneFn>(clean);
     cached.break_ = reinterpret_cast<PrefixOneFn>(break_);
     cached.query = reinterpret_cast<PrefixQueryFn>(query);
-    cached.rune = reinterpret_cast<RuneQueryFn>(rune);
     attempted = true;
     return cached;
 }
@@ -152,18 +147,6 @@ QolResult read_apply_durability(void* item, int32_t* out_ok) {
     return contracts::ok();
 }
 
-QolResult read_rune_query(void* item, int32_t* out_is_rune) {
-    if (item == nullptr || out_is_rune == nullptr) {
-        return error_result(kQolErrInvalidArgument, "invalid rune query args");
-    }
-    *out_is_rune = 0;
-    const PrefixFns fns = prefix_fns();
-    if (fns.rune == nullptr) return prefix_unavailable();
-    uint8_t out[0x80]{};
-    *out_is_rune = fns.rune(item, out) != 0 ? 1 : 0;
-    return contracts::ok();
-}
-
 QolResult read_consume_item(void* item) {
     if (item == nullptr) return error_result(kQolErrInvalidArgument, "invalid consume args");
     if (fn_consume_item == nullptr) return error_result(kQolErrNotReady, "consume api unavailable");
@@ -174,8 +157,7 @@ QolResult read_consume_item(void* item) {
 const contracts::QolItemExtrasPort kPort{
     contracts::kQolPortItemExtrasVersion,
     {&read_ability_level, &read_prefix_query, &read_prefix_apply, &read_prefix_random,
-     &read_prefix_clean, &read_prefix_break, &read_apply_durability, &read_consume_item,
-     &read_rune_query},
+     &read_prefix_clean, &read_prefix_break, &read_apply_durability, &read_consume_item},
 };
 
 }  // namespace
