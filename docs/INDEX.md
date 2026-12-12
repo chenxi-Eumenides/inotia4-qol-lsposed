@@ -60,6 +60,7 @@
 
 - `verification.md`：验证规则、验收矩阵与活跃债务唯一登记处。
 - `variant-item-rules.md`：多变体物品规则与 item_editor 扩展物品支持方案（显式 ID 集合、能力位、item port 5.8）。
+- `variant-apply-bridge.md`：扩展背包拖动→变体/原版 apply 的薄桥；C18Q 前缀/保养入口、符文拦截与版本门控。
 - `verification/`：具体阶段或验收批次的验证记录及证据。
 - `audits/`：插件审计记录与对应证据；后续审计沿用此目录。
 - `issues.md`：已确认问题台账。

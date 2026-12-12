@@ -212,6 +212,7 @@ target_sources(gamebridge PRIVATE
 target_sources(gamebridge PRIVATE
     game/variants/game_variant.cpp
     game/variants/item_rules.cpp
+    game/variants/variant_apply.cpp
 )
 
 # 功能抽象层：构建能力 → 功能可用性（末尾追加，不改上方既有行）

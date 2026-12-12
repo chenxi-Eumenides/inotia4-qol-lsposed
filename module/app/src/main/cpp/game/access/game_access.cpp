@@ -372,6 +372,7 @@ bool bridge_init() {
     fn_item_system_make_option = reinterpret_cast<ItemSystemMakeOptionFn>(g_base + fn_resolve("F_ITEMSYSTEM_MAKE_OPTION_VMA", F_ITEMSYSTEM_MAKE_OPTION_VMA));
     fn_item_system_make_option_ex = reinterpret_cast<ItemSystemMakeOptionExFn>(g_base + fn_resolve("F_ITEMSYSTEM_MAKE_OPTION_EX_VMA", F_ITEMSYSTEM_MAKE_OPTION_EX_VMA));
     fn_item_add_option_ex = reinterpret_cast<ItemAddOptionExFn>(g_base + fn_resolve("F_ITEM_ADD_OPTION_EX_VMA", F_ITEM_ADD_OPTION_EX_VMA));
+    fn_item_system_apply_durability = reinterpret_cast<ApplyDurabilityFn>(g_base + fn_resolve("F_ITEMSYSTEM_APPLY_DURABILITY_VMA", F_ITEMSYSTEM_APPLY_DURABILITY_VMA));
     fn_math_get_random = reinterpret_cast<MathGetRandomFn>(g_base + fn_resolve("F_MATH_GET_RANDOM_VMA", F_MATH_GET_RANDOM_VMA));
     fn_inven_find_save_slot = reinterpret_cast<InvenFindSaveSlotFn>(g_base + fn_resolve("F_INVEN_FIND_SAVE_SLOT_VMA", F_INVEN_FIND_SAVE_SLOT_VMA));
     fn_inven_save_item = reinterpret_cast<InvenSaveItemFn>(g_base + fn_resolve("F_INVEN_SAVE_ITEM_VMA", F_INVEN_SAVE_ITEM_VMA));

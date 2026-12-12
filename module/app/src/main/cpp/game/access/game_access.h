@@ -162,6 +162,8 @@ extern ItemCreatePerfectItemFn fn_item_create_perfect_item;  // 按类别分派�
 extern ItemSystemMakeOptionFn fn_item_system_make_option;    // ITEMSYSTEM_MakeOption：装备随机词条（静态词条非空时原生跳过）
 extern ItemSystemMakeOptionExFn fn_item_system_make_option_ex; // ITEMSYSTEM_MakeOptionEx：显式条数随机词条（MakeOption 被变体短路时兜底）
 extern ItemAddOptionExFn fn_item_add_option_ex;              // ITEM_AddOptionEx：手动追加装备词条
+using ApplyDurabilityFn = int (*)(void* item);
+extern ApplyDurabilityFn fn_item_system_apply_durability;  // ITEMSYSTEM_ApplyDurability(item)
 extern MathGetRandomFn fn_math_get_random;  // MATH_GetRandom(min,max) 闭区间随机（custom-craft-recipe 产物取值）
 extern InvenFindSaveSlotFn fn_inven_find_save_slot;
 extern InvenSaveItemFn fn_inven_save_item;

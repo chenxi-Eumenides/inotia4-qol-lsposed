@@ -133,6 +133,7 @@ ItemCreatePerfectItemFn fn_item_create_perfect_item = nullptr;
 ItemSystemGetJewelOptionValueFn fn_item_system_get_jewel_option_value = nullptr;
 ItemSystemMakeOptionFn fn_item_system_make_option = nullptr;
 ItemSystemMakeOptionExFn fn_item_system_make_option_ex = nullptr;
+ApplyDurabilityFn fn_item_system_apply_durability = nullptr;
 ItemAddOptionExFn fn_item_add_option_ex = nullptr;
 MathGetRandomFn fn_math_get_random = nullptr;
 InvenFindSaveSlotFn fn_inven_find_save_slot = nullptr;

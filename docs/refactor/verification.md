@@ -693,3 +693,17 @@ Oracle 已完成本范围最终静态复核：R01/R02 修复确认、无新增�
 | Debug 构建 | **PASS**：`scripts/build-debug.sh` 成功，`output/inotia4_qol_lsposed_debug_2612120112_439777ab8d9d.apk`（SHA-256 `439777ab8d9d…`）。 | 构建成功不替代设备验收。 |
 | 全量 Host CTest | **部分失败（既有/待单独收敛）**：173 项中 9 项失败，均为未改动域（`host_adapter_tests` panels 注册断言、`attribute_quality_provider_tests` item.facts 版本断言、`core_settings_*`、`inventory_placement_tests` c18 v603、`debug_two_column`/`core_ui_components`/`native_scroll_list`/`help_page` 等）。本次改动相关 10 项目标全部通过。 | 不把既有失败记入本卡 PASS。 |
 | 真机 | **NOT_ACCEPTED（待真机）**。 | C18Q v1.52：短剑 37/卷轴 40/宝石 65；生成 1018、1024、1035、1036、1104 名称/类型/语义正确；1036 符文被 `i4mod_rune_query` 识别并读档；1096 不与低 10 位同类别物品错误合并；已装备替换为 1036 被拒绝且不崩溃；原版/Monster 冒烟与改动前一致。 |
+
+### 5.46 扩展背包拖动 → 变体 apply 薄桥（2026-12-12；Host/构建通过，真机 NOT_ACCEPTED）
+
+| 验证项 | 当前结果 | 范围与未完成项 |
+|---|---|---|
+| 设计 | **完成**：模块不实现物品语义路由；扩展背包既有 `can_apply_stuff`/`apply_stuff` 调用前增加 `game/variants/variant_apply` 薄桥，只把 C18Q 物品交给 `libi4lua2.so` 自己的前缀/符文原语。未命中、非 C18Q、变体接口不可用一律回退原生 `UIEquip_*`。 | `docs/refactor/variant-apply-bridge.md`。 |
+| 变体入口 | **完成**：`i4mod_prefix_query`（目标前缀状态）、`i4mod_prefix_apply`（1022–1034，prefix_id 0..12）、`i4mod_prefix_clean`（1102）、`i4mod_prefix_break`（1103）、随机前缀（1098，`MATH_GetRandom(0,12)`）、保养套装（1018–1020，`ITEMSYSTEM_ApplyDurability`）。成功经 `INVEN_ConsumeItem` 消耗 1 个。 | 1021、1035、1036–1095、1096–1097、1104 未接入口，保持原版/交换。 |
+| 符文拦截 | **完成**：C18Q 物品先经 `i4mod_rune_query`；符文在 `can_apply` 返回不可 apply，阻止 10-bit fallback 把 1040–1049/1052–1056 误当强化卷/基础宝石消耗。 | 符文自身的绑定/效果入口未接入拖动。 |
+| 版本门控 | **完成**：`item_extras_port` 经 `dl_iterate_phdr` 定位 `libi4lua2.so`，校验 v1.52 四个函数序言；不匹配或未加载返回 Unsupported，桥回退原生。不缓存“未加载”否定结果。 | 其他 C18Q 版本（v1.45 等）暂不启用变体桥。 |
+| `QOL_PORT_ITEM_EXTRAS` | 1.0 → **1.1**：追加 `prefix_query/prefix_apply/prefix_random/prefix_clean/prefix_break/apply_durability/consume_item/rune_query`。 | `contracts/game_ports/item_extras_port.h`。 |
+| Host | **PASS**：`variant_apply_tests`（前缀空/非空、清洗、破限、随机、符文拦截、保养、非 C18Q、变体失败不消耗）；`item_rules_tests`、`item_editor_draft_tests`、`item_display_name_tests`、`game_variant_tests`、`item_facts_plugin_tests`、`item_facts_dispatch_tests`、`inventory_action_lifecycle_tests`、`core_inventory_store_tests`、`item_payload_codec_tests` 共 10/10 通过；`host_adapter_tests` 构建通过，运行期既有 panels 注册断言失败与本次无关。 | |
+| 静态检查 | **PASS**：`check_arch.py` 全部通过（8 项、0 error）；`check_layers` 0 违规。 | |
+| Debug 构建 | **PASS**：`scripts/build-debug.sh` 成功，`output/inotia4_qol_lsposed_debug_2612122350_afd02ebd8009.apk`（SHA-256 `afd02ebd8009…`）。已安装真机3，设备内 `base.apk` SHA-256 与构建一致；重启后 `/api/health` 为 `c18q v1.52`。 | 构建/部署成功不替代设备验收。 |
+| 真机 | **NOT_ACCEPTED（待真机）**。 | ①扩展背包内 1022–1034 前缀书拖到空前缀装备：应用成功、书消耗、目标出现对应前缀；②1098 随机前缀书：应用随机前缀并消耗；③1102 清洗书拖到有前缀装备：前缀清除并消耗；④1103 破限书：前缀上限变化并消耗；⑤1018–1020 保养套装：目标装备耐久恢复并消耗；⑥1040–1049、1052–1056 符文拖到装备：不得被当作强化卷/宝石消耗，应退回交换；⑦原版强化卷/宝石/混沌恢复拖动回归不变；⑧`qol.log` 可见 `variant_apply can/run`。 |

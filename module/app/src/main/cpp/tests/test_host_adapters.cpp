@@ -13,6 +13,8 @@
 #include "contracts/ui.h"
 #include "game/variants/game_variant.h"
 #include "game/access/game_access.h"
+#include "game/variants/variant_apply.h"
+#include "game/symbols/module_locator.h"
 #include "game/access/item_handle_registry.h"
 #include "game/access/item_pool.h"
 #include "game/access/attr_range_ui.h"
@@ -2140,3 +2142,19 @@ int main() {
     g_world_game_state_gate = 0;
     return 0;
 }
+
+
+namespace qol::game {
+// host adapter 测试只验证端口转发；变体桥由 variant_apply_tests 覆盖。
+bool variant_apply_can_apply(const void*, const void*, int32_t*) { return false; }
+bool variant_apply_apply(void*, void*, int32_t*) { return false; }
+}  // namespace qol::game
+
+ApplyDurabilityFn fn_item_system_apply_durability = nullptr;
+
+namespace qol::game::symbols {
+bool find_loaded_module(const char*, LoadedModule* out) {
+    if (out != nullptr) *out = LoadedModule{};
+    return false;
+}
+}  // namespace qol::game::symbols

@@ -8,6 +8,7 @@
 #include "game/access/item_handle_registry.h"
 #include "game/access/level_cap.h"
 #include "game/access/world.h"
+#include "game/variants/variant_apply.h"
 
 namespace qol::game {
 namespace {
@@ -148,6 +149,11 @@ QolResult read_can_apply_stuff(const void* target, const void* material, int32_t
     if (target == nullptr || material == nullptr || out == nullptr) {
         return error_result(kQolErrInvalidArgument, "invalid argument");
     }
+    int32_t variant_allowed = 0;
+    if (variant_apply_can_apply(target, material, &variant_allowed)) {
+        *out = variant_allowed;
+        return contracts::ok();
+    }
     const int32_t allowed = craft_is_apply_stuff(const_cast<void*>(target), const_cast<void*>(material));
     if (allowed < 0) return not_ready();
     *out = allowed;
@@ -170,6 +176,11 @@ QolResult read_can_apply_stuff_items(contracts::QolItemHandle target,
         return error_result(material_item.error == ItemHandleError::kWrongThread ? kQolErrBlocked
                                                                                  : kQolErrNotFound,
                             "material item handle unavailable");
+    }
+    int32_t variant_allowed = 0;
+    if (variant_apply_can_apply(target_item.item, material_item.item, &variant_allowed)) {
+        *out = variant_allowed;
+        return contracts::ok();
     }
     const int32_t allowed = craft_is_apply_stuff(target_item.item, material_item.item);
     if (allowed < 0) return not_ready();

@@ -727,6 +727,7 @@ constexpr uintptr_t F_ITEMSYSTEM_CREATE_PERFECT_ITEM_VMA = 0x10c600;
 // 「宝石数值」与「装备词缀值」是两条**独立**掷值路径，底层随机源统一为 MATH_GetRandom@0xa8bcc：
 //   宝石 → ITEMSYSTEM_GetJewelOptionValue@0x108f90（全库唯一调用者 = ITEMSYSTEM_MakeJewel@0x10b974，0x10bc04）
 //   词缀 → ITEMSYSTEM_GetOptionValue@0x109020（全库唯一调用者 = ITEMSYSTEM_MakeOptionEx，0x109554）
+constexpr uintptr_t F_ITEMSYSTEM_APPLY_DURABILITY_VMA = 0x108d40; // int (void* item) ITEMSYSTEM_ApplyDurability：按品级恢复耐久/生成耐久
 constexpr uintptr_t F_ITEMSYSTEM_MAKE_JEWEL_VMA = 0x10b974; // void* (void* item) 给已建对象补齐宝石属性+数值；失败返回 0（调用方须回收对象，CreatePerfectItem 0x10c65c 同款）
 constexpr uintptr_t F_ITEMSYSTEM_MAKE_OPTION_VMA = 0x10dbe4; // int (void* item) ITEMSYSTEM_MakeOption 按稀有度（ITEMRARITYGRADEBASE 词条数）给已建装备掷随机词条；item+0x20 静态词条（ITEMSTATICOPTBASE）非空时原生直接跳过
 constexpr uintptr_t F_ITEMSYSTEM_MAKE_OPTION_EX_VMA = 0x10928c; // int (void* item, int count, int flag) ITEMSYSTEM_MakeOptionEx：按显式条数生成随机词条；flag=-1 为普通装备路径

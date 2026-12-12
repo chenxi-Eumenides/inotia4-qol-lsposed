@@ -1,0 +1,75 @@
+# 变体拖动应用桥（extension bag → variant apply）
+
+## 目标
+
+让扩展背包内的物品→物品拖动进入变体/原版自己的 apply 判定与应用代码；模块不实现物品语义路由。
+
+## 现状
+
+- 扩展背包内部 apply 已调用 `character_extras.read.can_apply_stuff` 与
+  `extension_bag_write_port.equipment.apply_stuff`，最终落到原生
+  `UIEquip_IsApplyStuff` / `UIEquip_ApplyStuff`。
+- C18Q v1.52 的原生 apply 判定仍按 10-bit 类别：
+  - 只认强化卷 16–25、946/947，宝石 28–32、1035，混沌恢复 944；
+  - 新物品 1018–1104 基本不命中；
+  - 符文 1040–1049、1052–1056 的低 10 位与强化卷/基础宝石碰撞，会被误用。
+- 变体 `libi4lua2.so` 已有自己的前缀/符文原语：
+  - `i4mod_prefix_query` / `i4mod_prefix_apply`
+  - `i4mod_prefix_clean` / `i4mod_prefix_break`
+  - `i4mod_rune_query`
+
+## 实现
+
+新增 `game/variants/variant_apply.{h,cpp}`，在 `character_extras_port` 与
+`extension_bag_write_port` 中作为**前置桥**：
+
+- `variant_apply_can_apply(target, material)`：
+  - 仅 C18Q；
+  - 先调用 `i4mod_rune_query`；符文一律返回“不可 apply”，让拖动退回移动/交换；
+  - 按显式 ID 表找变体入口；
+  - 前缀类调用 `i4mod_prefix_query` 读目标状态：空前缀才可应用，非空才可清洗/破限；
+  - 保养套装只要求目标为真实装备。
+- `variant_apply_apply(target, material)`：
+  - 调用变体自己的 `i4mod_prefix_apply` / `_clean` / `_break` / 随机前缀；
+  - 保养套装调用原版 `ITEMSYSTEM_ApplyDurability`；
+  - 变体返回成功后经 `INVEN_ConsumeItem` 消耗一个材料。
+- 未命中路由、变体接口不可用、非 C18Q：返回 false，调用方回退原生。
+- 扩展背包的 save/token/consume 协调不变；模块不新增物品效果判断。
+
+## 路由表
+
+| ID | 入口 | 参数 |
+|---|---|---|
+| 1018–1020 | `ITEMSYSTEM_ApplyDurability` | 0/1/2 |
+| 1022–1034 | `i4mod_prefix_apply` | 0..12 |
+| 1098 | 随机前缀（`i4mod_prefix_apply` + `MATH_GetRandom(0,12)`） | -1 |
+| 1102 | `i4mod_prefix_clean` | — |
+| 1103 | `i4mod_prefix_break` | — |
+
+未列出：1021、1035、1036–1095、1096–1097、1104，保持原版/交换。
+
+## 版本门控
+
+`item_extras_port.cpp` 通过 `dl_iterate_phdr` 定位 `libi4lua2.so`，只接受
+v1.52 的四个函数序言：
+
+- `i4mod_prefix_apply`：`0x3f340071`
+- `i4mod_prefix_query`：`0xb4000341`
+- `i4mod_rune_query`：`0xaa0003e8`
+- clean/break 与 apply 同一版本表
+
+序言不匹配或库未加载时返回 Unsupported，桥回退原生；不缓存“未加载”的否定结果。
+
+## 生效范围与条件
+
+- 扩展背包内部同袋物品→物品 apply；
+- 扩展背包源→外部目标/装备槽 apply；
+- 前置条件沿用扩展背包：同袋、源为 apply 材料、句柄/控件一致、`can_apply_stuff` 为真、
+  save OK、token 可取；
+- 原版背包/装备槽拖动不受影响（仍走原生 `UIEquip_*`）。
+
+## 验证
+
+- `variant_apply_tests`：前缀空/非空、清洗、破限、随机、符文拦截、保养、非 C18Q、变体失败不消耗。
+- `host_adapter_tests` 构建通过；运行期既有 panels 断言失败与本次无关。
+- `scripts/build-debug.sh` 通过；真机待验收。

@@ -856,6 +856,8 @@ add_executable(plugin_registry_tests
     ${CPP_DIR}/game/read/item_class.cpp
     ${CPP_DIR}/game/access/ptr_slots.cpp
     ${CPP_DIR}/game/access/ui_equip.cpp
+    ${CPP_DIR}/game/variants/item_rules.cpp
+    ${CPP_DIR}/game/variants/game_variant.cpp
     ${CPP_DIR}/patch/claims.cpp
     ${CPP_DIR}/patch/instr_patch.cpp
     ${CPP_DIR}/patch/ptr_slot.cpp
@@ -963,7 +965,7 @@ target_include_directories(feature_reconciler_tests PRIVATE
     ${CPP_DIR}/game/symbols ${JNI_INCLUDE_DIRS})
 set_target_properties(feature_reconciler_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 target_link_libraries(feature_reconciler_tests PRIVATE Threads::Threads)
-target_sources(feature_reconciler_tests PRIVATE ${CPP_DIR}/infra/store.cpp ${CPP_DIR}/infra/slot_operation_gate.cpp)
+target_sources(feature_reconciler_tests PRIVATE ${CPP_DIR}/infra/store.cpp ${CPP_DIR}/infra/slot_operation_gate.cpp ${CPP_DIR}/game/variants/item_rules.cpp ${CPP_DIR}/game/variants/game_variant.cpp)
 target_compile_definitions(feature_reconciler_tests PRIVATE QOL_STORE_TEST_SEAMS=1)
 add_test(NAME feature_reconciler_tests COMMAND feature_reconciler_tests ${CMAKE_CURRENT_BINARY_DIR})
 
@@ -979,6 +981,8 @@ add_executable(patch_layer_tests
     ${CPP_DIR}/game/read/item_class.cpp
     ${CPP_DIR}/host/item_count_facade.cpp
     ${CPP_DIR}/game/adapter_ports/item_count_facade.cpp
+    ${CPP_DIR}/game/variants/item_rules.cpp
+    ${CPP_DIR}/game/variants/game_variant.cpp
 )
 target_include_directories(patch_layer_tests PRIVATE
     ${CPP_DIR}
@@ -1014,6 +1018,8 @@ add_executable(inventory_trade_sell_tests
     ${CPP_DIR}/core/native/inventory_trade.cpp
     ${CPP_DIR}/infra/capabilities.cpp
     ${CPP_DIR}/infra/log/qol_log.cpp
+    ${CPP_DIR}/game/variants/item_rules.cpp
+    ${CPP_DIR}/game/variants/game_variant.cpp
 )
 target_include_directories(inventory_trade_sell_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs
@@ -2563,3 +2569,13 @@ foreach(test_target IN LISTS HOST_TEST_TARGETS)
         endif()
     endif()
 endforeach()
+
+# 变体 apply 适配层：路由只覆盖变体入口，符文由变体查询拦截，未命中必须回退。
+add_executable(variant_apply_tests
+    test_variant_apply.cpp
+    ${CPP_DIR}/game/variants/variant_apply.cpp
+)
+target_include_directories(variant_apply_tests PRIVATE ${CPP_DIR})
+target_compile_features(variant_apply_tests PRIVATE cxx_std_17)
+set_target_properties(variant_apply_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+add_test(NAME variant_apply_tests COMMAND variant_apply_tests)

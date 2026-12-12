@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "game/access/game_access.h"
+#include "game/variants/variant_apply.h"
 #include "game/access/item_handle_registry.h"
 #include "game/access/inventory.h"
 #include "game/access/symbols.h"
@@ -126,6 +127,11 @@ QolResult write_extension_equip_from_inventory(void* character, int32_t bag, int
 QolResult write_extension_apply_stuff(void* target_item, void* material) {
     if (target_item == nullptr || material == nullptr) {
         return error_result(kQolErrInvalidArgument, kInvalidArgument);
+    }
+    int32_t variant_ok = 0;
+    if (variant_apply_apply(target_item, material, &variant_ok)) {
+        return variant_ok != 0 ? contracts::ok()
+                               : error_result(kQolErrNotReady, "variant apply rejected");
     }
     if (fn_ui_equip_apply_stuff == nullptr) return not_ready();
     fn_ui_equip_apply_stuff(target_item, material);
