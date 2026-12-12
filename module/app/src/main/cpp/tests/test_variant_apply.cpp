@@ -122,7 +122,7 @@ int main() {
     int32_t ok = 0;
     assert(variant_apply_apply(target, material, &ok));
     assert(ok == 1);
-    assert(g_last_prefix_arg == 0);
+    assert(g_last_prefix_arg == 1);
     assert(g_consumed == 1);
 
     reset();

@@ -15,6 +15,7 @@
 #include "game/access/game_access.h"
 #include "game/variants/variant_apply.h"
 #include "game/symbols/module_locator.h"
+#include "game/symbols/module_symbol_registry.h"
 #include "game/access/item_handle_registry.h"
 #include "game/access/item_pool.h"
 #include "game/access/attr_range_ui.h"
@@ -2157,4 +2158,5 @@ bool find_loaded_module(const char*, LoadedModule* out) {
     if (out != nullptr) *out = LoadedModule{};
     return false;
 }
+uintptr_t module_function(const char*, const char*) { return 0; }
 }  // namespace qol::game::symbols

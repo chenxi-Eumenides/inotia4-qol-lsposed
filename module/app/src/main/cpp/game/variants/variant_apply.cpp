@@ -26,26 +26,27 @@ struct Route {
     int32_t arg;  // prefix_id；maintenance 时为 0/1/2
 };
 
-// C18Q v1.52 的变体入口映射。这里只回答“哪个物品调用哪个 i4mod_* 原语”，
+// C18Q 的变体入口映射。这里只回答“哪个物品调用哪个 i4mod_* 原语”，
 // 不回答“前缀能否应用/符文如何绑定”；后者由变体函数自己的返回值决定。
+// 前缀书的 prefix_id 为 1..13（0 在变体内部表示随机，仅 1098 使用）。
 // 未列出的新物品（1035、1021、1096/1097、1104、符文）不经过本层。
 constexpr Route kC18QRoutes[] = {
     {1018, Action::kMaintenance, 0},
     {1019, Action::kMaintenance, 1},
     {1020, Action::kMaintenance, 2},
-    {1022, Action::kPrefixApply, 0},
-    {1023, Action::kPrefixApply, 1},
-    {1024, Action::kPrefixApply, 2},
-    {1025, Action::kPrefixApply, 3},
-    {1026, Action::kPrefixApply, 4},
-    {1027, Action::kPrefixApply, 5},
-    {1028, Action::kPrefixApply, 6},
-    {1029, Action::kPrefixApply, 7},
-    {1030, Action::kPrefixApply, 8},
-    {1031, Action::kPrefixApply, 9},
-    {1032, Action::kPrefixApply, 10},
-    {1033, Action::kPrefixApply, 11},
-    {1034, Action::kPrefixApply, 12},
+    {1022, Action::kPrefixApply, 1},
+    {1023, Action::kPrefixApply, 2},
+    {1024, Action::kPrefixApply, 3},
+    {1025, Action::kPrefixApply, 4},
+    {1026, Action::kPrefixApply, 5},
+    {1027, Action::kPrefixApply, 6},
+    {1028, Action::kPrefixApply, 7},
+    {1029, Action::kPrefixApply, 8},
+    {1030, Action::kPrefixApply, 9},
+    {1031, Action::kPrefixApply, 10},
+    {1032, Action::kPrefixApply, 11},
+    {1033, Action::kPrefixApply, 12},
+    {1034, Action::kPrefixApply, 13},
     {1098, Action::kPrefixRandom, -1},
     {1102, Action::kPrefixClean, 0},
     {1103, Action::kPrefixBreak, 0},

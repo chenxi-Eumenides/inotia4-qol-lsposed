@@ -41,7 +41,7 @@
 | ID | 入口 | 参数 |
 |---|---|---|
 | 1018–1020 | `ITEMSYSTEM_ApplyDurability` | 0/1/2 |
-| 1022–1034 | `i4mod_prefix_apply` | 0..12 |
+| 1022–1034 | `i4mod_prefix_apply` | 1..13（0 表示随机，仅 1098 使用） |
 | 1098 | 随机前缀（`i4mod_prefix_apply` + `MATH_GetRandom(0,12)`） | -1 |
 | 1102 | `i4mod_prefix_clean` | — |
 | 1103 | `i4mod_prefix_break` | — |
@@ -50,15 +50,17 @@
 
 ## 版本门控
 
-`item_extras_port.cpp` 通过 `dl_iterate_phdr` 定位 `libi4lua2.so`，只接受
-v1.52 的四个函数序言：
+`item_extras_port.cpp` 经 `game/symbols/module_symbol_registry` 的
+`module_function("libi4lua2.so", name)` 解析具名动态符号：
 
-- `i4mod_prefix_apply`：`0x3f340071`
-- `i4mod_prefix_query`：`0xb4000341`
-- `i4mod_rune_query`：`0xaa0003e8`
-- clean/break 与 apply 同一版本表
+- `i4mod_prefix_apply`
+- `i4mod_prefix_query`
+- `i4mod_prefix_clean`
+- `i4mod_prefix_break`
+- `i4mod_rune_query`
 
-序言不匹配或库未加载时返回 Unsupported，桥回退原生；不缓存“未加载”的否定结果。
+不写版本偏移，也不校验函数序言；符号缺失、非 STT_FUNC 或库未加载时返回
+Unsupported，桥回退原生。未加载时不缓存否定结果，后续调用重试。
 
 ## 生效范围与条件
 

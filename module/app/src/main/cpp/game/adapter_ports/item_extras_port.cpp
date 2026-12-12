@@ -5,7 +5,7 @@
 #include "contracts/game_ports/ports.h"
 #include "game/access/attr_range_ui.h"
 #include "game/access/game_access.h"
-#include "game/symbols/module_locator.h"
+#include "game/symbols/module_symbol_registry.h"
 
 #include <mutex>
 
@@ -28,22 +28,13 @@ QolResult read_ability_level(const void* item, int32_t* out) {
     return contracts::ok();
 }
 
-// libi4lua2.so v1.52 的 C18Q 前缀入口。仅按只读函数序言校验版本；
-// 其他版本或未加载时返回 Unsupported，调用方回退原版拖动逻辑。
+// libi4lua2.so 的 C18Q 前缀入口。按具名动态符号解析，不写版本偏移；
+// 库未加载/符号缺失时返回 Unsupported，调用方回退原生。
 namespace {
 using PrefixApplyFn = int (*)(void*, int);
 using PrefixOneFn = int (*)(void*);
 using PrefixQueryFn = int (*)(void*, void*);
 using RuneQueryFn = int (*)(void*, void*);
-
-constexpr uintptr_t kPrefixApplyOffset = 0x6ebed8;
-constexpr uintptr_t kPrefixCleanOffset = 0x6ec048;
-constexpr uintptr_t kPrefixBreakOffset = 0x6ec114;
-constexpr uintptr_t kPrefixQueryOffset = 0x6ebce4;
-constexpr uintptr_t kRuneQueryOffset = 0x6f9430;
-constexpr uint32_t kPrefixApplyFirstWord = 0x3f340071u;  // cmp w1,#0xd
-constexpr uint32_t kPrefixQueryFirstWord = 0xb4000341u;  // cbz x1,...
-constexpr uint32_t kRuneQueryFirstWord = 0xaa0003e8u;    // mov x8,x0
 
 struct PrefixFns {
     PrefixApplyFn apply = nullptr;
@@ -59,22 +50,26 @@ PrefixFns prefix_fns() {
     static bool attempted = false;
     std::lock_guard<std::mutex> lock(mutex);
     if (attempted) return cached;
-    qol::game::symbols::LoadedModule module{};
-    // 不缓存否定结果：libi4lua2 可能尚未加载，下次调用重试。
-    if (!qol::game::symbols::find_loaded_module("libi4lua2.so", &module)) return cached;
+
+    const uintptr_t apply = qol::game::symbols::module_function(
+        "libi4lua2.so", "i4mod_prefix_apply");
+    const uintptr_t clean = qol::game::symbols::module_function(
+        "libi4lua2.so", "i4mod_prefix_clean");
+    const uintptr_t break_ = qol::game::symbols::module_function(
+        "libi4lua2.so", "i4mod_prefix_break");
+    const uintptr_t query = qol::game::symbols::module_function(
+        "libi4lua2.so", "i4mod_prefix_query");
+    const uintptr_t rune = qol::game::symbols::module_function(
+        "libi4lua2.so", "i4mod_rune_query");
+    // 任一符号缺失都不启用；未加载时不缓存否定结果，下次调用重试。
+    if (apply == 0 || clean == 0 || break_ == 0 || query == 0 || rune == 0) return cached;
+
+    cached.apply = reinterpret_cast<PrefixApplyFn>(apply);
+    cached.clean = reinterpret_cast<PrefixOneFn>(clean);
+    cached.break_ = reinterpret_cast<PrefixOneFn>(break_);
+    cached.query = reinterpret_cast<PrefixQueryFn>(query);
+    cached.rune = reinterpret_cast<RuneQueryFn>(rune);
     attempted = true;
-    const auto* apply_ptr = reinterpret_cast<const uint32_t*>(module.base + kPrefixApplyOffset);
-    const auto* query_ptr = reinterpret_cast<const uint32_t*>(module.base + kPrefixQueryOffset);
-    const auto* rune_ptr = reinterpret_cast<const uint32_t*>(module.base + kRuneQueryOffset);
-    if (*apply_ptr != kPrefixApplyFirstWord || *query_ptr != kPrefixQueryFirstWord ||
-        *rune_ptr != kRuneQueryFirstWord) {
-        return cached;
-    }
-    cached.apply = reinterpret_cast<PrefixApplyFn>(module.base + kPrefixApplyOffset);
-    cached.clean = reinterpret_cast<PrefixOneFn>(module.base + kPrefixCleanOffset);
-    cached.break_ = reinterpret_cast<PrefixOneFn>(module.base + kPrefixBreakOffset);
-    cached.query = reinterpret_cast<PrefixQueryFn>(module.base + kPrefixQueryOffset);
-    cached.rune = reinterpret_cast<RuneQueryFn>(module.base + kRuneQueryOffset);
     return cached;
 }
 
