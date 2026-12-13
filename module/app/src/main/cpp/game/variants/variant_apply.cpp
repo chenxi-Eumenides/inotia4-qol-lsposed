@@ -117,13 +117,17 @@ bool variant_apply_apply(void* target, void* material, int32_t* out_ok) {
             result = extras.apply_durability(target, &ok);
             break;
         case VariantApplyAction::kGemRemove:
-        case VariantApplyAction::kGemEnhance:
             result = extras.gem_drag_apply(target, material, &ok);
+            break;
+        case VariantApplyAction::kGemEnhance:
+            result = extras.gem_strengthen_apply(target, material, &ok);
             break;
     }
     if (!contracts::succeeded(result)) return false;
 
-    *out_ok = ok != 0 ? 1 : 0;
+    *out_ok = route->action == VariantApplyAction::kGemEnhance
+                  ? (ok == 1 ? 1 : 0)
+                  : (ok != 0 ? 1 : 0);
     QOL_LOG_SEAM_INFO(kQolLogDomainCore, "variant_apply run id=%d action=%d ok=%d",
                  category, static_cast<int>(route->action), *out_ok);
     // 拆卸器永久保留；强化卷由本层按原版 ApplyStuff 语义消耗。

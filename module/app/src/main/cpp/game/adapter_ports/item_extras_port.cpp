@@ -75,11 +75,19 @@ QolResult prefix_unavailable() {
 
 using GemDragFn = int (*)(void*, void*);
 using GemMatchFn = int (*)(int, int);
+using GemIdFn = int (*)(void*);
+using GemUidFn = uint64_t (*)(void*);
+using GemStrengthenFn = int (*)(uint64_t, int, int, int (*)(void*), void*);
+using GemEnsureFn = int (*)(void*);
 
 struct GemFns {
     GemDragFn remove_preflight = nullptr;
     GemMatchFn drag_match = nullptr;
     GemDragFn drag_apply = nullptr;
+    GemIdFn item_id = nullptr;
+    GemUidFn item_uid = nullptr;
+    GemStrengthenFn strengthen_apply = nullptr;
+    GemEnsureFn ensure = nullptr;
 };
 
 GemFns gem_fns() {
@@ -94,10 +102,25 @@ GemFns gem_fns() {
         "libi4ext.so", "i4gem_drag_match");
     const uintptr_t drag_apply = qol::game::symbols::module_function(
         "libi4ext.so", "i4x_gem_drag_apply");
-    if (remove_preflight == 0 || drag_match == 0 || drag_apply == 0) return cached;
+    const uintptr_t item_id = qol::game::symbols::module_function(
+        "libi4ext.so", "i4gem_item_id");
+    const uintptr_t item_uid = qol::game::symbols::module_function(
+        "libi4ext.so", "i4gem_item_uid");
+    const uintptr_t strengthen_apply = qol::game::symbols::module_function(
+        "libi4ext.so", "i4gem_strengthen_apply");
+    const uintptr_t ensure = qol::game::symbols::module_function(
+        "libi4ext.so", "i4gem_ensure");
+    if (remove_preflight == 0 || drag_match == 0 || drag_apply == 0 || item_id == 0 ||
+        item_uid == 0 || strengthen_apply == 0 || ensure == 0) {
+        return cached;
+    }
     cached.remove_preflight = reinterpret_cast<GemDragFn>(remove_preflight);
     cached.drag_match = reinterpret_cast<GemMatchFn>(drag_match);
     cached.drag_apply = reinterpret_cast<GemDragFn>(drag_apply);
+    cached.item_id = reinterpret_cast<GemIdFn>(item_id);
+    cached.item_uid = reinterpret_cast<GemUidFn>(item_uid);
+    cached.strengthen_apply = reinterpret_cast<GemStrengthenFn>(strengthen_apply);
+    cached.ensure = reinterpret_cast<GemEnsureFn>(ensure);
     attempted = true;
     return cached;
 }
@@ -219,6 +242,30 @@ QolResult read_gem_drag_apply(void* target, void* material, int32_t* out_ok) {
     return contracts::ok();
 }
 
+int strengthen_publish_noop(void*) { return 1; }
+
+QolResult read_gem_strengthen_apply(void* target, void* material, int32_t* out_outcome) {
+    if (target == nullptr || material == nullptr || out_outcome == nullptr) {
+        return error_result(kQolErrInvalidArgument, "invalid gem strengthen args");
+    }
+    *out_outcome = -1;
+    const GemFns fns = gem_fns();
+    if (fns.item_id == nullptr || fns.item_uid == nullptr || fns.drag_match == nullptr ||
+        fns.strengthen_apply == nullptr || fns.ensure == nullptr) {
+        return gem_unavailable();
+    }
+    // 原版宝石可能还没有 libi4ext sidecar；先 ensure 再强化。
+    if (fns.ensure(target) == 0) return contracts::ok();
+    const int target_id = fns.item_id(target);
+    const int material_id = fns.item_id(material);
+    const int tier = fns.drag_match(target_id, material_id);
+    if (tier <= 0) return contracts::ok();
+    const uint64_t uid = fns.item_uid(target);
+    if (uid == 0) return contracts::ok();
+    *out_outcome = fns.strengthen_apply(uid, tier, 0, &strengthen_publish_noop, material);
+    return contracts::ok();
+}
+
 QolResult read_variant_apply_can(const void* target, const void* material, int32_t* out_allowed) {
     if (target == nullptr || material == nullptr || out_allowed == nullptr) {
         return error_result(kQolErrInvalidArgument, "invalid variant apply args");
@@ -248,7 +295,7 @@ const contracts::QolItemExtrasPort kPort{
     {&read_ability_level, &read_prefix_query, &read_prefix_apply, &read_prefix_random,
      &read_prefix_clean, &read_prefix_break, &read_apply_durability, &read_consume_item,
      &read_gem_remove_preflight, &read_gem_drag_match, &read_gem_drag_apply,
-     &read_variant_apply_can, &read_variant_apply_apply},
+     &read_gem_strengthen_apply, &read_variant_apply_can, &read_variant_apply_apply},
 };
 
 }  // namespace

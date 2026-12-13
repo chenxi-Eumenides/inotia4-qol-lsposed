@@ -32,7 +32,7 @@
   - 调用变体自己的 `i4mod_prefix_apply` / `_clean` / `_break` / 随机前缀；
   - 保养套装调用原版 `ITEMSYSTEM_ApplyDurability`；
   - 1021 调 `i4x_gem_drag_apply`，拆卸器不消耗；
-  - 1096/1097 先由 `i4gem_drag_match` 判目标宝石，再调 `i4x_gem_drag_apply`，成功后消耗卷轴；
+  - 1096/1097 先由 `i4gem_drag_match` 判目标宝石，`i4gem_ensure` 建/取 sidecar，再调 `i4gem_strengthen_apply`；只有返回 1 才消耗卷轴，0/-1 不消耗；
   - 上述成功消耗均经 `INVEN_ConsumeItem`。
 - 未命中路由、变体接口不可用、非 C18Q：返回 false，调用方回退原生。
 - 扩展背包的 save/token/consume 协调不变；模块不新增物品效果判断。
@@ -52,7 +52,7 @@
 | 1102 | `i4mod_prefix_clean` | — |
 | 1103 | `i4mod_prefix_break` | — |
 | 1021 | `i4x_gemremove_preflight` / `i4x_gem_drag_apply` | 拆卸器不消耗 |
-| 1096/1097 | `i4gem_drag_match` / `i4x_gem_drag_apply` | 目标为宝石；成功后消耗卷轴 |
+| 1096/1097 | `i4gem_ensure` / `i4gem_strengthen_apply` | 目标为宝石；outcome=1 才消耗卷轴 |
 
 未列出：1035、1036–1095、1104，保持原版/交换。
 
@@ -65,7 +65,8 @@
 - `i4mod_prefix_query`
 - `i4mod_prefix_clean`
 - `i4mod_prefix_break`
-- `i4x_gemremove_preflight` / `i4gem_drag_match` / `i4x_gem_drag_apply`（`libi4ext.so`）
+- `i4x_gemremove_preflight` / `i4gem_drag_match` / `i4x_gem_drag_apply`（1021）
+- `i4gem_ensure` / `i4gem_strengthen_apply`（1096/1097）
 
 不写版本偏移，也不校验函数序言；符号缺失、非 STT_FUNC 或库未加载时返回
 Unsupported，桥回退原生。未加载时不缓存否定结果，后续调用重试。
