@@ -22,6 +22,7 @@ int32_t g_consumed = 0;
 int32_t g_durability_calls = 0;
 int32_t g_gem_remove_calls = 0;
 int32_t g_gem_apply_calls = 0;
+int32_t g_gem_remove_apply_calls = 0;
 int32_t g_gem_strengthen_calls = 0;
 int32_t g_gem_outcome = 1;
 int32_t g_gem_match = 0;
@@ -80,6 +81,11 @@ QolResult fake_gem_drag_apply(void*, void*, int32_t* out) {
     *out = g_apply_ok ? 1 : 0;
     return contracts::ok();
 }
+QolResult fake_gem_remove_apply(void*, void*, int32_t* out) {
+    ++g_gem_remove_apply_calls;
+    *out = g_apply_ok ? 1 : 0;
+    return contracts::ok();
+}
 QolResult fake_gem_strengthen_apply(void*, void*, int32_t* out) {
     ++g_gem_strengthen_calls;
     *out = g_gem_outcome;
@@ -90,7 +96,7 @@ const contracts::QolItemExtrasPort kFakePort{
     {nullptr, &fake_prefix_query, &fake_prefix_apply, &fake_prefix_random,
      &fake_prefix_clean, &fake_prefix_break, &fake_apply_durability, &fake_consume,
      &fake_gem_remove_preflight, &fake_gem_drag_match, &fake_gem_drag_apply,
-     &fake_gem_strengthen_apply},
+     &fake_gem_remove_apply, &fake_gem_strengthen_apply},
 };
 
 void reset() {
@@ -104,6 +110,7 @@ void reset() {
     g_durability_calls = 0;
     g_gem_remove_calls = 0;
     g_gem_apply_calls = 0;
+    g_gem_remove_apply_calls = 0;
     g_gem_strengthen_calls = 0;
     g_gem_outcome = 1;
     g_gem_match = 0;
@@ -198,7 +205,7 @@ int main() {
     assert(variant_apply_apply(target, material, &ok));
     assert(ok == 1);
     assert(g_gem_remove_calls == 1);
-    assert(g_gem_apply_calls == 1);
+    assert(g_gem_remove_apply_calls == 1);
     assert(g_consumed == 0);
 
     reset();

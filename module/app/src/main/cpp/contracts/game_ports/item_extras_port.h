@@ -23,6 +23,7 @@ struct QolItemExtrasReadApi {
     QolResult (*gem_remove_preflight)(void* target, void* material, int32_t* out_allowed);
     QolResult (*gem_drag_match)(int32_t target_id, int32_t material_id, int32_t* out_match);
     QolResult (*gem_drag_apply)(void* target, void* material, int32_t* out_ok);
+    QolResult (*gem_remove_apply)(void* target, void* material, int32_t* out_ok);
     // 1=强化成功，0=失败掷骰，-1=拒绝；只有 1 才允许消耗卷轴。
     QolResult (*gem_strengthen_apply)(void* target, void* material, int32_t* out_outcome);
     // 变体 apply 统一桥；未处理返回 kQolErrNotFound，调用方回退原生。

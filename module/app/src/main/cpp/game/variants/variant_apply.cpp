@@ -117,7 +117,7 @@ bool variant_apply_apply(void* target, void* material, int32_t* out_ok) {
             result = extras.apply_durability(target, &ok);
             break;
         case VariantApplyAction::kGemRemove:
-            result = extras.gem_drag_apply(target, material, &ok);
+            result = extras.gem_remove_apply(target, material, &ok);
             break;
         case VariantApplyAction::kGemEnhance:
             result = extras.gem_strengthen_apply(target, material, &ok);
