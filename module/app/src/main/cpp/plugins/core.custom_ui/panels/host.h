@@ -40,6 +40,8 @@ public:
     PopupHost(const PopupHost&) = delete;
     PopupHost& operator=(const PopupHost&) = delete;
 
+    enum class OpenOutcome : uint8_t { kFailed = 0, kOpened = 1, kQueued = 2, kRetryable = 3 };
+    OpenOutcome open_ex(const contracts::PanelProviderSpec& provider, bool main_thread);
     bool open(const contracts::PanelProviderSpec& provider, bool main_thread);
     bool close(const char* panel_id, bool main_thread);
     bool deactivate_provider(const char* owner, bool main_thread);
@@ -55,7 +57,8 @@ public:
     // 宿主内部栈顶是否仍是该面板：close() 返回 true 但栈顶未变 = 延迟关闭已排队
     // （快照守卫），面板尚未真正关闭；调用方（panels/stack）据此不提前弹自己的栈记录。
     bool top_is(const char* panel_id) const;
-    // push 命令仍在队列、provider 尚未 enter：逻辑栈不能把它当成 stale provider 剔除。
+    // push 命令仍在队列（或等待 pop 落地后补发 push）、provider 尚未 enter：
+    // 逻辑栈不能把它当成 stale provider 剔除。
     bool is_opening(const char* panel_id) const;
 
     const contracts::QolPopupStateHooks* dispatchers_for_test() const;
@@ -104,6 +107,7 @@ private:
     bool debug_enabled() const;
     void log_message(const char* format, ...);
     void log_open_failure(const contracts::PanelProviderSpec& provider, const char* reason);
+    void log_open_deferred(const contracts::PanelProviderSpec& provider, const char* reason);
     const contracts::PanelCallbacks* current_callbacks() const;
     // 嵌套逻辑切换：不触发游戏 popup 转换，手动调用新顶层的 enter 回调。
     void invoke_enter(const contracts::PanelProviderSpec& provider);
@@ -127,7 +131,11 @@ private:
     bool acquired_ = false;
     bool push_pending_ = false;
     bool pop_pending_ = false;
+    // 栈中已有 provider 等待 pop 落地后才发 native push。
+    bool push_wanted_ = false;
     bool close_deferred_ = false;
+    // 可重试 open 原因去重日志：同一原因持续阻塞时不逐帧刷屏。
+    const char* last_open_deferred_reason_ = nullptr;
     bool restore_failed_ = false;
     bool close_pending_ = false;
     bool original_popup_snapshot_valid_ = false;

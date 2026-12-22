@@ -49,6 +49,14 @@ uint64_t g_now_ms = 1000;  // 模拟单调时钟
 const QolPopupStateHooks* g_acquired_hooks = nullptr;
 bool g_sync_enter_on_push = false;
 PopupHost* g_deactivate_during_event = nullptr;
+// rows hook 测试桩：显式维护游戏 popup 行栈，覆盖快照回退路径看不到的遮挡/重复行场景。
+bool g_rows_mode = false;
+bool g_rows_ok = false;
+bool g_set_process_fail = false;
+bool g_rows_delay_pop = false;
+uintptr_t g_rows[40] = {};
+uint32_t g_rows_count = 0;
+uintptr_t g_our_row = 0;
 
 bool resolve_popup(void*, const char*, QolPopupStateEntry* entry) {
     ++g_resolves;
@@ -89,6 +97,13 @@ bool popup_stack_snapshot(void*, uint32_t* count, uintptr_t* top_enter_vma) {
     return true;
 }
 
+bool popup_stack_rows(void*, uintptr_t* rows, uint32_t capacity, uint32_t* count) {
+    if (!g_rows_ok || rows == nullptr || count == nullptr || capacity < g_rows_count) return false;
+    for (uint32_t i = 0; i < g_rows_count; ++i) rows[i] = g_rows[i];
+    *count = g_rows_count;
+    return true;
+}
+
 void host_log(void*, int32_t, const char* message) {
     ++g_logs;
     if (message != nullptr) std::snprintf(g_last_log, sizeof(g_last_log), "%s", message);
@@ -98,6 +113,25 @@ bool set_process_info(void*, int32_t process, int32_t state_id) {
     ++g_process_calls;
     g_last_process = process;
     g_last_state_id = state_id;
+    if (g_set_process_fail) return false;
+    if (g_rows_mode) {
+        if (process == 1 || process == 2) {
+            ++g_popup_count;
+            g_popup_top = 0x9999;
+            if (g_our_row != 0 && g_rows_count < 40) g_rows[g_rows_count++] = g_our_row;
+        } else if (process == 3) {
+            ++g_pop_calls;
+            if (!g_rows_delay_pop) {
+                if (g_rows_count > 0) --g_rows_count;
+                if (g_popup_count > 0) --g_popup_count;
+                if (g_popup_count == 1) g_popup_top = 0x1234;
+            }
+        }
+        if (process == 1 && g_sync_enter_on_push && g_acquired_hooks != nullptr) {
+            g_acquired_hooks->enter();
+        }
+        return true;
+    }
     if (process == 1 || process == 2) {
         ++g_popup_count;
         g_popup_top = 0x9999;
@@ -182,11 +216,24 @@ void reset_fakes() {
     g_acquire_generation = 0;
     g_open_a = g_open_b = g_open_c = g_close_a = g_close_b = g_close_c = 0;
     std::memset(g_slots, 0, sizeof(g_slots));
+    g_rows_mode = false;
+    g_rows_ok = false;
+    g_set_process_fail = false;
+    g_rows_delay_pop = false;
+    g_rows_count = 0;
+    g_our_row = 0;
+    std::memset(g_rows, 0, sizeof(g_rows));
 }
 
 PopupHost make_host() {
     return PopupHost("TEST_POPUP", {nullptr, resolve_popup, acquire_popup, restore_popup,
                                      set_process_info, popup_stack_snapshot, nullptr, host_log,
+                                     nullptr, nullptr, nullptr, nullptr, now_millis});
+}
+
+PopupHost make_rows_host() {
+    return PopupHost("TEST_POPUP", {nullptr, resolve_popup, acquire_popup, restore_popup,
+                                     set_process_info, nullptr, popup_stack_rows, host_log,
                                      nullptr, nullptr, nullptr, nullptr, now_millis});
 }
 
@@ -527,4 +574,89 @@ int main() {
     assert(reopen.close("panel.a", true));
     assert(reopen.pump(true));
     assert(g_restores == 1 && !reopen.close_pending_for_test());
+
+    // 自有行被原生行遮挡：open_ex 返回可重试而不是永久失败，且不得清掉待补 pop 的
+    // close_deferred 关闭意图；遮挡解除后帧泵补发 pop 并收敛。
+    reset_fakes();
+    g_rows_mode = true;
+    g_rows_ok = false;
+    auto covered = make_rows_host();
+    g_our_row = reinterpret_cast<uintptr_t>(covered.dispatchers_for_test()->enter);
+    assert(covered.open(kPanelA, true));
+    assert(g_rows_count == 1 && g_pop_calls == 0);
+    assert(covered.close("panel.a", true));  // 快照不可用：close_deferred_ = true
+    assert(covered.close_pending_for_test());
+    g_rows_ok = true;
+    g_rows[0] = g_our_row;
+    g_rows[1] = 0xaaaa;  // 原生行盖在自有行之上
+    g_rows_count = 2;
+    assert(covered.open_ex(kPanelA, true) == PopupHost::OpenOutcome::kRetryable);
+    assert(!covered.open(kPanelA, true));
+    assert(covered.close_pending_for_test());  // 关闭意图保留
+    assert(g_pop_calls == 0);
+    g_rows_count = 1;  // 遮挡解除，自有行回到栈顶
+    assert(covered.pump(true));
+    assert(g_pop_calls == 1 && g_last_process == 3);
+    assert(covered.pump(true));
+    assert(g_restores == 1 && !covered.close_pending_for_test());
+    assert(g_pop_calls == 1);  // 只补发一次 pop
+
+    // 重开意图保留：close 发出的 pop 尚未落地时再次 open，不得同帧发第二次 push；
+    // 等 pop 落地后由 settle 补发 push 并最终 active。
+    reset_fakes();
+    g_rows_mode = true;
+    g_rows_ok = true;
+    auto reopen_deferred = make_rows_host();
+    g_our_row = reinterpret_cast<uintptr_t>(reopen_deferred.dispatchers_for_test()->enter);
+    assert(reopen_deferred.open(kPanelA, true));
+    assert(g_rows_count == 1 && g_process_calls == 1);
+    g_rows_delay_pop = true;
+    assert(reopen_deferred.close("panel.a", true));
+    assert(g_pop_calls == 1 && g_process_calls == 2 && g_rows_count == 1);
+    assert(reopen_deferred.open_ex(kPanelA, true) == PopupHost::OpenOutcome::kQueued);
+    assert(reopen_deferred.is_opening("panel.a"));
+    assert(g_process_calls == 2 && g_pop_calls == 1 && g_last_process == 3);
+    g_rows_delay_pop = false;
+    g_rows_count = 0;  // 模拟游戏帧提交 pop
+    assert(reopen_deferred.pump(true));
+    assert(g_process_calls == 3 && g_last_process == 1 && g_pop_calls == 1);
+    assert(g_rows_count == 1);
+    assert(reopen_deferred.pump(true));
+    assert(g_rows_count == 1 && g_process_calls == 3);
+    assert(!reopen_deferred.is_opening("panel.a"));
+    assert(reopen_deferred.active_for_test() && g_a_active);
+
+    // enqueue_pop 命令失败：保留 close_deferred/pending 供下帧重试，且只 pop 一次。
+    reset_fakes();
+    g_rows_mode = true;
+    g_rows_ok = true;
+    auto pop_failure = make_rows_host();
+    g_our_row = reinterpret_cast<uintptr_t>(pop_failure.dispatchers_for_test()->enter);
+    assert(pop_failure.open(kPanelA, true));
+    g_set_process_fail = true;
+    assert(pop_failure.close("panel.a", true));
+    assert(pop_failure.close_pending_for_test());
+    assert(g_pop_calls == 0 && !pop_failure.active_for_test());
+    g_set_process_fail = false;
+    assert(pop_failure.pump(true));
+    assert(g_pop_calls == 1);
+    assert(pop_failure.pump(true));
+    assert(g_restores == 1 && !pop_failure.close_pending_for_test());
+    assert(g_pop_calls == 1);
+
+    // 重复自有行且顶部是自有行：不得误判被原生弹窗覆盖。
+    reset_fakes();
+    g_rows_mode = true;
+    g_rows_ok = true;
+    auto duplicate_rows = make_rows_host();
+    g_our_row = reinterpret_cast<uintptr_t>(duplicate_rows.dispatchers_for_test()->enter);
+    g_rows[0] = 0x1111;
+    g_rows[1] = g_our_row;
+    g_rows[2] = g_our_row;
+    g_rows_count = 3;
+    const auto duplicate_outcome = duplicate_rows.open_ex(kPanelA, true);
+    assert(duplicate_outcome != PopupHost::OpenOutcome::kRetryable);
+    assert(duplicate_outcome == PopupHost::OpenOutcome::kOpened);  // 顶部自有行可复用
+    assert(duplicate_rows.open(kPanelA, true));
+    assert(g_open_a == 1);
 }

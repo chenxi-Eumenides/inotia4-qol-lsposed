@@ -71,6 +71,15 @@ int g_logic_calls = 0;
 bool render_handler(int64_t, void*) { ++g_render_calls; return true; }
 bool logic_handler(int64_t, void*) { ++g_logic_calls; return true; }
 
+int g_rb_i1 = 0;
+int g_rb_i4 = 0;
+int g_rb_finite = 0;
+int g_rb_logic = 0;
+bool rb_interval1(int64_t, void*) { ++g_rb_i1; return true; }
+bool rb_interval4(int64_t, void*) { ++g_rb_i4; return true; }
+bool rb_finite(int64_t, void*) { ++g_rb_finite; return true; }
+bool rb_logic(int64_t, void*) { ++g_rb_logic; return true; }
+
 void test_add_remove_and_invalid() {
     reset_all(1);
     CHECK(scheduler_add(FramePoint::kRenderPre, nullptr, nullptr, 1, 0) == 0);
@@ -236,6 +245,110 @@ void test_point_isolation() {
     CHECK(g_logic_calls == 1);
 }
 
+void test_frame_rollback_rebase() {
+    // interval=1 与 interval=4 推进到稳态（4690 时 interval=4 的 next_frame=4693）后回退到 4623。
+    reset_all(-1);
+    g_rb_i1 = 0;
+    g_rb_i4 = 0;
+    CHECK(scheduler_add(FramePoint::kRenderPre, rb_interval1, nullptr, 1, 0) != 0);
+    CHECK(scheduler_add(FramePoint::kRenderPre, rb_interval4, nullptr, 4, 0) != 0);
+
+    g_frame = 4685;
+    scheduler_dispatch(FramePoint::kRenderPre);
+    CHECK(g_rb_i1 == 1);
+    CHECK(g_rb_i4 == 1);  // 首个派发周期必触发，interval=4 next=4689
+
+    for (int64_t f = 4686; f <= 4689; ++f) {
+        g_frame = f;
+        scheduler_dispatch(FramePoint::kRenderPre);
+    }
+    CHECK(g_rb_i1 == 5);
+    CHECK(g_rb_i4 == 2);  // 4689 触发，next=4693
+
+    g_frame = 4690;
+    scheduler_dispatch(FramePoint::kRenderPre);
+    CHECK(g_rb_i1 == 6);
+    CHECK(g_rb_i4 == 2);
+
+    // 回退到 4623：interval=1 在首个有效帧运行一次；重复同帧不重复运行。
+    g_frame = 4623;
+    scheduler_dispatch(FramePoint::kRenderPre);
+    CHECK(g_rb_i1 == 7);
+    CHECK(g_rb_i4 == 2);
+    scheduler_dispatch(FramePoint::kRenderPre);
+    CHECK(g_rb_i1 == 7);
+    CHECK(g_rb_i4 == 2);
+
+    // interval=4 保留剩余 3 帧等待：4623 计第 1、4625 计第 3。
+    g_frame = 4624;
+    scheduler_dispatch(FramePoint::kRenderPre);
+    CHECK(g_rb_i1 == 8);
+    CHECK(g_rb_i4 == 2);
+
+    g_frame = 4625;
+    scheduler_dispatch(FramePoint::kRenderPre);
+    CHECK(g_rb_i1 == 9);
+    CHECK(g_rb_i4 == 3);
+
+    // 回退后继续递增：next_frame 正常重置为 4625+4=4629。
+    for (int64_t f = 4626; f <= 4628; ++f) {
+        g_frame = f;
+        scheduler_dispatch(FramePoint::kRenderPre);
+    }
+    CHECK(g_rb_i4 == 3);
+    g_frame = 4629;
+    scheduler_dispatch(FramePoint::kRenderPre);
+    CHECK(g_rb_i4 == 4);
+    CHECK(g_rb_i1 == 13);
+}
+
+void test_frame_rollback_finite_count() {
+    reset_all(-1);
+    g_rb_finite = 0;
+    CHECK(scheduler_add(FramePoint::kLogicPre, rb_finite, nullptr, 1, 2) != 0);
+
+    g_frame = 100;
+    scheduler_dispatch(FramePoint::kLogicPre);
+    CHECK(g_rb_finite == 1);
+
+    g_frame = 90;  // 回退后首个有效帧仍触发第二次并自动注销
+    scheduler_dispatch(FramePoint::kLogicPre);
+    CHECK(g_rb_finite == 2);
+    CHECK(scheduler_task_count(FramePoint::kLogicPre) == 0);
+
+    g_frame = 91;
+    scheduler_dispatch(FramePoint::kLogicPre);
+    CHECK(g_rb_finite == 2);
+}
+
+void test_frame_rollback_point_isolation() {
+    reset_all(-1);
+    g_rb_i1 = 0;
+    g_rb_logic = 0;
+    CHECK(scheduler_add(FramePoint::kLogicPre, rb_logic, nullptr, 24, 0) != 0);
+    CHECK(scheduler_add(FramePoint::kRenderPre, rb_interval1, nullptr, 1, 0) != 0);
+
+    // kLogicPre 在 4600 启动（next=4624）；kRenderPre 在 4690 启动后回退。
+    g_frame = 4600;
+    scheduler_dispatch(FramePoint::kLogicPre);
+    CHECK(g_rb_logic == 1);
+    g_frame = 4690;
+    scheduler_dispatch(FramePoint::kRenderPre);
+    CHECK(g_rb_i1 == 1);
+    g_frame = 4623;
+    scheduler_dispatch(FramePoint::kRenderPre);
+    CHECK(g_rb_i1 == 2);
+    CHECK(g_rb_logic == 1);
+
+    // kRenderPre 的回退不重基准 kLogicPre：4623 不触发，4624 才触发。
+    g_frame = 4623;
+    scheduler_dispatch(FramePoint::kLogicPre);
+    CHECK(g_rb_logic == 1);
+    g_frame = 4624;
+    scheduler_dispatch(FramePoint::kLogicPre);
+    CHECK(g_rb_logic == 2);
+}
+
 void test_reset_for_test() {
     reset_all(1);
     CHECK(scheduler_add(FramePoint::kRenderPre, counting_handler, nullptr, 1, 0) != 0);
@@ -269,6 +382,9 @@ int main() {
     test_handler_false_auto_remove();
     test_dispatch_order_is_registration_order();
     test_point_isolation();
+    test_frame_rollback_rebase();
+    test_frame_rollback_finite_count();
+    test_frame_rollback_point_isolation();
     test_reset_for_test();
     test_no_clock_injected_skips_dispatch();
     std::printf("infra_scheduler: pass=%d fail=%d\n", g_pass, g_fail);

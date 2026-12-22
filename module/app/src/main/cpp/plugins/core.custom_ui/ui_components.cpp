@@ -3375,6 +3375,9 @@ const contracts::QolUiComponents* ui_components_api() { return &kUiComponents; }
 
 bool ui_components_in_callback() { return g_callback_depth != 0; }
 
+// ui_components.h 声明的只读访问器：面板栈 defer 日志用，返回当前组件回调栈深度。
+uint32_t ui_components_callback_depth() { return g_callback_depth; }
+
 // ui_components.h 声明的适配表访问器：返回 ui_components_bind 注入的宿主 UI 表。
 // 定义归组件插件自身（debug 面板等组件消费者需要），不再由页面侧提供。
 const contracts::QolUiAdapter* ui_adapter() { return g_adapter; }

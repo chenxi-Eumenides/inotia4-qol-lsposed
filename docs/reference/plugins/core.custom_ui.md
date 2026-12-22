@@ -117,7 +117,7 @@ provider 由各面板插件在 `PluginDescriptor.panel_providers` 装配期声�
 
 `ui_panels` 只编排 provider，不解释面板语义；逻辑栈深 4（`panels/stack.h:27`）。语义约束集中在 `panels/stack.h:6-21`：open 幂等、失败关栈顶重试一次、每帧剔除 stale 栈顶、延迟关闭不提前弹栈记录。常驻帧任务 `ui_panels_frame_pump`（`panels/stack.cpp:214`）驱动宿主重试；`ui_panels_request_back`（`:311`）可在原生事件遍历内安全调用。宿主 `PopupHost` 是唯一 PopupState owner（`panels/host.h:36-50`）。
 
-PopupState entry 带 `generation` 身份代：每次 acquire 分配非零代次，restore 后归零；identity 不匹配时拒绝 restore，避免旧 close/pop 延迟完成后覆盖新 owner。close 按 count 归零、count≤基线、精确基线、同深换面、count 增大分类收敛，不再等待历史基线；执行 pop 前先确认自有 popup 位于栈顶。restore 失败保留 `dangling_dispatch` 并禁用 provider 输入，不静默清除状态。close/deactivate 会取消同一 owner 尚未执行的 pending open。墙钟预算为 5s；120 帧 stall 只作最终兜底，不是常规 close 路径（`panels/host.h`）。
+PopupState entry 带 `generation` 身份代：每次 acquire 分配非零代次，restore 后归零；identity 不匹配时拒绝 restore，避免旧 close/pop 延迟完成后覆盖新 owner。close 按 count 归零、count≤基线、精确基线、同深换面、count 增大分类收敛，不再等待历史基线；执行 pop 前先确认自有 popup 位于栈顶。restore 失败保留 `dangling_dispatch` 并禁用 provider 输入，不静默清除状态。close/deactivate 会取消同一 owner 尚未执行的 pending open；`ui_panels_close(panel_id)` 只取消同 `panel_id` 的 pending open。宿主可靠快照不可用或自有行被原生弹窗遮挡时 open 返回可重试结果：不创建控件、不清待补 pop 的关闭状态，面板栈保留打开意图并由帧泵逐帧重试；pop 已排队时新 open 延迟到 pop 落地后再发 native push。
 
 ### 3.3 控件挂载归属（强制）
 

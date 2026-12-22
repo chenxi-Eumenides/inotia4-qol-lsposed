@@ -192,13 +192,12 @@ PopupHost::RowView PopupHost::scan_rows() {
         view.available = true;
         view.count = count;
         const uintptr_t ours = our_enter();
+        // 扫描全部行，取最后一个匹配：重复自有行时只要顶部是自有行就不算被原生弹窗覆盖。
         for (uint32_t i = 0; i < count; ++i) {
-            if (rows[i] == ours) {
-                view.our_index = static_cast<int32_t>(i);
-                view.our_top = i + 1 == count;
-                break;
-            }
+            if (rows[i] == ours) view.our_index = static_cast<int32_t>(i);
         }
+        view.our_top = view.our_index >= 0 &&
+            static_cast<uint32_t>(view.our_index + 1) == count;
         return view;
     }
     uint32_t snapshot_count = 0;
@@ -231,26 +230,36 @@ bool PopupHost::enqueue_push() {
         push_pending_ = false;
         return false;
     }
+    push_wanted_ = false;
     return true;
 }
 
 bool PopupHost::enqueue_pop() {
     if (hooks_.set_process_info == nullptr) return false;
     if (pop_pending_) return true;
+    // 调用失败不得破坏调用前状态（close_deferred/push_pending 由调用方重试）。
+    const bool was_close_deferred = close_deferred_;
+    const bool was_push_pending = push_pending_;
     pop_pending_ = true;
+    if (!hooks_.set_process_info(hooks_.context, 3, 0)) {
+        pop_pending_ = false;
+        close_deferred_ = was_close_deferred;
+        push_pending_ = was_push_pending;
+        return false;
+    }
     close_deferred_ = false;
     // 任何在 pop 之前排队的 push 都会被这次 pop 抵消；若 open 在 pop 之后发生，
     // 它会重新 enqueue_push 并把 push_pending 置回 true。
     push_pending_ = false;
-    if (!hooks_.set_process_info(hooks_.context, 3, 0)) {
-        pop_pending_ = false;
-        return false;
-    }
+    pop_issued_ = true;
     return true;
 }
 
 void PopupHost::release_lease_if_safe(const char* reason) {
-    if (!acquired_ || restore_failed_ || stack_size_ != 0 || push_pending_ || pop_pending_) return;
+    if (!acquired_ || restore_failed_ || stack_size_ != 0 || push_pending_ || pop_pending_ ||
+        push_wanted_) {
+        return;
+    }
     const RowView rows = scan_rows();
     // 只要求“我们的行已不在栈里”；下方仍有游戏面板不影响 restore 自己的 state 行。
     if (!rows.available || rows.our_index >= 0) return;
@@ -258,14 +267,19 @@ void PopupHost::release_lease_if_safe(const char* reason) {
     if (!hooks_.restore(hooks_.context, &popup_entry_)) {
         // 身份失配/行已不属于本模块：不再写回，也不重试；deactivate 前保持 lease。
         restore_failed_ = true;
-        log_message_level(2, "restore rejected panel_lease retained reason=%s",
-                          reason == nullptr ? "unknown" : reason);
+        log_message_level(2,
+                          "restore rejected panel_lease retained reason=%s slot=0x%lx generation=%llu",
+                          reason == nullptr ? "unknown" : reason,
+                          static_cast<unsigned long>(
+                              reinterpret_cast<uintptr_t>(popup_entry_.slot)),
+                          static_cast<unsigned long long>(popup_entry_.generation));
         return;
     }
     acquired_ = false;
     close_pending_ = false;
     pop_pending_ = false;
     push_pending_ = false;
+    push_wanted_ = false;
     original_popup_snapshot_valid_ = false;
     owned_popup_snapshot_valid_ = false;
     pop_issued_ = false;
@@ -278,22 +292,24 @@ void PopupHost::settle() {
     const RowView rows = scan_rows();
     if (!rows.available) return;
 
-    if (push_pending_ && rows.our_index >= 0) {
-        // push 已落地：排在它前面的 pop（如果有）也已被游戏处理。
-        push_pending_ = false;
-        pop_pending_ = false;
-    }
     bool pop_completed = false;
-    if (pop_pending_ && rows.our_index < 0) {
-        pop_pending_ = false;
-        pop_completed = true;
+    if (pop_pending_) {
+        // 只有自有行确实消失才算 pop 落地；旧行仍在不能证明 pop 已被游戏处理，
+        // 此时不得清 push_pending（否则 open 会误以为 pop 已落地而复用旧行）。
+        if (rows.our_index < 0) {
+            pop_pending_ = false;
+            pop_completed = true;
+        }
+    } else if (push_pending_ && rows.our_index >= 0) {
+        push_pending_ = false;
     }
 
     if (stack_size_ == 0) {
         if (rows.our_index >= 0 && rows.our_top && close_deferred_ &&
             !pop_pending_ && !push_pending_) {
             // 关闭时我们的行被游戏 popup 压住，现在回到栈顶：补发 pop。
-            (void)enqueue_pop();
+            // enqueue_pop 失败时保持 close_deferred_ 为 true，下一帧继续重试。
+            if (!enqueue_pop()) close_deferred_ = true;
         } else if (pop_completed) {
             // 只有我们主动发出的 pop 已落地才归还 lease；单纯“行暂时不在”可能只是
             // push 命令尚未被游戏处理，提前 restore 会让后续 push 打开原版面板。
@@ -304,31 +320,42 @@ void PopupHost::settle() {
 
     // 游戏在我们的行存在时清掉了它：desired=Open 仍成立，重新 push。
     if (rows.our_index < 0 && !push_pending_ && !pop_pending_ && acquired_) {
-        (void)enqueue_push();
+        if (!enqueue_push()) push_wanted_ = true;
     }
 }
 
 bool PopupHost::open(const contracts::PanelProviderSpec& provider, bool main_thread) {
+    const OpenOutcome outcome = open_ex(provider, main_thread);
+    return outcome == OpenOutcome::kOpened || outcome == OpenOutcome::kQueued;
+}
+
+PopupHost::OpenOutcome PopupHost::open_ex(const contracts::PanelProviderSpec& provider,
+                                          bool main_thread) {
     main_thread_ = main_thread;
     if (!main_thread || deactivating_ || restore_failed_ || provider.panel_id == nullptr ||
         provider.open == nullptr || provider.close == nullptr) {
         log_open_failure(provider, restore_failed_ ? "lease_restore_failed"
                                                    : "open_precondition_rejected");
-        return false;
+        return OpenOutcome::kFailed;
     }
 
-    close_deferred_ = false;  // 新 open 取代尚未执行的关闭
+    // 不清 close_deferred_：原有关闭意图必须在本次打开失败/延后时保留。
     const RowView rows = scan_rows();
+    if (acquired_ && !rows.available) {
+        // 可靠快照不可用：无法确认自有行是否被覆盖，保留意图等下帧重试。
+        log_open_deferred(provider, "game_ui_state_unavailable");
+        return OpenOutcome::kRetryable;
+    }
     const bool row_present = rows.available && rows.our_index >= 0;
     const bool row_top = row_present && rows.our_top;
     if (row_present && !row_top) {
-        log_open_failure(provider, "game_ui_occupied");
-        return false;
+        log_open_deferred(provider, "game_ui_occupied");
+        return OpenOutcome::kRetryable;
     }
 
     if (stack_size_ >= kStackCapacity) {
         log_open_failure(provider, "stack_capacity");
-        return false;
+        return OpenOutcome::kFailed;
     }
 
     // 无 callbacks 的 provider 不占用 native popup 行：只维护内部栈。
@@ -339,26 +366,34 @@ bool PopupHost::open(const contracts::PanelProviderSpec& provider, bool main_thr
             --stack_size_;
             stack_[stack_size_] = {};
             log_open_failure(provider, "provider_rejected");
-            return false;
+            return OpenOutcome::kFailed;
         }
+        close_deferred_ = false;
+        push_wanted_ = false;
+        last_open_deferred_reason_ = nullptr;
         log_message("panel open panel=%s owner=%s result=content",
                     provider.panel_id, provider.owner == nullptr ? "none" : provider.owner);
-        return true;
+        return OpenOutcome::kOpened;
     }
 
     // 同一个 provider 已在栈顶且 active：幂等。active=false 说明是游戏已销毁的残留记录。
     if (stack_size_ > 0 &&
         std::strcmp(stack_[stack_size_ - 1].provider->panel_id, provider.panel_id) == 0) {
         const auto* top = stack_[stack_size_ - 1].provider;
-        if (top->active == nullptr || top->active()) return true;
+        if (top->active == nullptr || top->active()) {
+            close_deferred_ = false;
+            last_open_deferred_reason_ = nullptr;
+            return OpenOutcome::kOpened;
+        }
         --stack_size_;
         stack_[stack_size_] = {};
+        if (stack_size_ == 0) push_wanted_ = false;
     }
 
     const uint64_t open_generation = allocate_open_generation();
     if (open_generation == 0) {
         log_open_failure(provider, "generation_unavailable");
-        return false;
+        return OpenOutcome::kFailed;
     }
 
     const contracts::PanelProviderSpec* previous =
@@ -367,7 +402,7 @@ bool PopupHost::open(const contracts::PanelProviderSpec& provider, bool main_thr
     // pop 已排队但游戏还没处理：不能复用旧行，必须在队列里追加 push，由游戏按
     // pop → push 顺序执行。否则旧 pop 会迟到弹掉刚恢复的面板。
     if (row_top && !pop_pending_) {
-        if (!ensure_popup(provider)) return false;
+        if (!ensure_popup(provider)) return OpenOutcome::kFailed;
         stack_[stack_size_] = {&provider, open_generation};
         ++stack_size_;
         if (!provider.open()) {
@@ -375,7 +410,7 @@ bool PopupHost::open(const contracts::PanelProviderSpec& provider, bool main_thr
             --stack_size_;
             stack_[stack_size_] = {};
             if (previous != nullptr && has_callbacks(*previous)) invoke_enter(*previous);
-            return false;
+            return OpenOutcome::kFailed;
         }
         // 同一行内复用/嵌套：游戏不会再次 enter，必须同步调用。
         if (has_callbacks(provider)) invoke_enter(provider);
@@ -385,15 +420,18 @@ bool PopupHost::open(const contracts::PanelProviderSpec& provider, bool main_thr
             --stack_size_;
             stack_[stack_size_] = {};
             if (previous != nullptr && has_callbacks(*previous)) invoke_enter(*previous);
-            return false;
+            return OpenOutcome::kFailed;
         }
+        close_deferred_ = false;
+        push_wanted_ = false;
+        last_open_deferred_reason_ = nullptr;
         log_message("panel open panel=%s owner=%s result=reused",
                     provider.panel_id, provider.owner == nullptr ? "none" : provider.owner);
-        return true;
+        return OpenOutcome::kOpened;
     }
 
     // 行不存在，或旧 pop 仍在队列中：需要一次新的 native push。
-    if (!ensure_popup(provider)) return false;
+    if (!ensure_popup(provider)) return OpenOutcome::kFailed;
     if (stack_size_ == 0) {
         original_popup_count_ = rows.available ? rows.count : 0;
         original_popup_top_vma_ = 0;
@@ -410,7 +448,19 @@ bool PopupHost::open(const contracts::PanelProviderSpec& provider, bool main_thr
         --stack_size_;
         stack_[stack_size_] = {};
         if (stack_size_ == 0) release_lease_if_safe("open_failed");
-        return false;
+        return OpenOutcome::kFailed;
+    }
+    if (pop_pending_) {
+        // 旧 pop 仍在队列：不能本帧追加 native push（会被旧 pop 迟到抵消）。
+        // 交 settle 在 pop 落地后的下一帧补发 push。
+        push_wanted_ = true;
+        if (stack_size_ == 1 && hooks_.save_lcd != nullptr) hooks_.save_lcd(hooks_.context);
+        close_deferred_ = false;
+        last_open_deferred_reason_ = nullptr;
+        log_message("panel open panel=%s owner=%s result=queued push_deferred=1 pop_pending=%d",
+                    provider.panel_id, provider.owner == nullptr ? "none" : provider.owner,
+                    pop_pending_ ? 1 : 0);
+        return OpenOutcome::kQueued;
     }
     if (!enqueue_push()) {
         log_open_failure(provider, "push_queue_rejected");
@@ -418,14 +468,16 @@ bool PopupHost::open(const contracts::PanelProviderSpec& provider, bool main_thr
         --stack_size_;
         stack_[stack_size_] = {};
         if (stack_size_ == 0) release_lease_if_safe("open_failed");
-        return false;
+        return OpenOutcome::kFailed;
     }
     // 新行首次出现时保存当前画面，供 RestoreLCD 首帧使用。
     if (stack_size_ == 1 && hooks_.save_lcd != nullptr) hooks_.save_lcd(hooks_.context);
+    close_deferred_ = false;
+    last_open_deferred_reason_ = nullptr;
     log_message("panel open panel=%s owner=%s result=queued pop_pending=%d",
                 provider.panel_id, provider.owner == nullptr ? "none" : provider.owner,
                 pop_pending_ ? 1 : 0);
-    return true;
+    return OpenOutcome::kQueued;
 }
 
 bool PopupHost::owns_callbacks(const contracts::PanelProviderSpec& provider) const {
@@ -440,7 +492,7 @@ bool PopupHost::top_is(const char* panel_id) const {
 }
 
 bool PopupHost::is_opening(const char* panel_id) const {
-    return push_pending_ && top_is(panel_id);
+    return (push_pending_ || push_wanted_) && top_is(panel_id);
 }
 
 bool PopupHost::close(const char* panel_id, bool main_thread) {
@@ -450,6 +502,8 @@ bool PopupHost::close(const char* panel_id, bool main_thread) {
 
     const contracts::PanelProviderSpec* removed = stack_[--stack_size_].provider;
     stack_[stack_size_] = {};
+    // 待补 push 只属于被移除的栈顶。
+    push_wanted_ = false;
     if (removed != nullptr && removed->close != nullptr) removed->close();
 
     if (stack_size_ > 0) {
@@ -459,11 +513,12 @@ bool PopupHost::close(const char* panel_id, bool main_thread) {
         return true;
     }
 
+    push_wanted_ = false;
     const RowView rows = scan_rows();
     if (rows.available && rows.our_index >= 0 && rows.our_top) {
-        (void)enqueue_pop();
+        if (!enqueue_pop()) close_deferred_ = true;
     } else if (rows.available && rows.our_index < 0) {
-        if (push_pending_ || pop_pending_) {
+        if (push_pending_ || pop_pending_ || push_wanted_) {
             // 关闭发生在 push 命令落地前：等行出现后由 settle 补 pop，避免孤儿行。
             close_deferred_ = true;
         } else {
@@ -495,6 +550,7 @@ bool PopupHost::deactivate_provider(const char* owner, bool main_thread) {
         }
     }
     if (!removed_any) return true;
+    if (removed_top) push_wanted_ = false;
 
     if (stack_size_ > 0) {
         const contracts::PanelProviderSpec* parent = stack_[stack_size_ - 1].provider;
@@ -505,11 +561,12 @@ bool PopupHost::deactivate_provider(const char* owner, bool main_thread) {
         return true;
     }
 
+    push_wanted_ = false;
     const RowView rows = scan_rows();
     if (rows.available && rows.our_index >= 0 && rows.our_top) {
-        (void)enqueue_pop();
+        if (!enqueue_pop()) close_deferred_ = true;
     } else if (rows.available && rows.our_index < 0) {
-        if (push_pending_ || pop_pending_) close_deferred_ = true;
+        if (push_pending_ || pop_pending_ || push_wanted_) close_deferred_ = true;
         else release_lease_if_safe("deactivate_no_row");
     } else {
         close_deferred_ = true;
@@ -526,11 +583,12 @@ void PopupHost::deactivate(bool main_thread) {
         stack_[stack_size_] = {};
         if (provider != nullptr && provider->close != nullptr) provider->close();
     }
+    push_wanted_ = false;
     const RowView rows = scan_rows();
     if (rows.available && rows.our_index >= 0 && rows.our_top) {
-        (void)enqueue_pop();
+        if (!enqueue_pop()) close_deferred_ = true;
     } else if (rows.available && rows.our_index < 0) {
-        if (push_pending_ || pop_pending_) close_deferred_ = true;
+        if (push_pending_ || pop_pending_ || push_wanted_) close_deferred_ = true;
         else release_lease_if_safe("deactivate");
     } else {
         close_deferred_ = true;
@@ -633,6 +691,19 @@ void PopupHost::log_open_failure(const contracts::PanelProviderSpec& provider,
                       provider.panel_id == nullptr ? "none" : provider.panel_id,
                       provider.owner == nullptr ? "none" : provider.owner,
                       reason == nullptr ? "unknown" : reason);
+}
+
+void PopupHost::log_open_deferred(const contracts::PanelProviderSpec& provider,
+                                  const char* reason) {
+    if (reason == nullptr) reason = "unknown";
+    if (last_open_deferred_reason_ != nullptr &&
+        std::strcmp(last_open_deferred_reason_, reason) == 0) {
+        return;
+    }
+    last_open_deferred_reason_ = reason;
+    log_message_level(0, "open deferred panel=%s owner=%s reason=%s",
+                      provider.panel_id == nullptr ? "none" : provider.panel_id,
+                      provider.owner == nullptr ? "none" : provider.owner, reason);
 }
 
 const contracts::PanelCallbacks* PopupHost::current_callbacks() const {

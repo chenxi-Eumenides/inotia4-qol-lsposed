@@ -153,7 +153,21 @@ void scheduler_dispatch(FramePoint point) {
         std::lock_guard<std::mutex> lock(g_mtx);
         const int index = point_index(point);
         if (!should_dispatch(frame, g_last_frame[index])) return;
+        const int64_t previous_frame = g_last_frame[index];
         g_last_frame[index] = frame;
+
+        // 帧号回退（游戏重置/换帧基准）：以回退后的新帧为一次真实推进（相对上次
+        // 派发推进 1 帧）重基准本点位已启动任务的 next_frame。先按回退前基准计算
+        // 剩余等待，再映射到新帧：interval=1（remaining=1）立即到期，interval=N
+        // 保留剩余 N-1 帧。未 armed 的任务首个派发周期必触发，无需重基准。
+        if (previous_frame > 0 && frame < previous_frame) {
+            for (uint32_t i = 0; i < g_count; ++i) {
+                Entry& entry = g_entries[i];
+                if (entry.point != point || !entry.armed) continue;
+                const int64_t remaining = entry.next_frame - previous_frame;
+                entry.next_frame = frame + (remaining > 0 ? remaining - 1 : 0);
+            }
+        }
 
         for (uint32_t i = 0; i < g_count; ++i) {
             Entry& entry = g_entries[i];

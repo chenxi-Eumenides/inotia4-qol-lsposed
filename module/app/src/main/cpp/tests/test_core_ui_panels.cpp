@@ -29,6 +29,7 @@ using qol::features::core_ui::ui_panels_depth_for_test;
 using qol::features::core_ui::ui_panels_deactivate_owner;
 using qol::features::core_ui::ui_panels_frame_pump;
 using qol::features::core_ui::ui_panels_open;
+using qol::features::core_ui::ui_panels_open_ex;
 using qol::features::core_ui::ui_panels_request_back;
 using qol::features::core_ui::ui_panels_reset_for_test;
 
@@ -594,6 +595,69 @@ void test_close_cancels_pending_open_same_owner() {
     qol::features::core_ui::ui_panels_set_callback_probe(nullptr);
 }
 
+// 关闭时快照不可用：close_deferred 保留；此时点击重开返回 queued 但逻辑栈仍为 0
+// （意图保留，不提前 push）；恢复快照后若干帧泵自动完成 pop 与 deferred push，
+// 最终深度 1、provider active，pop 恰一次、push 不重复。
+void test_reopen_retains_intent_when_snapshot_unavailable() {
+    reset_fakes();
+    reset_popup_fakes();
+    CHECK(ui_panels_open("pf"));
+    CHECK(g_pf_active && ui_panels_depth_for_test() == 1);
+    CHECK(g_pf_pushes == 1 && g_pf_pops == 0);
+    g_pf_snapshot_ok = false;
+    ui_panels_close("pf");
+    CHECK(ui_panels_depth_for_test() == 0 && g_pf_close_calls == 1);
+    CHECK(g_pf_pops == 0);
+    CHECK(ui_panels_open_ex("pf") == qol::contracts::PanelOpenResult::kQueued);
+    CHECK(ui_panels_depth_for_test() == 0);  // 意图保留，逻辑栈未被提前 push
+    CHECK(g_pf_open_calls == 1);             // provider 尚未重新 open
+    g_pf_snapshot_ok = true;
+    for (int i = 0; i < 6; ++i) (void)ui_panels_frame_pump(i + 1, nullptr);
+    CHECK(ui_panels_depth_for_test() == 1);
+    CHECK(g_pf_active);
+    CHECK(g_pf_pops == 1);
+    CHECK(g_pf_pushes == 2);  // 首次打开一次 + 关闭后补发一次
+    CHECK(g_pf_open_calls == 2);
+    for (int i = 0; i < 6; ++i) (void)ui_panels_frame_pump(100 + i, nullptr);
+    CHECK(ui_panels_depth_for_test() == 1 && g_pf_active);
+    CHECK(g_pf_pops == 1 && g_pf_pushes == 2 && g_pf_open_calls == 2);
+}
+
+// close 只取消同一 panel_id 的 pending open；关闭无关面板不得丢弃其它面板的打开意图。
+void test_close_other_panel_keeps_pending_open() {
+    reset_fakes();
+    reset_popup_fakes();
+    g_pg_open_calls = 0;
+    g_pg_active = false;
+    qol::features::core_ui::ui_panels_set_callback_probe(&probe_in_callback);
+    g_probe_in_callback = true;
+    CHECK(ui_panels_open("pg"));
+    g_probe_in_callback = false;
+    qol::features::core_ui::ui_panels_set_callback_probe(nullptr);
+    CHECK(ui_panels_depth_for_test() == 0);
+    ui_panels_close("pf");  // 关闭无关面板不得取消 pg 的 pending open
+    CHECK(ui_panels_frame_pump(1, nullptr) == 1);
+    CHECK(ui_panels_depth_for_test() == 1);
+    CHECK(g_pg_open_calls == 1 && g_pg_active);
+    CHECK(g_panel_snapshot_count == 1 && std::strcmp(g_panel_snapshot_ids[0], "pg") == 0);
+
+    // 同一 panel_id 的 close 仍会取消其 pending open。
+    ui_panels_close("pg");
+    (void)ui_panels_frame_pump(2, nullptr);
+    CHECK(ui_panels_depth_for_test() == 0);
+    g_pg_open_calls = 0;
+    g_pg_active = false;
+    qol::features::core_ui::ui_panels_set_callback_probe(&probe_in_callback);
+    g_probe_in_callback = true;
+    CHECK(ui_panels_open("pg"));
+    g_probe_in_callback = false;
+    qol::features::core_ui::ui_panels_set_callback_probe(nullptr);
+    ui_panels_close("pg");
+    (void)ui_panels_frame_pump(3, nullptr);
+    CHECK(ui_panels_depth_for_test() == 0);
+    CHECK(g_pg_open_calls == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -633,6 +697,8 @@ int main() {
     test_close_stall_escape_forces_completion();
     test_open_snapshots_lcd();
     test_close_cancels_pending_open_same_owner();
+    test_reopen_retains_intent_when_snapshot_unavailable();
+    test_close_other_panel_keeps_pending_open();
 
     std::printf("core_ui_panels_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

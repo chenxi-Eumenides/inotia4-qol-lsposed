@@ -108,6 +108,13 @@ void autosell_invalidate_ui_components() {
 }
 
 void autosell_request_panel_close() {
+    // 打开经 ui_panels 栈与 PopupHost 托管；关闭也必须走 ui_panels，否则只调用 provider
+    // close 会留下逻辑栈与宿主记录，后续重开被旧栈顶挡住。
+    const auto* panels = autosell_panels_api();
+    if (panels != nullptr && panels->close != nullptr) {
+        panels->close("autosell");
+        return;
+    }
     const auto* sdk = host_sdk();
     if (sdk != nullptr && sdk->panels.close != nullptr) sdk->panels.close("autosell");
 }

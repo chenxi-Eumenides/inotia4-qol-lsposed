@@ -1270,6 +1270,7 @@ add_test(NAME infra_panels_tests COMMAND infra_panels_tests)
 # D1-b2：core.ui 面板栈 + 分页规则 host 测试（fake provider；末尾追加）
 add_executable(core_ui_panels_tests
     test_core_ui_panels.cpp
+    stubs/ui_components_callback_depth_stub.cpp
     ${CPP_DIR}/plugins/core.custom_ui/panels/stack.cpp
     ${CPP_DIR}/plugins/core.custom_ui/panels/host.cpp
     ${CPP_DIR}/plugins/core.custom_ui/ui_confirmation.cpp
@@ -2288,6 +2289,7 @@ add_executable(core_settings_panel_migration_tests
     ${CPP_DIR}/plugins/settings/feature.cpp
     ${CPP_DIR}/plugins/settings/panels/settings_binding.cpp
     ${CPP_DIR}/plugins/core.custom_ui/panels/stack.cpp
+    stubs/ui_components_callback_depth_stub.cpp
     ${CPP_DIR}/plugins/core.custom_ui/panels/host.cpp
     ${CPP_DIR}/plugins/core.custom_ui/ui_confirmation.cpp
 )

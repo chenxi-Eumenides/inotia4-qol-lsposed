@@ -23,6 +23,8 @@ const contracts::QolUiComponents* ui_components_api();
 // 是否处于组件回调（点击/触摸事件）内：此时创建/销毁需延迟到帧安全点，
 // 否则 create_component 会以 NotReady 拒绝。
 bool ui_components_in_callback();
+// 组件回调栈深度（只读）：面板栈 defer 日志用；0 表示不在任何组件回调内。
+uint32_t ui_components_callback_depth();
 const contracts::QolUiAdapter* ui_adapter();
 
 // 设置面板的迁移期薄封装：保持原面板的控件句柄和绘制回调签名。
