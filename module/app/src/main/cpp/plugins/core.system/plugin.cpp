@@ -1,6 +1,7 @@
 #include "contracts/log_domain.h"
 #include "plugin.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -15,6 +16,7 @@ namespace {
 
 constexpr const char* kPluginId = "core.system";
 constexpr const char* kPluginVersion = "0.1.0";
+constexpr const char* kPickupEventResourceId = "ptrslot:NOTIFIER_PICKUP_CALLBACK_GOT";
 // 单个响应体上限：party 三人 + 装备聚合远小于此值，超出即放弃本轮发布。
 constexpr uint32_t kSnapshotCapacity = 32768;
 constexpr uint32_t kGameCapacity = 32768;
@@ -52,6 +54,8 @@ struct SystemSnapshot {
 
 const contracts::QolHostSdk* g_sdk = nullptr;
 const contracts::QolSystemPort* g_port = nullptr;
+const contracts::QolGameHost* g_game = nullptr;
+std::atomic<void*> g_pickup_event_original{nullptr};
 uint64_t g_frame_task = 0;
 Snapshot<SystemSnapshot> g_snapshot;
 bool g_snapshot_failure_warned = false;
@@ -213,6 +217,28 @@ const contracts::HttpEndpointDescriptor kHttpEndpoints[] = {
      0, 1, &query_handler, nullptr, &kQueries[4]},
 };
 
+// 原版 CHAR_ActivePickupEvent 在目标掉落已被百倍掉落淘汰/地面为空时提前返回且不释放
+// notifier 事件节点（MEM_Malloc(0x18)）；每轮泄漏 0x18 字节并占用 1 个 MEM 描述符。
+// 此处仅在确认目标已不在时回收节点，目标仍在时透传原回调（由原回调负责释放）。
+using PickupEventCallbackFn = void (*)(void*);
+
+void pickup_event_callback(void* notifier_slot) {
+    const auto* sdk = g_sdk;
+    const contracts::InFlightGuard guard(
+        sdk == nullptr ? nullptr : &sdk->in_flight, {kPickupEventResourceId});
+    const auto* game = g_game;
+    int32_t reaped = 0;
+    if (game != nullptr && game->abi.minor >= contracts::kGameHostDropPickupMinor &&
+        game->drop_pickup.reap_stale_event != nullptr &&
+        contracts::succeeded(game->drop_pickup.reap_stale_event(notifier_slot, &reaped)) &&
+        reaped != 0) {
+        return;
+    }
+    const auto original = reinterpret_cast<PickupEventCallbackFn>(
+        g_pickup_event_original.load(std::memory_order_acquire));
+    if (original != nullptr) original(notifier_slot);
+}
+
 const contracts::ResourceClaim kResourceClaims[] = {
     {"patch:MAPITEMSYSTEM_AllocateSlot+0x18",
      "P_MAPITEMSYSTEM_ALLOCATE_SLOT_CAP",
@@ -310,6 +336,54 @@ const contracts::ResourceClaim kResourceClaims[] = {
      nullptr,
      120,
      nullptr},
+    {kPickupEventResourceId,
+     kPickupEventResourceId,
+     contracts::ResourceMechanism::kPtrSlot,
+     contracts::ResourcePolicy::kPrivate,
+     contracts::ResourceRequirement::kOptional,
+     contracts::ResourceFailure::kFailSoft,
+     true,
+     kPluginId,
+     "拾取回调在目标掉落被淘汰时不释放事件节点；先回收 stale 节点再透传原回调，防止 100x 掉落泄漏 MEM 池",
+     nullptr,
+     120,
+     reinterpret_cast<void*>(&pickup_event_callback)},
+    {"patch:MEM_Create+0x1c",
+     "P_MEM_CREATE_DESC_COUNT",
+     contracts::ResourceMechanism::kCallPatch,
+     contracts::ResourcePolicy::kPrivate,
+     contracts::ResourceRequirement::kOptional,
+     contracts::ResourceFailure::kFailSoft,
+     true,
+     kPluginId,
+     "MEM 描述符数量 0x1400→0x4000（5120→16384）；与描述符表字节数必须同组",
+     nullptr,
+     120,
+     nullptr},
+    {"patch:MEM_Create+0x20",
+     "P_MEM_CREATE_DESC_BYTES",
+     contracts::ResourceMechanism::kCallPatch,
+     contracts::ResourcePolicy::kPrivate,
+     contracts::ResourceRequirement::kOptional,
+     contracts::ResourceFailure::kFailSoft,
+     true,
+     kPluginId,
+     "MEM 描述符表分配 0x1e000→0x60000（16384*0x18）；与描述符数量必须同组",
+     nullptr,
+     120,
+     nullptr},
+    {"patch:MEM_Create+0x64",
+     "P_MEM_CREATE_POOL_MAX",
+     contracts::ResourceMechanism::kCallPatch,
+     contracts::ResourcePolicy::kPrivate,
+     contracts::ResourceRequirement::kOptional,
+     contracts::ResourceFailure::kFailSoft,
+     true,
+     kPluginId,
+     "MEM 池上限 8 MiB→32 MiB（现代设备物理内存余量充足）",
+     nullptr,
+     120,
+     nullptr},
 };
 
 void stop_frame_task(const contracts::QolHostSdk* sdk) {
@@ -322,11 +396,14 @@ void stop_frame_task(const contracts::QolHostSdk* sdk) {
 int plugin_install(contracts::PluginContext& ctx) {
     g_sdk = ctx.sdk;
     g_port = nullptr;
+    g_game = ctx.game;
+    g_pickup_event_original.store(nullptr, std::memory_order_release);
     g_frame_task = 0;
     if (ctx.struct_size < contracts::PLUGIN_CONTEXT_PORTS_STRUCT_SIZE ||
         ctx.sdk_major != contracts::kHostSdkMajor || g_sdk == nullptr || ctx.ports == nullptr ||
         ctx.port_count != 1 || ctx.ports[0] == nullptr) {
         g_sdk = nullptr;
+        g_game = nullptr;
         return 1;
     }
     g_port = static_cast<const contracts::QolSystemPort*>(ctx.ports[0]);
@@ -334,11 +411,13 @@ int plugin_install(contracts::PluginContext& ctx) {
         g_port->read.events_json == nullptr) {
         g_port = nullptr;
         g_sdk = nullptr;
+        g_game = nullptr;
         return 1;
     }
     if (!g_snapshot.initialize(g_sdk)) {
         g_port = nullptr;
         g_sdk = nullptr;
+        g_game = nullptr;
         return 1;
     }
     SystemSnapshot empty_snapshot{};
@@ -351,6 +430,8 @@ int plugin_install(contracts::PluginContext& ctx) {
 void plugin_deactivate(contracts::PluginContext& ctx) {
     stop_frame_task(ctx.sdk);
     g_snapshot.destroy();
+    g_pickup_event_original.store(nullptr, std::memory_order_release);
+    g_game = nullptr;
     g_port = nullptr;
     g_sdk = nullptr;
 }
@@ -383,6 +464,15 @@ void plugin_fill_status(contracts::PluginStatusOut& out) {
     out.error = nullptr;
 }
 
+int32_t plugin_on_resource_ready(contracts::PluginContext& ctx, const char* resource_id,
+                                 void* backup) {
+    (void)ctx;
+    if (resource_id != nullptr && std::strcmp(resource_id, kPickupEventResourceId) == 0) {
+        g_pickup_event_original.store(backup, std::memory_order_release);
+    }
+    return 0;
+}
+
 // Feature callback does not replace the existing lifecycle or business controls.
 constexpr contracts::FeatureDefinition kFeatures[] = {
     {"core.system.snapshots", 1, contracts::FeatureCategory::kHidden,
@@ -408,7 +498,7 @@ const contracts::PluginDescriptor kDescriptor = {
     &plugin_on_enabled,
     &plugin_on_disabled,
     &plugin_fill_status,
-    nullptr,
+    &plugin_on_resource_ready,
     kPorts,
     1,
     nullptr,

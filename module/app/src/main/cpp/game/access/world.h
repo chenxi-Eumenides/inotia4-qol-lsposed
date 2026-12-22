@@ -41,6 +41,16 @@ bool world_ready();
 // 仅游戏主线程调用；确保现有地面掉落池可容纳 slots 项，Create 尚未建池时视为成功。
 bool drop_pool_ensure_capacity(uint32_t slots);
 
+// 拾取回调 GOT 指针槽站点：G_NOTIFIER_PICKUP_SLOT_VMA 槽，期望值 =
+// F_CHAR_ACTIVE_PICKUP_EVENT_VMA。基址未就绪 / 符号未解析 / 槽不可读 → false。
+bool pickup_event_slot_target(void** out_slot, uintptr_t* out_expected);
+
+// 拾取事件守卫（仅 CHAR_ActivePickupEvent 回调入口、游戏主线程调用）：
+// 若 notifier slot 的事件节点物品仍在地面掉落数组（按物品首 8 字节 UID 匹配），
+// out_reaped=false，调用方应透传原回调（由原回调释放节点）；节点缺失或物品已不在时
+// 由本函数 MEM_Free 节点并置 out_reaped=true，调用方直接返回。未就绪返回 false。
+bool pickup_event_reap_stale(void* notifier_slot, bool* out_reaped);
+
 // g_state 指向的当前 state（u16）；未就绪返回 -1。世界态值由调用方判定。
 int world_state();
 

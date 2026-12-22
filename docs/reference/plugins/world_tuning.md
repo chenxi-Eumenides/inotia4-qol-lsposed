@@ -155,6 +155,7 @@ monster v29 的 `CHAR_AddDamage` 入口是 `b <隐藏段目标>`，且 mod 会�
 
 - 地面掉落上限（32→127 槽）与物品对象池容量（300→1638 槽，每对象 `0x28` B）由 `core.system` 常驻的四条 `MAPITEMSYSTEM` 与四条 `ITEMPOOL` 字替换提供，站点字与生效语义见 [`core.system`](core.system.md)。本插件不再声明这两组资源。
 - 池满时原版 `ITEMSYSTEM_MakeItem` 在完美道具分支直接用 `ITEMSYSTEM_CreatePerfectItem` 的返回值解引用（`libgame.so+0x10c978` 的 `ldrh w0,[x19,#0x8]`），不判空即崩。本插件 `make_item_wrapper` 因此兜底：每次进入原函数前读一次池余量，余量 ≤2 时不再调用原函数、直接返回空，并在每次结算只写一条 `make_item skipped pool_used=… pool_capacity=…`；重抽循环按本地余量估算（成功造物 −1、`free_item` 成功 +1）提前退出，避免重抽把池推满。
+- 百倍掉落还会在帧内淘汰大量地面槽，使已在 NOTIFIER 队列中的拾取事件变成 stale；`core.system` 常驻回收 stale 事件节点并扩大 MEM 描述符/池上限（见 [`core.system`](core.system.md)），避免 `MEM_` 分配器描述符泄漏导致精灵调色板分配失败崩溃。
 
 ## 生命周期与线程模型
 

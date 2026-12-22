@@ -34,7 +34,59 @@ bool drop_pool_sites_match() {
     }
     return true;
 }
+// 原版 CHAR_ActivePickupEvent 的槽匹配条件：地面数组项物品首 8 字节（item UID）与
+// 事件节点物品首 8 字节相等。物品对象池会复用地址，因此不能比较物品指针。
+bool pickup_item_on_ground(const void* item) {
+    if (g_base == 0 || item == nullptr) return false;
+    const int8_t* count = *reinterpret_cast<const int8_t* const*>(
+        g_base + G_DROP_COUNT_GOT_VMA);
+    if (count == nullptr || *count <= 0) return false;
+    const uint8_t* array = *reinterpret_cast<const uint8_t* const*>(
+        *reinterpret_cast<void* const*>(g_base + G_DROP_ARRAY_GOT_VMA));
+    if (array == nullptr) return false;
+    const uint64_t item_key = *reinterpret_cast<const uint64_t*>(item);
+    const int slot_count = static_cast<int>(*count);
+    for (int i = 0; i < slot_count; ++i) {
+        const uint8_t* entry = array + static_cast<size_t>(i) * GROUND_ITEM_SIZE;
+        const void* ground_item = *reinterpret_cast<void* const*>(entry + GROUND_ITEM_OBJECT);
+        if (ground_item == nullptr) continue;
+        if (*reinterpret_cast<const uint64_t*>(ground_item) == item_key) return true;
+    }
+    return false;
+}
+
 }  // namespace
+
+bool pickup_event_slot_target(void** out_slot, uintptr_t* out_expected) {
+    if (g_base == 0 || out_slot == nullptr || out_expected == nullptr) return false;
+    const uintptr_t offset = fn_resolve("F_CHAR_ACTIVE_PICKUP_EVENT_VMA",
+                                        F_CHAR_ACTIVE_PICKUP_EVENT_VMA);
+    if (offset == 0) return false;
+    void* slot = reinterpret_cast<void*>(g_base + G_NOTIFIER_PICKUP_SLOT_VMA);
+    if (!game_memory_accessible(slot, sizeof(void*), 'r')) return false;
+    *out_slot = slot;
+    *out_expected = g_base + offset;
+    return true;
+}
+
+bool pickup_event_reap_stale(void* notifier_slot, bool* out_reaped) {
+    if (out_reaped != nullptr) *out_reaped = false;
+    if (g_base == 0 || notifier_slot == nullptr || out_reaped == nullptr) return false;
+    uint8_t* slot = static_cast<uint8_t*>(notifier_slot);
+    void* node = *reinterpret_cast<void**>(slot + NOTIFIER_ENTRY_DATA_OFFSET);
+    if (node == nullptr) {
+        // 原回调会解引用空节点；无节点可释放，直接拦截并视为已消费。
+        *out_reaped = true;
+        return true;
+    }
+    const void* item = *reinterpret_cast<void* const*>(
+        static_cast<uint8_t*>(node) + PICKUP_EVENT_OBJECT);
+    if (item != nullptr && pickup_item_on_ground(item)) return true;
+    if (fn_mem_free == nullptr) return false;
+    fn_mem_free(node);
+    *out_reaped = true;
+    return true;
+}
 
 bool drop_pool_ensure_capacity(uint32_t slots) {
     if (slots <= 32) return true;

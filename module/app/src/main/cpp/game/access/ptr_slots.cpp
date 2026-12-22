@@ -6,6 +6,7 @@
 #include "game/access/qol_log_seam.h"
 #include "game/access/ui_choice.h"
 #include "game/access/ui_equip.h"
+#include "game/access/world.h"
 #include "game/symbols/game_symbols.h"
 #include "game/access/game_access.h"
 
@@ -28,6 +29,8 @@ constexpr SlotEntry kSlots[] = {
     {"ptrslot:g_uichoice_button_list_exe_got", &ui_choice_button_slot_target},
     // UIEquip 背包物品事件 proc 的 GOT 槽（move_merge 常驻指针槽，wrapper 内自门控）。
     {"ptrslot:MOVE_MERGE_GOT", &ui_equip_move_merge_slot_target},
+    // 拾取回调 GOT 槽（core.system 常驻指针槽）：透传前回收 stale 事件节点，防止泄漏。
+    {"ptrslot:NOTIFIER_PICKUP_CALLBACK_GOT", &pickup_event_slot_target},
 };
 
 }  // namespace

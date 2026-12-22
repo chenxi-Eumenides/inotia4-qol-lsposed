@@ -400,6 +400,21 @@ constexpr uint32_t ITEMPOOL_ALLOCATE_BOUND_LO_WORD = 0x913b8021;
 constexpr uint32_t ITEMPOOL_ALLOCATE_BOUND_LO_1638_WORD = 0x913fc021;
 constexpr size_t ITEMPOOL_CAPACITY = 1638;        // 0xfff0/0x28：三处补丁点把池扩到 0xfff0 字节
 constexpr size_t ITEMPOOL_USED_FLAG_OFFSET = 0x1c; // 对象 +0x1c bit0=占用（ITEMPOOL_Allocate 0x108128 tbnz #0）
+// ---- 游戏自研 MEM 池容量补丁点（描述符 5120→16384、池上限 8→32 MiB）----
+// MEM_Create 分配 0x18 B/条描述符表与池大块；描述符表大小必须与描述符计数一致
+// （count*0x18），否则链表初始化越界。
+constexpr uintptr_t F_MEM_CREATE_VMA = 0xa8c20;   // void MEM_Create()
+constexpr size_t MEM_CREATE_DESC_COUNT_OFF = 0x1c; // mov x2,#0x1400
+constexpr uint32_t MEM_CREATE_DESC_COUNT_WORD = 0xd2828002;
+constexpr uint32_t MEM_CREATE_DESC_COUNT_16384_WORD = 0xd2880002; // mov x2,#0x4000
+constexpr size_t MEM_CREATE_DESC_BYTES_OFF = 0x20; // mov x0,#0x1e000 (5120*0x18)
+constexpr uint32_t MEM_CREATE_DESC_BYTES_WORD = 0xb2730fe0;
+constexpr uint32_t MEM_CREATE_DESC_BYTES_16384_WORD = 0xd2a000c0; // mov x0,#0x60000 (16384*0x18)
+constexpr size_t MEM_CREATE_POOL_MAX_OFF = 0x64;   // mov x0,#0x800000 (max branch)
+constexpr uint32_t MEM_CREATE_POOL_MAX_WORD = 0xd2a01000;
+constexpr uint32_t MEM_CREATE_POOL_MAX_32M_WORD = 0xd2a04000; // mov x0,#0x2000000
+constexpr uint32_t MEM_DESCRIPTOR_CAPACITY = 16384; // 0x4000
+constexpr uint32_t MEM_POOL_MAX_BYTES = 0x2000000;  // 32 MiB
 constexpr uintptr_t G_TOUCH_STATE_VMA = 0x301000 + 0xcf8; // TouchHandle 全局状态（匿名 .bss）：+0x30=拖动中控件 +0x50=释放参数(+0x50=释放控件 +0x58=拖动源控件 +0x60=释放坐标)
 constexpr size_t TOUCH_STATE_PREFIX_SIZE = 0x10;           // TouchHandle_ResetMovingControl 清零前缀
 constexpr size_t TOUCH_STATE_ACTIVE_CTRL = 0x10;           // TouchHandle 当前激活控件
@@ -830,6 +845,10 @@ constexpr uintptr_t F_MAP_IS_BLOCKING_VMA = 0x113b6c;          // int (int32 til
 constexpr uintptr_t G_MAP_WIDTH_GOT_VMA = 0x2f4e60;
 constexpr uintptr_t G_MAP_HEIGHT_GOT_VMA = 0x2f60d0;
 constexpr uintptr_t F_CHAR_PICK_ITEM_ALL_VMA = 0xec4d8; // int (void*, int32_t) 拾取范围内所有掉落物（CHAR_PickItemAll，官方移动按键链 GAMESTATE_PressKeyPlay 0x9d10c 以半径 0x18=24px 调用；后台线程调用会触发拾取音效 SOUNDSYSTEM_Play 空句柄崩溃，模块改用 nav_pick_items 复刻数据路径跳过音效）
+// CHAR_ActivePickupEvent (void* notifier_slot)：x0=NOTIFIER 条目，+8=data(0x18 事件节点)。
+// 目标掉落已不在数组（地面为空/UID 不匹配）时直接返回，不释放事件节点；包装经 ptrslot 回收。
+constexpr uintptr_t F_CHAR_ACTIVE_PICKUP_EVENT_VMA = 0xdd15c;
+constexpr size_t NOTIFIER_ENTRY_DATA_OFFSET = 0x8; // NOTIFIER 条目 +8 = callback data（事件节点）
 constexpr uintptr_t F_MEM_MALLOC_VMA = 0xa8d94;         // void* (size_t) dynsym MEM_Malloc，游戏池分配器；RES_LoadToPool 返回缓冲须由 MEM_Free 释放，插件分配必须走此函数；四版本同址
 constexpr uintptr_t F_NOTIFIER_ADD_VMA = 0x11e1b8;     // void (int type, int seq, void* callback, void* data) 延迟回调入队（NOTIFIER_Add→Create+AddTail，主线程 NOTIFIER_Process 回调；type=1 拾取，seq=0/2/4 递增）
 constexpr uintptr_t G_NOTIFIER_PICKUP_SLOT_VMA = 0x2f5000 + 0x948; // GOT 槽：*(此地址) = CHAR_ActivePickupEvent(0xdd15c) 回调函数指针（PickItemAll 0xec678 ldr 后作 NOTIFIER_Add 的 callback 参数）

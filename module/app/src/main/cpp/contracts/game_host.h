@@ -268,6 +268,16 @@ struct QolItemPoolApi {
     QolResult (*usage)(uint32_t* out_used, uint32_t* out_capacity);
 };
 
+// 拾取事件节点回收面（v2.16 尾追加）：原版 CHAR_ActivePickupEvent 在地面掉落为空或
+// 目标物品（按物品首 8 字节 UID 匹配）已不在数组时直接返回，不释放 notifier data 节点。
+// 回调包装在透传前经本面判断并回收 stale 节点，避免百倍掉落淘汰地面槽时持续泄漏 MEM 池。
+struct QolDropPickupApi {
+    // notifier_slot 为 CHAR_ActivePickupEvent 的 x0 参数。事件节点物品仍在地面数组中时
+    // out_reaped=0（调用方透传原回调，由其释放节点）；节点缺失或物品已不在时释放节点并
+    // 置 out_reaped=1（调用方直接返回）。仅游戏主线程回调入口调用。
+    QolResult (*reap_stale_event)(void* notifier_slot, int32_t* out_reaped);
+};
+
 struct QolGameHost {
     QolAbiHeader abi;
     QolTargetApi target;
@@ -284,6 +294,7 @@ struct QolGameHost {
     QolItemCategoryApi item_category;
     QolCharacterReadApi character_read;
     QolItemPoolApi item_pool;
+    QolDropPickupApi drop_pickup;
 };
 
 static_assert(std::is_standard_layout<QolGameHost>::value,
@@ -308,8 +319,11 @@ static_assert(offsetof(QolGameHost, character_read) ==
 static_assert(offsetof(QolGameHost, item_pool) ==
                   offsetof(QolGameHost, character_read) + sizeof(QolCharacterReadApi),
               "QolGameHost item_pool ABI offset changed");
-static_assert(sizeof(QolGameHost) ==
+static_assert(offsetof(QolGameHost, drop_pickup) ==
                   offsetof(QolGameHost, item_pool) + sizeof(QolItemPoolApi),
+              "QolGameHost drop_pickup ABI offset changed");
+static_assert(sizeof(QolGameHost) ==
+                  offsetof(QolGameHost, drop_pickup) + sizeof(QolDropPickupApi),
               "QolGameHost ABI size changed");
 
 constexpr uint16_t kGameHostMajor = 2;
@@ -328,6 +342,8 @@ constexpr uint16_t kGameHostItemCategoryMinor = 10;
 constexpr uint16_t kGameHostCharacterReadMinor = 14;
 // 2.15 appended the ITEMPOOL usage tail used by world_tuning drop diagnostics.
 constexpr uint16_t kGameHostItemPoolMinor = 15;
-constexpr uint16_t kGameHostMinor = kGameHostItemPoolMinor;
+// 2.16 appended the stale pickup-event reaper used by core.system.
+constexpr uint16_t kGameHostDropPickupMinor = 16;
+constexpr uint16_t kGameHostMinor = kGameHostDropPickupMinor;
 
 }  // namespace qol::contracts

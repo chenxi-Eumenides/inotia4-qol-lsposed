@@ -1074,6 +1074,18 @@ QolResult read_group_skill_learned(int32_t act_id, int32_t* out_value) {
     return contracts::ok();
 }
 
+// 拾取事件节点回收面：仅由 CHAR_ActivePickupEvent 回调包装在游戏主线程调用。
+QolResult reap_stale_pickup_event(void* notifier_slot, int32_t* out_reaped) {
+    if (notifier_slot == nullptr || out_reaped == nullptr) {
+        return error_result(kQolErrInvalidArgument, kInvalidArgument);
+    }
+    *out_reaped = 0;
+    bool reaped = false;
+    if (!qol::game::pickup_event_reap_stale(notifier_slot, &reaped)) return not_ready();
+    *out_reaped = reaped ? 1 : 0;
+    return contracts::ok();
+}
+
 // 物品对象池占用（ITEMPOOL）。只读扫描 300 个占用位，不写游戏状态；池未建立时
 // 返回 NotReady，让调用方把“未知”与“0 占用”区分开。
 QolResult read_item_pool_usage(uint32_t* out_used, uint32_t* out_capacity) {
@@ -1143,6 +1155,7 @@ contracts::QolGameHost make_game_host() {
                            &read_character_display_damage_reduce_rate,
                            &read_group_skill_learned};
     host.item_pool = {&read_item_pool_usage};
+    host.drop_pickup = {&reap_stale_pickup_event};
     return host;
 }
 

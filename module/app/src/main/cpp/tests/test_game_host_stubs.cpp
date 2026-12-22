@@ -371,6 +371,8 @@ void craft_end_page_recipe_list() {}
 // v1.5 尾部：原生 chrome 备份/恢复（craft_port.cpp 转发调用的链接符号）。
 void craft_capture_native_chrome() {}
 void craft_restore_native_chrome() {}
+// host_adapter_tests 不链接 world.cpp：拾取事件回收面只做适配转发测试存在性。
+bool pickup_event_reap_stale(void*, bool*) { return false; }
 }  // namespace qol::game
 
 // The craft write adapter forwards its typed random op to the resolved MATH_GetRandom symbol;

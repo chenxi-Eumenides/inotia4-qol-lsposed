@@ -4,7 +4,7 @@
 
 namespace qol::features::core_system {
 
-inline constexpr uint32_t kResourceCount = 8;
+inline constexpr uint32_t kResourceCount = 12;
 
 const contracts::PluginDescriptor& plugin_descriptor();
 

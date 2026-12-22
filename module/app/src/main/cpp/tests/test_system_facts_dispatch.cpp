@@ -178,8 +178,8 @@ void test_lifecycle_and_responses() {
     const auto& descriptor = qol::features::core_system::plugin_descriptor();
 
     CHECK(descriptor.requires_count == 0 && descriptor.optional_count == 2);
-    CHECK(descriptor.resources_count == 8 && descriptor.resources != nullptr);
-    for (uint32_t i = 0; i < descriptor.resources_count; ++i) {
+    CHECK(descriptor.resources_count == 12 && descriptor.resources != nullptr);
+    for (uint32_t i = 0; i < 8; ++i) {
         const qol::contracts::ResourceClaim& claim = descriptor.resources[i];
         CHECK(claim.mechanism == qol::contracts::ResourceMechanism::kCallPatch);
         CHECK(claim.policy == qol::contracts::ResourcePolicy::kPrivate);
@@ -188,6 +188,25 @@ void test_lifecycle_and_responses() {
         CHECK(claim.gate == nullptr && claim.handler == nullptr);
         CHECK(claim.symbol != nullptr && std::strncmp(claim.symbol, "P_", 2) == 0);
     }
+    const qol::contracts::ResourceClaim& pickup_claim = descriptor.resources[8];
+    CHECK(pickup_claim.mechanism == qol::contracts::ResourceMechanism::kPtrSlot);
+    CHECK(pickup_claim.policy == qol::contracts::ResourcePolicy::kPrivate);
+    CHECK(pickup_claim.requirement == qol::contracts::ResourceRequirement::kOptional);
+    CHECK(pickup_claim.failure == qol::contracts::ResourceFailure::kFailSoft);
+    CHECK(pickup_claim.gate == nullptr && pickup_claim.handler != nullptr);
+    CHECK(pickup_claim.symbol != nullptr &&
+          std::strncmp(pickup_claim.symbol, "ptrslot:", 8) == 0);
+    for (uint32_t i = 9; i < descriptor.resources_count; ++i) {
+        const qol::contracts::ResourceClaim& claim = descriptor.resources[i];
+        CHECK(claim.mechanism == qol::contracts::ResourceMechanism::kCallPatch);
+        CHECK(claim.requirement == qol::contracts::ResourceRequirement::kOptional);
+        CHECK(claim.failure == qol::contracts::ResourceFailure::kFailSoft);
+        CHECK(claim.gate == nullptr && claim.handler == nullptr);
+        CHECK(claim.symbol != nullptr && std::strncmp(claim.symbol, "P_MEM_CREATE_", 13) == 0);
+    }
+    CHECK(descriptor.on_resource_ready != nullptr);
+    CHECK(descriptor.on_resource_ready(ctx, "ptrslot:NOTIFIER_PICKUP_CALLBACK_GOT", nullptr) == 0);
+    CHECK(descriptor.on_resource_ready(ctx, "unknown", nullptr) == 0);
     CHECK(descriptor.http_query_count == 0 && descriptor.http_queries == nullptr);
     CHECK(descriptor.http_endpoint_count == 5 && descriptor.http_endpoints != nullptr);
     CHECK(descriptor.http_route_metadata_count == 0 && descriptor.http_route_metadata == nullptr);

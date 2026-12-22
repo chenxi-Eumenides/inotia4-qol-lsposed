@@ -1148,6 +1148,36 @@ void test_item_pool_patch_registration() {
     CHECK(ITEMPOOL_CAPACITY * ITEMPOOL_OBJECT_STRIDE == 0xfff0);
 }
 
+void test_mem_pool_patch_registration() {
+    g_base = kBase;
+    struct MemPatchCase {
+        const char* name;
+        uintptr_t offset;
+        uint32_t expected;
+        uint32_t replacement;
+    };
+    constexpr MemPatchCase patches[] = {
+        {"P_MEM_CREATE_DESC_COUNT", MEM_CREATE_DESC_COUNT_OFF, MEM_CREATE_DESC_COUNT_WORD,
+         MEM_CREATE_DESC_COUNT_16384_WORD},
+        {"P_MEM_CREATE_DESC_BYTES", MEM_CREATE_DESC_BYTES_OFF, MEM_CREATE_DESC_BYTES_WORD,
+         MEM_CREATE_DESC_BYTES_16384_WORD},
+        {"P_MEM_CREATE_POOL_MAX", MEM_CREATE_POOL_MAX_OFF, MEM_CREATE_POOL_MAX_WORD,
+         MEM_CREATE_POOL_MAX_32M_WORD},
+    };
+    for (const MemPatchCase& patch : patches) {
+        PatchSite site{};
+        CHECK(qol::game::patch_site(patch.name, &site));
+        CHECK(site.addr == g_base + F_MEM_CREATE_VMA + patch.offset);
+        CHECK(site.expected_word == patch.expected);
+        CHECK(site.replacement_word == patch.replacement);
+        CHECK(site.kind == qol::game::PatchKind::kWordReplace);
+        CHECK(site.drop_pool_slots == 0);
+    }
+    CHECK(MEM_DESCRIPTOR_CAPACITY == 0x4000);
+    CHECK(static_cast<uintptr_t>(MEM_DESCRIPTOR_CAPACITY) * 0x18 == 0x60000);
+    CHECK(MEM_POOL_MAX_BYTES == 0x2000000);
+}
+
 }  // namespace
 
 int main() {
@@ -1186,6 +1216,7 @@ int main() {
     test_stack_limit_clamp_registration_and_roundtrip();
     test_drop_pool_patch_registration();
     test_item_pool_patch_registration();
+    test_mem_pool_patch_registration();
     std::printf("patch_layer: pass=%d fail=%d\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }
