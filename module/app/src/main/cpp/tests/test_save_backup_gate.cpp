@@ -101,7 +101,12 @@ int g_i4_import_calls = 0;
 int g_i4_flag_clear_calls = 0;
 bool g_i4_available = true;
 bool g_i4_export_ok = true;
+bool g_i4_export_flat_name = false;
+bool g_i4_export_write_nothing = false;
 bool g_i4_import_ok = true;
+bool g_i4_import_require_flat_name = false;
+bool g_i4_import_flat_seen = false;
+bool g_i4_import_legacy_seen = false;
 bool g_i4_flag_clear_ok = true;
 std::string g_i4_last_dir;
 std::string g_i4_last_key;
@@ -126,7 +131,9 @@ bool i4_mock_export(int slot, const std::string& dir, std::string&) {
     if (g_i4_mutate_dat_during_export && !g_i4_dat_path_for_mutation.empty()) {
         (void)write_file(g_i4_dat_path_for_mutation, "MUTATED-DURING-I4SAVE");
     }
-    return write_file(dir + "/export_slot" + std::to_string(slot + 1) + ".i4save",
+    if (g_i4_export_write_nothing) return true;
+    const std::string prefix = g_i4_export_flat_name ? "slot" : "export_slot";
+    return write_file(dir + "/" + prefix + std::to_string(slot + 1) + ".i4save",
                       g_i4_package_payload);
 }
 
@@ -135,6 +142,11 @@ bool i4_mock_import(int slot, const std::string& dir, const char* key, std::stri
     g_i4_last_import_slot = slot;
     g_i4_last_dir = dir;
     g_i4_last_key = key != nullptr ? key : "";
+    const std::string n = std::to_string(slot + 1);
+    g_i4_import_flat_seen = ::access((dir + "/slot" + n + ".i4save").c_str(), F_OK) == 0;
+    g_i4_import_legacy_seen =
+        ::access((dir + "/import_slot" + n + ".i4save").c_str(), F_OK) == 0;
+    if (g_i4_import_require_flat_name && !g_i4_import_flat_seen) return false;
     if (!g_i4_import_dat_path.empty()) {
         g_i4_import_target_dat_present =
             ::access(g_i4_import_dat_path.c_str(), F_OK) == 0;
@@ -1966,6 +1978,10 @@ int main() {
         CHECK(save_backup::parse_bundle(c18q_bytes.data(), c18q_bytes.size(), c18q_parsed));
         CHECK(c18q_parsed.i4save_package ==
               std::vector<uint8_t>(g_i4_package_payload.begin(), g_i4_package_payload.end()));
+        CHECK(c18q_parsed.meta_json.find("\"i4save_state\":\"packaged\"") !=
+              std::string::npos);
+        CHECK(c18q_parsed.meta_json.find("\"i4save_reason\":\"exported\"") !=
+              std::string::npos);
         // c18q 源不收集 loose 伴生（散文件已退出本模块管理）。
         CHECK(c18q_parsed.orig_plain.size() == 64);  // 原版 dat 照常导出
         std::string inner_ck;
@@ -1992,6 +2008,10 @@ int main() {
         CHECK(save_backup::parse_bundle(skipped_bytes.data(), skipped_bytes.size(),
                                         skipped_parsed));
         CHECK(skipped_parsed.i4save_package.empty());
+        CHECK(skipped_parsed.meta_json.find("\"i4save_state\":\"empty_normal\"") !=
+              std::string::npos);
+        CHECK(skipped_parsed.meta_json.find("\"i4save_reason\":\"unsafe_timing\"") !=
+              std::string::npos);
 
         // 导出期间槽文件被改写：saveN.dat hash 前后不一致 → i4save 作废，导出仍成功。
         g_test_screen_name = "main_menu";  // 恢复安全时机（上一段设为不安全 screen）
@@ -2013,10 +2033,17 @@ int main() {
         CHECK(mutated_parsed.i4save_package.empty());  // 作废后无包
         // meta 不带 i4save 凭证
         CHECK(mutated_parsed.meta_json.find("i4save_orig_sha256") == std::string::npos);
+        CHECK(mutated_parsed.meta_json.find("\"i4save_state\":\"empty_degraded\"") !=
+              std::string::npos);
+        CHECK(mutated_parsed.meta_json.find("\"i4save_reason\":\"dat_changed\"") !=
+              std::string::npos);
 
         // 正常导出（同快照成立）时 meta 带 i4save_source_slot / i4save_orig_sha256。
+        // 使用 1.59 的 flat 命名 slot3.i4save，验证模块按实际产出读取而非旧固定前缀。
+        g_i4_export_flat_name = true;
         g_plain_variant = 11;
         const std::string normal_export = save_backup_export_json(2);
+        g_i4_export_flat_name = false;
         CHECK(body_ok(normal_export));
         std::string normal_ck;
         CHECK(save_backup::json_find_string(normal_export, "checksum", normal_ck));
@@ -2032,12 +2059,112 @@ int main() {
             save_backup::sha256_hex(normal_parsed.orig_plain, {});
         CHECK(normal_parsed.meta_json.find("\"i4save_orig_sha256\":\"" + expect_sha + "\"") !=
               std::string::npos);
+        CHECK(normal_parsed.meta_json.find("\"i4save_state\":\"packaged\"") !=
+              std::string::npos);
 
-        // mock port 不可用：同样降级为无包导出。
+        // 主菜单 state=4 下 screen_name 查询失败不能被误判为时机不允许：
+        // 仍应调用原生导出并拿到 i4save 包。
+        g_screen_name_fails = true;
+        g_i4_export_calls = 0;
+        g_plain_variant = 12;
+        const std::string screen_fail_export = save_backup_export_json(2);
+        g_screen_name_fails = false;
+        CHECK(body_ok(screen_fail_export));
+        CHECK(g_i4_export_calls == 1);
+        std::string screen_fail_ck;
+        CHECK(save_backup::json_find_string(screen_fail_export, "checksum", screen_fail_ck));
+        const std::string screen_fail_path =
+            save_backup::persistence::find_by_checksum(root + "/backups", screen_fail_ck);
+        const std::vector<uint8_t> screen_fail_bytes = read_file_vector(screen_fail_path);
+        save_backup::ParsedBundle screen_fail_parsed;
+        CHECK(save_backup::parse_bundle(screen_fail_bytes.data(), screen_fail_bytes.size(),
+                                        screen_fail_parsed));
+        CHECK(!screen_fail_parsed.i4save_package.empty());
+        CHECK(screen_fail_parsed.meta_json.find("\"i4save_state\":\"packaged\"") !=
+              std::string::npos);
+
+        // screen_name 入口未注入（sdk.ui->screen_name == nullptr）同样不误拒。
+        fake_ui_adapter().screen_name = nullptr;
+        g_i4_export_calls = 0;
+        g_plain_variant = 14;
+        const std::string no_screen_export = save_backup_export_json(2);
+        fake_ui_adapter().screen_name = &fake_screen_name;
+        CHECK(body_ok(no_screen_export));
+        CHECK(g_i4_export_calls == 1);
+        std::string no_screen_ck;
+        CHECK(save_backup::json_find_string(no_screen_export, "checksum", no_screen_ck));
+        const std::string no_screen_path =
+            save_backup::persistence::find_by_checksum(root + "/backups", no_screen_ck);
+        const std::vector<uint8_t> no_screen_bytes = read_file_vector(no_screen_path);
+        save_backup::ParsedBundle no_screen_parsed;
+        CHECK(save_backup::parse_bundle(no_screen_bytes.data(), no_screen_bytes.size(),
+                                        no_screen_parsed));
+        CHECK(!no_screen_parsed.i4save_package.empty());
+        CHECK(no_screen_parsed.meta_json.find("\"i4save_state\":\"packaged\"") !=
+              std::string::npos);
+
+        // 原生导出返回成功但未生成包文件：状态必须为 empty_degraded/package_missing，
+        // 不能伪装成正常空包；备份本身仍成功生成。
+        g_i4_export_write_nothing = true;
+        g_plain_variant = 13;
+        const std::string missing_export = save_backup_export_json(2);
+        g_i4_export_write_nothing = false;
+        CHECK(body_ok(missing_export));
+        std::string missing_ck;
+        CHECK(save_backup::json_find_string(missing_export, "checksum", missing_ck));
+        const std::string missing_path =
+            save_backup::persistence::find_by_checksum(root + "/backups", missing_ck);
+        const std::vector<uint8_t> missing_bytes = read_file_vector(missing_path);
+        save_backup::ParsedBundle missing_parsed;
+        CHECK(save_backup::parse_bundle(missing_bytes.data(), missing_bytes.size(),
+                                        missing_parsed));
+        CHECK(missing_parsed.i4save_package.empty());
+        CHECK(missing_parsed.meta_json.find("\"i4save_state\":\"empty_degraded\"") !=
+              std::string::npos);
+        CHECK(missing_parsed.meta_json.find("\"i4save_reason\":\"package_missing\"") !=
+              std::string::npos);
+        CHECK(missing_parsed.meta_json.find("i4save_orig_sha256") == std::string::npos);
+
+        // world facts 状态读取失败：无法确认时机 → empty_degraded/timing_unavailable，
+        // 不能归为正常跳过，也不能使导出失败。
+        g_world_state_fails = true;
+        g_plain_variant = 15;
+        const std::string state_fail_export = save_backup_export_json(2);
+        g_world_state_fails = false;
+        CHECK(body_ok(state_fail_export));
+        std::string state_fail_ck;
+        CHECK(save_backup::json_find_string(state_fail_export, "checksum", state_fail_ck));
+        const std::string state_fail_path =
+            save_backup::persistence::find_by_checksum(root + "/backups", state_fail_ck);
+        const std::vector<uint8_t> state_fail_bytes = read_file_vector(state_fail_path);
+        save_backup::ParsedBundle state_fail_parsed;
+        CHECK(save_backup::parse_bundle(state_fail_bytes.data(), state_fail_bytes.size(),
+                                        state_fail_parsed));
+        CHECK(state_fail_parsed.i4save_package.empty());
+        CHECK(state_fail_parsed.meta_json.find("\"i4save_state\":\"empty_degraded\"") !=
+              std::string::npos);
+        CHECK(state_fail_parsed.meta_json.find("\"i4save_reason\":\"timing_unavailable\"") !=
+              std::string::npos);
+
+        // mock port 不可用：降级为无包导出，状态记录 empty_degraded/port_unavailable。
         g_i4_available = false;
         g_test_screen_name = "main_menu";
         g_plain_variant = 9;
-        CHECK(body_ok(save_backup_export_json(2)));
+        const std::string unavailable_export = save_backup_export_json(2);
+        CHECK(body_ok(unavailable_export));
+        std::string unavailable_ck;
+        CHECK(save_backup::json_find_string(unavailable_export, "checksum", unavailable_ck));
+        const std::string unavailable_path =
+            save_backup::persistence::find_by_checksum(root + "/backups", unavailable_ck);
+        const std::vector<uint8_t> unavailable_bytes = read_file_vector(unavailable_path);
+        save_backup::ParsedBundle unavailable_parsed;
+        CHECK(save_backup::parse_bundle(unavailable_bytes.data(), unavailable_bytes.size(),
+                                        unavailable_parsed));
+        CHECK(unavailable_parsed.i4save_package.empty());
+        CHECK(unavailable_parsed.meta_json.find("\"i4save_state\":\"empty_degraded\"") !=
+              std::string::npos);
+        CHECK(unavailable_parsed.meta_json.find(
+                  "\"i4save_reason\":\"port_unavailable\"") != std::string::npos);
         g_i4_available = true;
         g_test_series = "original";
         g_test_screen_name.clear();
@@ -2090,9 +2217,15 @@ int main() {
         g_i4_import_dat_path = slot2_dat;
         g_i4_import_target_dat_present = true;  // 若 mock 未被调用/未捕获，断言会暴露
         g_i4_write_marker_dat = true;
+        g_i4_import_require_flat_name = true;  // 1.59 只读 slot{N}.i4save
+        g_i4_import_flat_seen = false;
+        g_i4_import_legacy_seen = false;
         const std::string imported = save_backup_import_json(ck.c_str(), 2);
+        g_i4_import_require_flat_name = false;
         CHECK(body_ok(imported));
         CHECK(g_i4_import_calls == 1);
+        CHECK(g_i4_import_flat_seen);    // 1.59 flat 命名已落盘
+        CHECK(g_i4_import_legacy_seen);  // 旧版 import_slot 命名同时保留兼容
         CHECK(g_i4_last_import_slot == 2);
         CHECK(g_i4_last_key == "1234567");  // fake hub_key，len 7（<64）
         CHECK(g_i4_flag_clear_calls == 1);
@@ -2110,8 +2243,9 @@ int main() {
         CHECK(::access(wh4_target.c_str(), F_OK) != 0);
         CHECK(!has_entry_prefix(save_dir, ".i4save-target-"));
         CHECK(!has_entry_prefix(data_dir, ".i4save-target-"));
-        // 临时包已清理
+        // 临时包已清理（两种候选名都不得残留）
         CHECK(!has_entry_affix(root + "/qol/.i4save-tmp", "import_slot", ".i4save"));
+        CHECK(!has_entry_affix(root + "/qol/.i4save-tmp", "slot", ".i4save"));
 
         // native import 失败：目标 i4 文件移回原位（orig 不写），返回错误。
         std::vector<uint8_t> plain_fail = plain;

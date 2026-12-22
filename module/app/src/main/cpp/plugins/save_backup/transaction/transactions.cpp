@@ -1420,8 +1420,9 @@ std::string import_bundle_file(const std::string& path, int slot) {
     // 8) c18q i4save 原生包（空槽导入，在类别循环之前调用）：目标槽 i4 文件已被整体
     //    移入 i4_target_backup_dir，i4snp_capture_at 对目标 saveN.dat 得到 MAIN_ABSENT，
     //    跳过旧快照 capture 直接 apply；主档由 i4save 写出，模块不写 orig dat。
-    //    把 import_slot{slot+1}.i4save 放入 external_dir/qol/.i4save-tmp 并调
-    //    i4transfer_import（key = HubSave_GetKey()，len = strnlen(key,64)）。
+    //    把游戏可能读取的包候选名（1.59 slot{slot+1}.i4save，旧版 import_slot{slot+1}.i4save）
+    //    放到 external_dir/qol/.i4save-tmp 并调 i4transfer_import
+    //    （key = HubSave_GetKey()，len = strnlen(key,64)）。
     //    apply 前失败（临时目录/包落盘）或 apply 失败：直接返回错误，目标文件由
     //    i4_move_guard 析构逆序移回（目标回到导入前状态；移回失败保留备份目录与
     //    rb_dat 作为证据并 WARN）。
@@ -1439,14 +1440,26 @@ std::string import_bundle_file(const std::string& path, int slot) {
             SB_LOG("diag i4save_import_first slot=%d result=tmp_dir_failed", slot);
             return result_error("i4save temp dir unavailable");
         }
-        const std::string pkg_path =
-            tmpdir + "/import_slot" + std::to_string(slot + 1) + ".i4save";
+        const std::vector<std::string> pkg_names =
+            save_backup::port::i4save::import_file_names(slot);
+        std::vector<std::string> pkg_paths;
+        pkg_paths.reserve(pkg_names.size());
+        for (const std::string& name : pkg_names) pkg_paths.push_back(tmpdir + "/" + name);
         auto cleanup_pkg = [&]() {
-            (void)remove_file(pkg_path);
+            for (const std::string& path : pkg_paths) (void)remove_file(path);
             (void)::rmdir(tmpdir.c_str());
         };
-        if (!write_file_bytes_atomic(pkg_path, parsed.i4save_package.data(),
-                                     parsed.i4save_package.size())) {
+        bool write_ok = !pkg_paths.empty();
+        // 同一份包落到所有已观察到的原生命名（1.59 的 slot{N} 与旧版 import_slot{N}），
+        // 由 i4transfer_import 读取自己实现期望的那个文件，不依赖版本/变体分流。
+        for (const std::string& pkg_path : pkg_paths) {
+            if (!write_file_bytes_atomic(pkg_path, parsed.i4save_package.data(),
+                                         parsed.i4save_package.size())) {
+                write_ok = false;
+                break;
+            }
+        }
+        if (!write_ok) {
             cleanup_pkg();
             i4_move_guard.restore_now();
             slot_operation_release(&guard);

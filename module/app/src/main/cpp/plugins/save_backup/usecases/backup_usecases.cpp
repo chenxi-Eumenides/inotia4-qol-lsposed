@@ -772,26 +772,6 @@ struct BuiltExport {
     int warehouse_count = 0;
 };
 
-// c18q 源走 i4save 原生包：安全时机 = 主菜单 state==4、不在原生存档选择页
-//（main_menu_save_slot）。任一检查不可用/不满足都视为不安全（fail-closed：跳过
-// native package，不影响原版文件导出）。
-// 注意：主菜单下 current_slot 可能保留上次槽号（真机 slot0 实测），不能作为安全
-// 时机判据；与 import_allowed_now 的 world state 口径一致。
-bool native_timing_safe() {
-    const auto ctx = save_backup::state::snapshot();
-    if (ctx.world_facts == nullptr || ctx.world_facts->state == nullptr) return false;
-    int32_t state = -1;
-    if (!qol::contracts::succeeded(ctx.world_facts->state(&state)) || state != 4) return false;
-    if (ctx.sdk == nullptr || ctx.sdk->ui == nullptr || ctx.sdk->ui->screen_name == nullptr) {
-        return false;
-    }
-    const char* screen = nullptr;
-    if (!qol::contracts::succeeded(ctx.sdk->ui->screen_name(&screen)) || screen == nullptr) {
-        return false;
-    }
-    return std::strcmp(screen, "main_menu_save_slot") != 0;
-}
-
 // 清空目录内全部普通条目（i4save 临时目录复位）；目录不存在视为已清空。
 void clear_directory_files(const std::string& dir) {
     DIR* d = ::opendir(dir.c_str());
@@ -804,79 +784,199 @@ void clear_directory_files(const std::string& dir) {
     ::closedir(d);
 }
 
-// c18q i4save 原生包导出：在 external_dir/qol/.i4save-tmp 调 i4transfer_export，
-// 读回 export_slot{slot+1}.i4save。i4save 与 orig 同快照：导出前后各取一次
-// save{slot}.dat 密文文件 hash，不一致则 i4save 作废（WARN），原版文件照常导出。
-// 失败/不可用/不安全时机返回空 vector（WARN 已记），snapshot_ok=false。
-std::vector<uint8_t> export_i4save_package(int slot, bool& snapshot_ok) {
-    snapshot_ok = false;
+enum class I4SaveExportState { kPackaged, kEmptyNormal, kEmptyDegraded };
+enum class TimingStatus { kSafe, kNotSafe, kUnavailable };
+
+struct I4SaveExportResult {
     std::vector<uint8_t> package;
-    if (!save_backup::port::i4save::available()) {
-        SB_LOG_WARN("save backup export slot=%d: i4save export skipped reason=port_unavailable",
-                    slot);
-        return package;
+    bool snapshot_ok = false;
+    I4SaveExportState state = I4SaveExportState::kEmptyNormal;
+    std::string reason = "not_run";
+    std::string file;
+};
+
+const char* i4save_state_name(I4SaveExportState state) {
+    switch (state) {
+        case I4SaveExportState::kPackaged: return "packaged";
+        case I4SaveExportState::kEmptyNormal: return "empty_normal";
+        case I4SaveExportState::kEmptyDegraded: return "empty_degraded";
     }
-    if (!native_timing_safe()) {
-        SB_LOG_WARN("save backup export slot=%d: i4save export skipped reason=unsafe_timing",
+    return "empty_degraded";
+}
+
+struct TimingCheck {
+    TimingStatus status = TimingStatus::kUnavailable;
+    std::string detail;
+};
+
+// 原生导出时机：必须处于主菜单（world state=4），并避开原生存档选择页。
+// screen_name 不可用时不误拒（与导入门禁一致）：主菜单状态已足够确定；只有明确查到
+// main_menu_save_slot 才拒绝。world.facts 无法读取时无法确认时机，单独归为不可用。
+TimingCheck check_native_timing() {
+    const auto ctx = save_backup::state::snapshot();
+    if (ctx.world_facts == nullptr || ctx.world_facts->state == nullptr) {
+        return {TimingStatus::kUnavailable, "world_facts_unavailable"};
+    }
+    int32_t state = -1;
+    const QolResult world = ctx.world_facts->state(&state);
+    if (!qol::contracts::succeeded(world)) {
+        return {TimingStatus::kUnavailable,
+                "world_state_unavailable code=" + std::to_string(world.code)};
+    }
+    if (state != 4) return {TimingStatus::kNotSafe, "world_state=" + std::to_string(state)};
+    if (ctx.sdk != nullptr && ctx.sdk->ui != nullptr && ctx.sdk->ui->screen_name != nullptr) {
+        const char* screen = nullptr;
+        if (qol::contracts::succeeded(ctx.sdk->ui->screen_name(&screen)) && screen != nullptr) {
+            if (std::strcmp(screen, "main_menu_save_slot") == 0) {
+                return {TimingStatus::kNotSafe, "screen=main_menu_save_slot"};
+            }
+        }
+    }
+    return {TimingStatus::kSafe, {}};
+}
+
+// 枚举 dir 下游戏实际产出的 .i4save。不同游戏版本命名不同（export_slot{N} / slot{N}），
+// 导出侧只认实际产物，不按版本/变体猜名字。
+bool list_i4save_files(const std::string& dir, std::vector<std::string>& names) {
+    names.clear();
+    DIR* d = ::opendir(dir.c_str());
+    if (d == nullptr) return false;
+    while (dirent* ent = ::readdir(d)) {
+        const std::string name = ent->d_name;
+        if (name == "." || name == ".." || !ends_with(name, ".i4save")) continue;
+        struct stat info{};
+        if (::lstat((dir + "/" + name).c_str(), &info) != 0 || !S_ISREG(info.st_mode)) continue;
+        names.push_back(name);
+    }
+    ::closedir(d);
+    std::sort(names.begin(), names.end());
+    return true;
+}
+
+// c18q i4save 原生包导出：在 external_dir/qol/.i4save-tmp 调 i4transfer_export，
+// 扫描实际产出的 .i4save（1.59 为 slot{N}.i4save，旧版为 export_slot{N}.i4save）。
+// i4save 与 orig 同快照：导出前后各取一次 save{slot}.dat 密文文件 hash，不一致则
+// i4save 作废（WARN），原版文件照常导出。拿不到包不使导出失败，但状态与原因分开记录：
+// 正常不适用/时机不允许记 empty_normal；真实失败/异常记 empty_degraded 并保留细节日志。
+I4SaveExportResult export_i4save_package(int slot) {
+    I4SaveExportResult out;
+    auto degrade = [&out](const char* reason) {
+        out.state = I4SaveExportState::kEmptyDegraded;
+        out.reason = reason;
+        return out;
+    };
+    if (!save_backup::port::i4save::available()) {
+        SB_LOG_WARN("save backup export slot=%d: i4save state=empty_degraded "
+                    "reason=port_unavailable",
                     slot);
-        return package;
+        return degrade("port_unavailable");
+    }
+    const TimingCheck timing = check_native_timing();
+    if (timing.status == TimingStatus::kNotSafe) {
+        SB_LOG("save backup export slot=%d: i4save state=empty_normal reason=unsafe_timing "
+               "detail=%s",
+               slot, timing.detail.c_str());
+        out.state = I4SaveExportState::kEmptyNormal;
+        out.reason = "unsafe_timing";
+        return out;
+    }
+    if (timing.status == TimingStatus::kUnavailable) {
+        SB_LOG_WARN("save backup export slot=%d: i4save state=empty_degraded "
+                    "reason=timing_unavailable detail=%s",
+                    slot, timing.detail.c_str());
+        return degrade("timing_unavailable");
     }
     const std::string external_dir = save_backup::state::snapshot().external_dir;
     if (external_dir.empty()) {
-        SB_LOG_WARN("save backup export slot=%d: i4save export skipped "
+        SB_LOG_WARN("save backup export slot=%d: i4save state=empty_degraded "
                     "reason=external_dir_unavailable",
                     slot);
-        return package;
+        return degrade("external_dir_unavailable");
     }
     std::string save_dir;
     if (locate_save_directory_at(save_backup::state::snapshot().data_dir, save_dir) != 0) {
-        SB_LOG_WARN("save backup export slot=%d: i4save export skipped reason=save_dir_unavailable",
+        SB_LOG_WARN("save backup export slot=%d: i4save state=empty_degraded "
+                    "reason=save_dir_unavailable",
                     slot);
-        return package;
+        return degrade("save_dir_unavailable");
     }
     const std::string dat_path = save_dir + "/save" + std::to_string(slot) + ".dat";
     std::vector<uint8_t> dat_before;
     if (!read_file_bytes(dat_path, dat_before)) {
-        SB_LOG_WARN("save backup export slot=%d: i4save export skipped reason=dat_read_failed",
+        SB_LOG_WARN("save backup export slot=%d: i4save state=empty_degraded "
+                    "reason=dat_read_failed",
                     slot);
-        return package;
+        return degrade("dat_read_failed");
     }
     const std::string hash_before = save_backup::sha256_hex(dat_before, {});
     const std::string qol_dir = external_dir + "/qol";
     const std::string tmpdir = qol_dir + "/.i4save-tmp";
     // ensure_dir 只建单层目录：先建 qol/ 再建 .i4save-tmp/。
     if (!ensure_dir(qol_dir) || !ensure_dir(tmpdir)) {
-        SB_LOG_WARN("save backup export slot=%d: i4save export skipped reason=tmpdir_unavailable",
+        SB_LOG_WARN("save backup export slot=%d: i4save state=empty_degraded "
+                    "reason=tmpdir_unavailable",
                     slot);
-        return package;
+        return degrade("tmpdir_unavailable");
     }
     clear_directory_files(tmpdir);
+    auto cleanup_tmp = [&tmpdir]() {
+        clear_directory_files(tmpdir);
+        (void)::rmdir(tmpdir.c_str());
+    };
     std::string i4_err;
     const bool exported = save_backup::port::i4save::export_package(slot, tmpdir, i4_err);
-    if (exported) {
-        read_file_bytes(tmpdir + "/export_slot" + std::to_string(slot + 1) + ".i4save", package);
-    }
-    clear_directory_files(tmpdir);
-    (void)::rmdir(tmpdir.c_str());
-    if (!exported || package.empty()) {
-        SB_LOG_WARN("save backup export slot=%d: i4save export failed: %s "
-                    "reason=i4save_export_failed",
+    std::vector<std::string> files;
+    const bool listed = list_i4save_files(tmpdir, files);
+    if (!exported) {
+        cleanup_tmp();
+        SB_LOG_WARN("save backup export slot=%d: i4save state=empty_degraded "
+                    "reason=native_export_failed detail=%s",
                     slot, i4_err.c_str());
-        return package;
+        return degrade("native_export_failed");
+    }
+    if (!listed || files.empty()) {
+        cleanup_tmp();
+        SB_LOG_WARN("save backup export slot=%d: i4save state=empty_degraded "
+                    "reason=package_missing listed=%d",
+                    slot, listed ? 1 : 0);
+        return degrade("package_missing");
+    }
+    if (files.size() > 1) {
+        cleanup_tmp();
+        SB_LOG_WARN("save backup export slot=%d: i4save state=empty_degraded "
+                    "reason=package_ambiguous count=%zu first=%s",
+                    slot, files.size(), files[0].c_str());
+        return degrade("package_ambiguous");
+    }
+    const std::string pkg_name = files[0];
+    const bool read_ok = read_file_bytes(tmpdir + "/" + pkg_name, out.package);
+    cleanup_tmp();
+    if (!read_ok || out.package.empty()) {
+        out.package.clear();
+        SB_LOG_WARN("save backup export slot=%d: i4save state=empty_degraded "
+                    "reason=%s file=%s",
+                    slot, read_ok ? "package_empty" : "package_unreadable", pkg_name.c_str());
+        return degrade(read_ok ? "package_empty" : "package_unreadable");
     }
     // 同快照校验：导出期间游戏改写槽文件则 i4save 与 orig 可能不同时刻，作废。
     std::vector<uint8_t> dat_after;
     const bool dat_after_ok = read_file_bytes(dat_path, dat_after);
     if (!dat_after_ok || save_backup::sha256_hex(dat_after, {}) != hash_before) {
-        SB_LOG_WARN("save backup export slot=%d: i4save export discarded reason=dat_changed",
-                    slot);
-        package.clear();
-        return package;
+        out.package.clear();
+        SB_LOG_WARN("save backup export slot=%d: i4save state=empty_degraded "
+                    "reason=dat_changed file=%s",
+                    slot, pkg_name.c_str());
+        return degrade("dat_changed");
     }
-    snapshot_ok = true;
+    out.snapshot_ok = true;
+    out.state = I4SaveExportState::kPackaged;
+    out.reason = "exported";
+    out.file = pkg_name;
+    SB_LOG("diag export i4save slot=%d state=packaged reason=exported file=%s bytes=%zu", slot,
+           pkg_name.c_str(), out.package.size());
     SAVE_BACKUP_LOG_DEBUG("save backup export slot=%d: i4save package collected (%zu bytes)",
-                          slot, package.size());
-    return package;
+                          slot, out.package.size());
+    return out;
 }
 
 // 构包共享实现：snapshot → meta/checksum → bundle；不落盘、不去重。
@@ -904,17 +1004,22 @@ static bool build_export_bundle(int slot, BuiltExport& out, std::string& err) {
     }
     // v5 C18Q 段恒为 canonical 空结构（c18q 改走 i4save，历史段仅保持布局兼容）。
     out.c18q_blob = save_backup::encode_c18q_segment();
-    // v6 i4save 段：c18q 源收集 i4save 原生包（失败/不安全时机留空，仅 WARN）。
+    // v6 i4save 段：c18q 源收集 i4save 原生包（拿不到包不失败，按状态/原因记录）。
     std::vector<uint8_t> i4save_package;
-    bool i4save_snapshot_ok = false;
-    if (bridge_is_c18q()) {
+    std::string i4save_state = "not_applicable";
+    std::string i4save_reason;
+    const bool source_c18q = bridge_is_c18q();
+    if (source_c18q) {
         // c18q 旧版 loose 伴生（.i4sum/i4_gems/prefix 等）不进入 bundle（对应版本从未
         // 发布，v5 段恒为 canonical 空结构）；目标残留由导入/删槽清理。限频一次。
         static std::atomic<bool> c18q_loose_ignored_logged{false};
         if (!c18q_loose_ignored_logged.exchange(true)) {
             SB_LOG("diag export c18q loose ignored slot=%d reason=not_managed", slot);
         }
-        i4save_package = export_i4save_package(slot, i4save_snapshot_ok);
+        I4SaveExportResult i4save = export_i4save_package(slot);
+        i4save_package = std::move(i4save.package);
+        i4save_state = i4save_state_name(i4save.state);
+        i4save_reason = i4save.reason;
     }
     out.i4save_blob = save_backup::encode_i4save_segment(i4save_package);
     if (out.i4save_blob.empty()) {
@@ -951,9 +1056,16 @@ static bool build_export_bundle(int slot, BuiltExport& out, std::string& err) {
     if (snapshot.dat.decrypt_failed) {
         meta_json_final.insert(meta_json_final.size() - 1, ",\"dat_cipher\":1");
     }
+    // i4save 状态：c18q 导出总是记录真实结果（packaged / empty_normal / empty_degraded
+    // 与原因码），供列表/诊断/恢复说明区分正常空包与导出降级。非 c18q 不写该字段。
+    if (source_c18q) {
+        meta_json_final.insert(meta_json_final.size() - 1,
+                               ",\"i4save_state\":\"" + i4save_state +
+                                   "\",\"i4save_reason\":\"" + i4save_reason + "\"");
+    }
     // i4save 与 orig 同快照凭证：orig_plain 摘要与导出源槽。导入侧校验两者一致才
-    // 使用 i4save，否则跳过（只用 orig）。无包导出 meta 保持逐字节不变。
-    if (!i4save_package.empty() && i4save_snapshot_ok) {
+    // 使用 i4save，否则跳过（只用 orig）。无包时 i4save_state/reason 已记录原因。
+    if (!i4save_package.empty()) {
         meta_json_final.insert(meta_json_final.size() - 1,
                                ",\"i4save_source_slot\":" + std::to_string(slot) +
                                    ",\"i4save_orig_sha256\":\"" + out.original_sha256 +

@@ -67,6 +67,14 @@ bool available() {
     return resolve_export() != nullptr && resolve_import() != nullptr;
 }
 
+std::vector<std::string> import_file_names(int slot) {
+    if (slot < 0 || slot > 2) return {};
+    const std::string n = std::to_string(slot + 1);
+    // 同一份 payload 同时落到两种已验证的原生命名：1.59 读 slot{N}.i4save，
+    // 旧版读 import_slot{N}.i4save；各版本只打开自己认识的文件，不按变体/版本分支。
+    return {"slot" + n + ".i4save", "import_slot" + n + ".i4save"};
+}
+
 bool export_package(int slot, const std::string& dir, std::string& err) {
     if (ops_active()) return g_ops->export_package(slot, dir, err);
     const ExportFn fn = resolve_export();

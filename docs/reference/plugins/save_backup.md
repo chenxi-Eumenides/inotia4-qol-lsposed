@@ -185,7 +185,7 @@ Kotlin postAndAwait
 - C18 normalized image 保存 source version label、source slot、96/192 source record_count、header `+0x10..+0x12` 保留字节和 opaque records；其他原生 header 字段在导入时按目标重建，不保存另一文件族副本。
 - v2：warehouse 段无 flags；v1：无 warehouse 段；v1–v5 的分段字节布局与 checksum 公式保持兼容。
 - `checksum`：v2 起 `sha256(origPlain ‖ module ‖ warehouseBlob)[0:12]`（v2 引入仓库段时即如此，v3 只改段内编码）；v1 无仓库段（空 blob，等价旧公式）；v4 再追加 `normalizedC18Image`；v5 再追加 C18Q 段原始字节；v6 再追加 i4save 段原始字节。
-- `metaJson` 字段：`source_slot`、`export_time`、`map_id`、`hero_level`、`hero_index`、`save_version`、`save_time`、`original_sha256`、`module_sha256`、`checksum`、`class_idx`、`class_name`、`warehouse_count`、`warehouse_sha256`、`module_state`。主档解密失败降级导出时追加 `dat_cipher:1`（`origPlain` 为原始密文字节）；携带 i4save 包时追加 `i4save_source_slot` 与 `i4save_orig_sha256`（同快照凭证）；正常无包导出不含这些字段。
+- `metaJson` 字段：`source_slot`、`export_time`、`map_id`、`hero_level`、`hero_index`、`save_version`、`save_time`、`original_sha256`、`module_sha256`、`checksum`、`class_idx`、`class_name`、`warehouse_count`、`warehouse_sha256`、`module_state`。主档解密失败降级导出时追加 `dat_cipher:1`（`origPlain` 为原始密文字节）；c18q 导出始终追加 `i4save_state`（`packaged`/`empty_normal`/`empty_degraded`）与 `i4save_reason`，携带 i4save 包时再追加 `i4save_source_slot` 与 `i4save_orig_sha256`（同快照凭证）；非 c18q 导出不写这三个 i4save 字段。
 - 原版明文块 0/1/2：块表、Information、Player、CharacterInfo；主角等级/职业取 CharacterInfo 第 0 条记录。
 
 ## 6. 业务流程
@@ -220,10 +220,10 @@ Kotlin postAndAwait
 
 ### 6.2.2 c18q i4save 原生包
 
-- c18q 变体只走 i4save 原生路径：导出调 `libi4ext` 的 `i4transfer_export`（`export_slot{N+1}.i4save`）生成 opaque 原始包放入 v6 段；`.i4sum`/`i4_gems_N.dat`/`prefixN.*` 散文件不再导出/导入（已退出本模块管理）。其他变体忽略 i4save 段，散文件逻辑不变。
-- 导出时机（全部满足才生成 native package；否则 WARN 跳过、原版文件照常导出）：源变体 c18q、`libi4ext` 已加载且 ABI 可解析、主菜单 state==4、不在 `main_menu_save_slot` 页。主菜单下 `current_slot` 可能保留上次槽号，不作为安全时机判据（与导入门禁的 world state 口径一致）。
-- i4save 与 orig 同快照：导出前后各取一次 `save{N}.dat` 密文文件 hash，不一致则 i4save 作废（WARN `dat_changed`）；meta 记 `i4save_source_slot` 与 `i4save_orig_sha256`（orig_plain 摘要）作为同快照凭证。
-- 导入（仅 c18q 目标 + v6 i4save 段非空）按「空槽 MAIN_ABSENT」处理，i4save 导入最先执行（在 sidecar/monster/C18 写入之前）：任何 dat 写入之前，先把目标槽全部 i4 文件（`save{N}.dat`、`save{N}.dat.i4sum`、`save{N}.dat.tmp-*`、`.i4gem-{N}-*`、`i4_gems_{N}.dat`、`prefix{N}.*`、`i4_store_purchase_{N}.wal`、`i4_hud_dmg_{N}.dat`、`i4_monster_{N}.dat`）在同文件系统内 rename 到 `save_dir/.i4save-target-<tx_id>/`（rename 优先保 xattr；EXDEV 即 `data_dir` 与 `save_dir` 跨文件系统时退化为 copy+unlink 并 WARN `exdev_copy`，备份名带全局序号前缀，两目录同名 i4 文件互不覆盖），使 `i4transfer_import` 内 `i4snp_capture_at` 对目标 `saveN.dat` 返回 MAIN_ABSENT，跳过旧快照 capture 直接按空槽 apply。orig 明文 dat 不写、也不用 orig 覆盖 i4 写出的 dat（`kOriginalDat` 类别在 native_import 时跳过）；移动阶段失败返回 `i4save target backup failed`（不进入 i4 import，目标保持原状）。`import_slot{N+1}.i4save` 写入 `external_dir/qol/.i4save-tmp` 并调 `i4transfer_import`（key=`HubSave_GetKey()`，len=strnlen(key,64)；空/0/≥64 前置拒绝 `i4save key unavailable`）。apply 成功即删除备份目录，继续 sidecar/monster/C18 写入；apply 前失败（临时目录/包落盘）或 apply 失败把目标文件逆序移回、目标回到导入前状态，返回 `i4save import failed`；移回失败保留备份目录与回滚副本作为证据并 WARN。sidecar/monster/C18 失败回滚保留 i4 已写的 dat（`restore_from_rollback` 以 `restore_dat=false` 跳过 dat 还原并视为已恢复），只回滚 sidecar/monster/C18。成功后清 `libi4ext` restart flag（由 `i4transfer_require_restart` 派生地址，只写该字节），清失败返回 `i4save flag clear failed`。凭证校验（sha256(orig_plain)==`i4save_orig_sha256` 且 `i4save_source_slot`==bundle 头槽位）不匹配时跳过 i4save 并 WARN，只用 orig。
+- c18q 变体只走 i4save 原生路径：导出调 `libi4ext` 的 `i4transfer_export` 生成 opaque 原始包放入 v6 段；**文件名按临时目录实际产出的 `.i4save` 发现**（旧版 `export_slot{N+1}.i4save`，1.59 `slot{N+1}.i4save`），不按版本/变体猜名字。`.i4sum`/`i4_gems_N.dat`/`prefixN.*` 散文件不再导出/导入（已退出本模块管理）。其他变体忽略 i4save 段，散文件逻辑不变。
+- 导出时机（全部满足才尝试 native package）：源变体 c18q、`libi4ext` 已加载且 ABI 可解析、主菜单 state==4、不在 `main_menu_save_slot` 页。`screen_name` 查询失败或入口缺失时不误拒（与导入门禁一致），只有明确查到 `main_menu_save_slot` 才跳过；world facts 缺失/状态读取失败不能确认时机，归 `empty_degraded`/`timing_unavailable`。主菜单下 `current_slot` 可能保留上次槽号，不作为安全时机判据。拿不到包不使导出失败，但 meta 记状态与原因：正常跳过记 `empty_normal`（`unsafe_timing`），真实异常记 `empty_degraded`（`port_unavailable`/`timing_unavailable`/`external_dir_unavailable`/`save_dir_unavailable`/`dat_read_failed`/`tmpdir_unavailable`/`native_export_failed`/`package_missing`/`package_ambiguous`/`package_unreadable`/`package_empty`/`dat_changed`）；成功时记 `i4save_state=packaged`、`i4save_reason=exported`。
+- i4save 与 orig 同快照：导出前后各取一次 `save{N}.dat` 密文文件 hash，不一致则 i4save 作废（`empty_degraded`/`dat_changed`）；成功时 meta 记 `i4save_source_slot` 与 `i4save_orig_sha256`（orig_plain 摘要）作为同快照凭证。
+- 导入（仅 c18q 目标 + v6 i4save 段非空）按「空槽 MAIN_ABSENT」处理，i4save 导入最先执行（在 sidecar/monster/C18 写入之前）：任何 dat 写入之前，先把目标槽全部 i4 文件（`save{N}.dat`、`save{N}.dat.i4sum`、`save{N}.dat.tmp-*`、`.i4gem-{N}-*`、`i4_gems_{N}.dat`、`prefix{N}.*`、`i4_store_purchase_{N}.wal`、`i4_hud_dmg_{N}.dat`、`i4_monster_{N}.dat`）在同文件系统内 rename 到 `save_dir/.i4save-target-<tx_id>/`（rename 优先保 xattr；EXDEV 即 `data_dir` 与 `save_dir` 跨文件系统时退化为 copy+unlink 并 WARN `exdev_copy`，备份名带全局序号前缀，两目录同名 i4 文件互不覆盖），使 `i4transfer_import` 内 `i4snp_capture_at` 对目标 `saveN.dat` 返回 MAIN_ABSENT，跳过旧快照 capture 直接按空槽 apply。orig 明文 dat 不写、也不用 orig 覆盖 i4 写出的 dat（`kOriginalDat` 类别在 native_import 时跳过）；移动阶段失败返回 `i4save target backup failed`（不进入 i4 import，目标保持原状）。`import_file_names(slot)` 同时生成 `slot{N+1}.i4save`（1.59）与 `import_slot{N+1}.i4save`（旧版）两个候选文件，同一份 payload 写入全部候选，由 `i4transfer_import` 读取自身实现期望的那个名字；不按版本/变体分流，临时目录整体清理。调用 `i4transfer_import`（key=`HubSave_GetKey()`，len=strnlen(key,64)；空/0/≥64 前置拒绝 `i4save key unavailable`）。apply 成功即删除备份目录，继续 sidecar/monster/C18 写入；apply 前失败（临时目录/包落盘）或 apply 失败把目标文件逆序移回、目标回到导入前状态，返回 `i4save import failed`；移回失败保留备份目录与回滚副本作为证据并 WARN。sidecar/monster/C18 失败回滚保留 i4 已写的 dat（`restore_from_rollback` 以 `restore_dat=false` 跳过 dat 还原并视为已恢复），只回滚 sidecar/monster/C18。成功后清 `libi4ext` restart flag（由 `i4transfer_require_restart` 派生地址，只写该字节），清失败返回 `i4save flag clear failed`。凭证校验（sha256(orig_plain)==`i4save_orig_sha256` 且 `i4save_source_slot`==bundle 头槽位）不匹配时跳过 i4save 并 WARN，只用 orig。
 - 旧备份（v1–v5，无 i4save 段或凭证不匹配）导入 c18q：不调 native。目标槽全部 i4 散文件（含主 dat）先移入备份目录，orig dat/sidecar/monster 照常写入；成功后备份**丢弃**——旧 C18Q 散文件对应版本从未发布，直接清除，目标槽只留本次导入内容（干净老存档，不生成 xattr/blob/prefix，变体按老存档继承并发放初始资源）；失败整体移回，目标回到导入前状态。导出侧旧散文件同样不进入 bundle（`diag export c18q loose ignored`，限频一次）。
 - ABI：`i4transfer_export`/`i4transfer_import` 经 `QOL_PORT_MODULE_SYMBOL` 按 soname（`libi4ext.so`）+ ELF 导出名解析绝对地址，不持任何版本偏移（v1.45 的 `0xf154c`/`0xf1cc8` 在 v1.52 已漂移）；restart flag 无导出符号名，由 `i4transfer_require_restart` 的 `adrp+strb` 写入指令派生地址并校验归属该模块。解析失败一律返回 false/不可用，不回退旧偏移。函数本体不做时机检查，调用方必须检查。
 
@@ -301,7 +301,7 @@ Kotlin postAndAwait
 | `i4save key unavailable` | c18q 原生包导入时 Hub key 缺失/长度非法 |
 | `i4save target backup failed` | 目标槽 i4 文件移入备份目录失败（未进入 i4 import，目标保持原状） |
 | `i4save temp dir unavailable` | external_dir/qol/.i4save-tmp 不可建 |
-| `i4save temp write failed` | import_slot{N}.i4save 落盘失败 |
+| `i4save temp write failed` | 候选包文件（`slot{N}.i4save`/`import_slot{N}.i4save`）落盘失败 |
 | `i4save import failed` | i4transfer_import 返回非 1（目标 i4 文件已移回导入前状态，orig 不写） |
 | `i4save flag clear failed` | libi4ext restart flag 清零失败 |
 | `game identity unavailable` / `C18 game version unsupported` | 导入时目标身份不可读、非 C18 或布局未知导致 C18 段拒绝（导出侧不再产生这两个错误；导出按文件存在驱动） |
@@ -319,7 +319,7 @@ L4 用 `Outcome<T>`/`BackupError`；`api/json_codec` 负责映射到上述文案
 
 当前基线（2026-12-05；备份文件策略阶段 A——文件存在即备份、逐级降级、缺失 auto_create）：
 
-- `save_backup_gate_tests`：**625 passed / 0 failed**（含 L6 typed command payload/票据 ACK 契约、跨版本变体数据跳过用例、主档 raw 降级导出/导入拒绝、wh4 写回与删除失败回滚、c18q i4save 原生包导出/空槽 MAIN_ABSENT 导入/失败移回/备份移动失败/同快照凭证、c18q 旧散文件清理丢弃与 v5 非空 C18Q 段兼容、删槽 i4 散文件清理与失败回滚）。
+- `save_backup_gate_tests`：**688 passed / 0 failed**（含 L6 typed command payload/票据 ACK 契约、跨版本变体数据跳过用例、主档 raw 降级导出/导入拒绝、wh4 写回与删除失败回滚、c18q i4save 原生包导出/空槽 MAIN_ABSENT 导入/失败移回/备份移动失败/同快照凭证、1.59 flat 命名导出发现与导入候选双写、screen_name 不可用不误拒时机、导出状态分级、c18q 旧散文件清理丢弃与 v5 非空 C18Q 段兼容、删槽 i4 散文件清理与失败回滚）。
 - `host_tests`：**7640 passed / 0 failed**。
 - `save_warehouse_validate_tests`：**306 passed / 0 failed**；`save_backup_rollback_tests` 通过。
 - `check_arch`：layers/offsets/jni/resources/symbols/http_routes/log_policy 全绿。
