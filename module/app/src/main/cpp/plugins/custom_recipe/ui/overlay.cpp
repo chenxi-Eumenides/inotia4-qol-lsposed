@@ -190,9 +190,16 @@ bool ensure_entry(int64_t ui_type) {
     contracts::QolUiHandle parent = panel;
     contracts::UiRect panel_abs{};
     if (!control_abs(panel, &panel_abs)) return false;
-    // 标题框高 55（菜单组 y=55），右缘按可见描边内缩 22。入口按用户口径：
-    // 左 = 「融合器」文字右缘 +5，右 = 标题框右缘 -3，上 = 标题框顶 +2。
-    const int64_t frame_h = 55;
+    // UIMix_Draw（state=0）把「融合器」标题以面板中心水平居中，装饰图与文字同挂
+    // 「面板顶 +6」水平线（0xc16a4 起硬编码：文字/装饰 y = panel_abs.y + 6）；入口
+    // 与标题同行即共用这条中心线。decorated 外观在组件层的最小宽下限被 view 节点
+    // 放宽到 120，但 150×48 以下在部分机型文本绘制报 font does not fit（真机实测
+    // 结论，见下），因此入口固定取 150×48；旧算法从标题右缘一直延伸到面板右缘
+    // -25（真机 165 宽长条、垂直中心 panel_top+27.5），相对标题行明显下垂且压过
+    // 标题右侧整个区域。
+    constexpr int64_t kTitleRowCenterLocal = 6;
+    constexpr int64_t kEntryWidth = 150;
+    constexpr int64_t kEntryHeight = 48;
     int32_t title_width = 0;
     const auto* sdk = host_sdk();
     if (sdk != nullptr && sdk->ui != nullptr && sdk->ui->text_width != nullptr &&
@@ -200,22 +207,17 @@ bool ensure_entry(int64_t ui_type) {
         (void)sdk->ui->text_width("融合器", 1, &title_width);
     }
     if (title_width <= 0 || title_width > 200) title_width = 78;  // 3 字默认宽度回退
-    const int64_t title_right_local = panel_abs.w / 2 + title_width / 2;
-    const int64_t x_local = title_right_local + 5;
-    // 右边界让开原生下拉箭头：入口覆盖箭头会吞掉其点击。箭头缺失时退回标题框内缩。
-    int64_t right_limit = panel_abs.w - 25;
-    contracts::UiRect arrow_abs{};
-    contracts::QolUiHandle arrow = find_root(contracts::QolUiRootKind::kMixArrowButton);
-    if (arrow != nullptr && control_abs(arrow, &arrow_abs)) {
-        const int64_t arrow_left_local = arrow_abs.x - panel_abs.x;
-        if (arrow_left_local > x_local + 60) right_limit = arrow_left_local - 5;
-    }
-    const int64_t entry_w = right_limit - x_local;
-    const int64_t y_local = 2;
-    const int64_t entry_h = frame_h - 4;
-    if (entry_w <= 0 || entry_h <= 0) return false;
-    // 文本用「QoL」：当前字体下「QoL合成」会截断；decorated 需要标签区同时容纳
-    // 3 个字宽与一行字高，150×48 以下在部分机型会 font does not fit。
+    const int64_t x_local = panel_abs.w / 2 + title_width / 2 + 5;
+    // 右缘不超过面板右缘内缩 3；decorated 最小尺寸不可再缩，放不下时不注入，
+    // 不写越界矩形。标题行中心在面板顶 +6，48 高的入口垂直居中后顶部为负局部
+    // y（牌匾装饰同样骑在面板顶边；原生箭头按钮 rect y=-24 为同一形态的先例）。
+    if (panel_abs.w <= 0 || x_local + kEntryWidth > panel_abs.w - 3) return false;
+    const int64_t y_local = kTitleRowCenterLocal - kEntryHeight / 2;
+    const int64_t entry_w = kEntryWidth;
+    const int64_t entry_h = kEntryHeight;
+    // 文本用「QoL」：当前字体下「QoL合成」会截断；decorated 标签区由 9-slice 百分比
+    // 缩放推导（explicit_preflight 的 font does not fit 校验），150×48 是真机验证
+    // 过的最小可靠尺寸。
     // flags bit2 = decorated：core.custom_ui 绘制原生外观并严格填满 rect。
     const contracts::UiViewNode node{
         1, contracts::UiViewNodeKind::kAction,

@@ -413,7 +413,8 @@ QolResult fake_child_at(QolUiHandle parent, uint32_t index, QolUiHandle* out) {
     return error(kQolErrNotFound, nullptr, 0);
 }
 
-// 面板绝对矩形：入口局部布局按此推导（x_local = w/2 + 78/2 + 5 = 284，y_local = 2）。
+// 面板绝对矩形：入口局部布局按此推导（x_local = w/2 + 78/2 + 5 = 284，
+// y_local = 6 - 48/2 = -18，尺寸 150x48）。
 constexpr UiRect kPanelRect{100, 200, 480, 320};
 
 QolResult fake_control_abs(QolUiHandle, UiRect* out) {
@@ -562,12 +563,13 @@ void reset_game_state() {
     g_tree_children.clear();
 }
 
-// 入口几何与 ensure_entry 布局一致：panel_abs + 局部 (284,2) 尺寸 171x51
-//（panel 480x320、minor<40 → 标题宽回退 78：x_local = 240+39+5 = 284，w = 455-284 = 171）。
+// 入口几何与 ensure_entry 布局一致：panel_abs + 局部 (284,-18) 尺寸 150x48
+//（panel 480x320、minor<40 → 标题宽回退 78：x_local = 240+39+5 = 284；标题行
+// 中心线 = 面板顶 +6，入口 150x48 → y_local = 6 - 24 = -18）。
 void click_entry() {
     assert(overlay_entry_installed());
-    g_touch_x = kPanelRect.x + kPanelRect.w / 2 + 78 / 2 + 5 + 171 / 2;
-    g_touch_y = kPanelRect.y + 2 + 51 / 2;
+    g_touch_x = kPanelRect.x + kPanelRect.w / 2 + 78 / 2 + 5 + 150 / 2;
+    g_touch_y = kPanelRect.y + 6;
     constexpr uint64_t kPress = 0x17;
     constexpr uint64_t kRelease = 0x18;
     assert(overlay_entry_event(kPress, 0));
