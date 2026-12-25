@@ -220,6 +220,8 @@ void panel_enter_impl() {
     // 槽位刷新必须在游戏线程（enter 回调即游戏线程）执行：SAVE_CreateSaveSlot 走原版保存链，
     // 后台线程调用会崩溃（见 refresh_slots_on_game_thread 注释）。
     refresh_slots_on_game_thread();
+    // 设备密钥标注缓存同在游戏线程读一次（HubSave_GetKey 为游戏函数）。
+    refresh_device_key_on_game_thread();
     if (const auto* ui = ui_adapter(); ui != nullptr && ui->load_image_unit != nullptr) {
         (void)ui->load_image_unit(0x4f);
         (void)ui->load_image_unit(0x50);
@@ -289,6 +291,7 @@ void panel_process_impl() {
     // 帧封装与 core.ui settings_panel_process 同款（ui_begin_frame 内含 SaveLCD/RestoreLCD）
     ui_begin_frame();
     root_decor_draw();
+    device_key_draw();
     sync_component_enabled_locked();
     for (int i = 0; i < 3; ++i) if (g_slot_btns[i]) slot_btn_draw(g_slot_btns[i]);
     for (int i = 0; i < 3; ++i) if (g_ops_btns[i]) ops_btn_draw(g_ops_btns[i]);

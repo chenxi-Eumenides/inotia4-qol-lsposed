@@ -64,6 +64,19 @@ void root_decor_draw() {
     }
 }
 
+// 屏幕左下角设备密钥只读标注（KEY_TEXT_SCREEN_* / COLOR_TEXT_FAINT 见 cpp 常量区）：
+// draw_control_text 的偏移相对 g_root 绝对原点，此处把屏幕绝对目标换算成 root 相对偏移；
+// x 为负是预期（控件原点 + 负偏移 = root 左侧屏幕留白），原语不做控件范围裁剪。
+// font 0 为绘制层最小字号，深灰低对比、非高亮；无控件、不参与命中与布局。缓存为空
+// （未解析/不可得）时直接不绘制。
+void device_key_draw() {
+    if (g_device_key.empty()) return;
+    const UiRect root = panel_root_rect();
+    const int x = KEY_TEXT_SCREEN_X - static_cast<int>(root.x);
+    const int y = static_cast<int>(root.y + KEY_TEXT_SCREEN_Y);
+    component_text(g_device_key.c_str(), x, y, COLOR_TEXT_FAINT, 0, 0);
+}
+
 void slot_btn_draw(void* ctrl) {
     if (ctrl == nullptr || g_ui_components == nullptr) return;
     int index = -1;

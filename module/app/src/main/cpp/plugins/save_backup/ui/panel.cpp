@@ -84,6 +84,15 @@
 #define COLOR_SELECTED_RADIUS 8
 #define COLOR_OK 0xFFB0E89C
 #define COLOR_ERR 0xFFE89C9C
+// 设备密钥只读标注：屏幕绝对左下角 (0x08, ROOT_H-0x12)。x=0x08 与左上角返回按钮
+// kNavBoxAbsX=8 同一条屏幕边；y 贴屏幕底缘，在内容框之外、不压三栏任何控件；无控件、
+// 不参与命中与布局，纯绘制。字号 font 0 为绘制层最小档。注意 draw_control_text 的偏移
+// 相对 g_root 绝对原点，root 的屏幕原点 = panel_root_rect().x/y，绘制偏移由
+// device_key_draw 按「屏幕坐标 − root 原点」换算（x 为负是预期，落在 root 左侧屏幕留白）。
+#define KEY_TEXT_SCREEN_X 0x08
+#define KEY_TEXT_SCREEN_Y (ROOT_H - 0x12)
+// 深灰（ABGR 0xAABBGGRR）：比 COLOR_TEXT_GRAY 更暗的低对比只读标注色，深色背景上仍可辨认。
+#define COLOR_TEXT_FAINT 0xFF4A4A4A
 
 namespace qol::features::save_backup {
 namespace {
@@ -225,6 +234,9 @@ SlotInfo g_slots[3];
 bool g_backups_loading = false;
 bool g_auto_loading = false;
 bool g_skip_parse_frame = false;
+// 左下角设备密钥标注缓存：enter 时在游戏线程读 HubSave_GetKey 拷贝为值；空串=不可得，
+// 绘制直接跳过。DrawProc 只读该缓存，不在绘制路径调用游戏层。
+std::string g_device_key;
 
 // Component ExecuteProc callback, dispatched by core.custom_ui.
 void component_action_clicked(void* user);
@@ -463,6 +475,20 @@ void refresh_slots_on_game_thread() {
     for (int i = 0; i < 3; ++i) g_slots[i] = slots[i];
 }
 
+// 设备密钥缓存刷新：必须在游戏线程调用（HubSave_GetKey 是游戏函数）。返回的是游戏侧
+// 静态串指针，此处拷贝为 std::string，绘制路径不再进游戏层；未解析/不可得时缓存空串。
+void refresh_device_key_on_game_thread() {
+    std::string key;
+    const auto* facts = save_backup_save_facts();
+    const char* raw = nullptr;
+    if (facts != nullptr && facts->hub_key != nullptr &&
+        qol::contracts::succeeded(facts->hub_key(&raw)) && raw != nullptr) {
+        key = raw;
+    }
+    std::lock_guard<std::mutex> lock(g_sbui_mtx);
+    g_device_key = std::move(key);
+}
+
 const BackupEntry* backup_at_page(int local_index) {
     const int abs = g_page_index * LIST_COLS_PER_PAGE + local_index;
     if (abs < 0 || abs >= static_cast<int>(g_backups.size())) return nullptr;
@@ -491,6 +517,7 @@ void auto_btn_draw(void* ctrl);
 void sync_component_enabled_locked();
 void page_btn_draw(void* ctrl);
 void root_decor_draw();
+void device_key_draw();
 
 // ============== 几何（控件 rect）==============
 UiRect panel_root_rect();

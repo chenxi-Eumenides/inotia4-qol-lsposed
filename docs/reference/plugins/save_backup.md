@@ -254,6 +254,7 @@ Kotlin postAndAwait
 - 右栏：手动备份列表（每页 5 项，逐帧增量解析）+ `auto` 卡片。解析走 `describe_backup_for_panel`：仓库密文项（`flags=0`）用本机密钥试解，任一项解不开（典型为跨设备 v2 备份）时把该行时间文本标红，提示该备份在本机不可导入。
 - 操作：导出/删除/导入；导入/删除弹确认框；列表/条目/auto 直接消费 typed usecase，导出/导入/删除经公共 API 适配；面板不解析 JSON。
 - 屏幕最右列：两个独立按钮，不属于三栏布局，按钮尺寸为中列 `OPS_BTN_*` 的 70%（`0x4E×0x43`，间距 `0x0B`），x 由 `ROOT_W + panel_root_rect().x - 0x08 - SIDE_BTN_W` 推出（落在 root 之外、屏幕右侧留白），y 以 `CONTENT_MID_Y` 为中线上下居中。上箭头＝导出到公共 Download（action 403，需已选备份，弹确认框），下箭头＝从文件导入（action 404，拉起系统文件选择器）。图标为 `fill_rect` 手绘，不使用游戏图集资源。
+- 屏幕左下角：只读标注当前设备密钥（`HubSave_GetKey` 原串，enter 时在游戏线程读取并缓存值拷贝），屏幕绝对坐标 `(8, ROOT_H-0x12)`（x 与左上角返回按钮同一条屏幕边、允许落在面板 root 之外；y 贴屏幕底缘、内容框之外）。`draw_control_text` 偏移相对 g_root 绝对原点，绘制偏移按 `8 - panel_root_rect().x`（x 为负是预期）与 `panel_root_rect().y + ROOT_H-0x12` 换算。font 0 最小字号、深灰低对比；不创建控件、不参与命中与三栏布局，密钥不可得时不绘制。
 - 面板状态（选中、页码、缓存）只在 `ui/panel.cpp`，不进入核心层。
 
 ### 6.7 与公共存储交换
